@@ -628,6 +628,8 @@ std::optional<ScenarioResult> runStartupClicks (GuiHost& host, ScenarioContext& 
     };
     const auto click = [&host, &ctx] (const std::string& control)
     { ctx.expect (host.clickStartupControl (control), "the startup dialog did not show " + control); };
+    const auto doubleClick = [&host, &ctx] (const std::string& control)
+    { ctx.expect (host.doubleClickStartupControl (control), "the startup dialog did not show " + control); };
     const auto chosen = [&host, &ctx] (const std::string& expected, const std::string& what)
     {
         ctx.expect (host.startupChoice() == expected, what + " chose '" + host.startupChoice() + "'");
@@ -653,8 +655,7 @@ std::optional<ScenarioResult> runStartupClicks (GuiHost& host, ScenarioContext& 
         chosen (recentChoice (1), "Open after selecting the second row");
         reopen (false);
     } });
-    steps->push_back ({ 400, [click] { click ("row:2"); } });
-    steps->push_back ({ 100, [click] { click ("row:2"); } });
+    steps->push_back ({ 400, [doubleClick] { doubleClick ("row:2"); } });
     steps->push_back ({ 300, [reopen, chosen, recentChoice]
     {
         chosen (recentChoice (2), "double-clicking the third row");
@@ -700,8 +701,7 @@ std::optional<ScenarioResult> runStartupClicks (GuiHost& host, ScenarioContext& 
         chosen ("quit", "Quit");
         reopen (true);
     } });
-    steps->push_back ({ 400, [click] { click ("row:1"); } });
-    steps->push_back ({ 100, [click] { click ("row:1"); } });
+    steps->push_back ({ 400, [doubleClick] { doubleClick ("row:1"); } });
     steps->push_back ({ 1000, [&ctx, &session, chosen, recentChoice, recents]
     {
         chosen (recentChoice (1), "double-clicking the second row to open it");
@@ -756,6 +756,8 @@ std::optional<ScenarioResult> runStartupCancel (GuiHost& host, ScenarioContext& 
 
     const auto click = [&host, &ctx] (const std::string& control)
     { ctx.expect (host.clickStartupControl (control), "the startup dialog did not show " + control); };
+    const auto doubleClick = [&host, &ctx] (const std::string& control)
+    { ctx.expect (host.doubleClickStartupControl (control), "the startup dialog did not show " + control); };
     const auto shown = [&host, &ctx] (const std::string& title, const std::string& what)
     {
         ctx.expect (! host.startupDialogOpen(), what + " left the startup dialog up");
@@ -936,11 +938,8 @@ std::optional<ScenarioResult> runStartupCancel (GuiHost& host, ScenarioContext& 
         stays ("Cancel in the browser after File > New");
         reopen();
     } });
-    const auto openRow = [&steps, click] (const std::string& row)
-    {
-        steps->push_back ({ 400, [click, row] { click (row); } });
-        steps->push_back ({ 100, [click, row] { click (row); } });
-    };
+    const auto openRow = [&steps, doubleClick] (const std::string& row)
+    { steps->push_back ({ 400, [doubleClick, row] { doubleClick (row); } }); };
     openRow ("row:0");
     steps->push_back ({ 700, [&host, &ctx, cancel, noSession]
     {

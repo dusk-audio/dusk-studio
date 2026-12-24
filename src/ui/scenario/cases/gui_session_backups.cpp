@@ -790,11 +790,9 @@ std::optional<ScenarioResult> runStartupRecentOpensBackup (GuiHost& host, Scenar
     report.backupTime = savedTimeOf (backup);
     if (! ctx.expect (host.openStartupDialog ({ folder }, true), "the startup dialog did not open")) return ctx.verdict();
 
-    const auto click = [&host, &ctx] (const std::string& control)
-    { ctx.expect (host.clickStartupControl (control), "the startup dialog did not show " + control); };
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 400, [click] { click ("row:0"); } });
-    steps->push_back ({ 100, [click] { click ("row:0"); } });
+    steps->push_back ({ 400, [&host, &ctx]
+    { ctx.expect (host.doubleClickStartupControl ("row:0"), "the startup dialog did not show the lost session"); } });
     steps->push_back ({ 0, [&host, &ctx, report]
     {
         ctx.expect (! host.startupDialogOpen(), "the startup dialog stayed up with the alert");

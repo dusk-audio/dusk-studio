@@ -513,6 +513,7 @@ public:
     // "quit", clicked where the dialog last drew it; "scroll-down" wheels the
     // list. False when the control is not on screen.
     virtual bool clickStartupControl (const std::string& control) = 0;
+    virtual bool doubleClickStartupControl (const std::string& control) = 0;
     // Wheels the list by `wheel` notches, which may be a trackpad's fraction.
     virtual bool scrollStartupList (float wheel) = 0;
     virtual int startupSelectedRow() const = 0;

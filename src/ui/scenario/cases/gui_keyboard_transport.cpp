@@ -1594,12 +1594,14 @@ void judgeHoldScrub (ScenarioContext& ctx, const std::string& title, int directi
 }
 
 // Held past 400 ms, Rewind and Forward scrub the stopped playhead at ten times
-// real time, and the release that ends a scrub is not also read as a tap. A
-// stall too long to judge the threshold or the rate skips instead of failing.
+// real time, and the release that ends a scrub is not also read as a tap. A hold
+// with a stall too long to judge the threshold or the rate is made again, and the
+// case skips when none of them could be judged.
 std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioContext& ctx)
 {
     using Clock = std::chrono::steady_clock;
     static constexpr int kSampleMs = 10;
+    static constexpr int kHoldAttempts = 4;
     auto& engine = ctx.engine();
     auto& transport = engine.getTransport();
     const double rate = engine.getCurrentSampleRate();
@@ -1614,7 +1616,6 @@ std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioCon
         transport.setPlayhead (original);
     });
     const auto start = (std::int64_t) (rate * 120.0);
-    transport.setPlayhead (start);
 
     struct Hold
     {
@@ -1622,10 +1623,14 @@ std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioCon
         bool released = false;
         std::vector<HoldSample> samples;
     };
-    auto undecided = std::make_shared<std::string>();
-    auto steps = std::make_shared<std::vector<Step>>();
-    const auto hold = [&host, &ctx, &transport, rate, steps, undecided] (const std::string& title, int direction)
+    // Rewind, then Fast forward, each again when a stall left its hold undecided.
+    auto runHold = std::make_shared<std::function<void (bool, int)>>();
+    std::weak_ptr<std::function<void (bool, int)>> weakHold = runHold;
+    *runHold = [&host, &ctx, &transport, rate, start, weakHold] (bool forward, int attempt)
     {
+        const std::string title = forward ? "Fast forward" : "Rewind";
+        auto undecided = std::make_shared<std::string>();
+        auto steps = std::make_shared<std::vector<Step>>();
         auto state = std::make_shared<Hold>();
         const auto sample = [&transport, state]
         {
@@ -1641,13 +1646,14 @@ std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioCon
             if (auto self = weakPoll.lock())
                 ctx.later (kSampleMs, [self] { (*self)(); });
         };
-        steps->push_back ({ 200, [&host, &ctx, title, state, poll]
+        steps->push_back ({ 200, [&host, &ctx, &transport, start, title, state, poll]
         {
+            transport.setPlayhead (start);
             state->pressed = Clock::now();
             (*poll)();
             ctx.expect (host.pressTitledControl (title, true), title + " did not take a press");
         } });
-        steps->push_back ({ 1400, [&host, &ctx, &transport, title, state, sample]
+        steps->push_back ({ 2400, [&host, &ctx, &transport, title, state, sample]
         {
             sample();
             state->released = true;
@@ -1655,29 +1661,32 @@ std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioCon
             ctx.expect (transport.getPlayhead() == state->samples.back().playhead,
                         title + " jumped on the release that ended the scrub");
         } });
-        steps->push_back ({ 300, [&ctx, &transport, title, direction, rate, state, undecided]
+        steps->push_back ({ 300, [&ctx, &transport, title, forward, rate, state, undecided]
         {
             ctx.expect (transport.getPlayhead() == state->samples.back().playhead,
                         title + " moved the playhead after the release that ended the scrub");
             ctx.expect (transport.isStopped(), title + " scrubbing started the transport");
-            judgeHoldScrub (ctx, title, direction, 10.0 * rate / 1000.0, state->samples, *undecided);
+            judgeHoldScrub (ctx, title, forward ? 1 : -1, 10.0 * rate / 1000.0, state->samples, *undecided);
         } });
+        runSteps (ctx, steps, [&ctx, self = weakHold.lock(), forward, attempt, undecided]
+        {
+            auto result = ctx.verdict();
+            const bool passed = result.status == ScenarioStatus::Pass;
+            if (passed && ! undecided->empty() && attempt < kHoldAttempts)
+                (*self) (forward, attempt + 1);
+            else if (passed && undecided->empty() && ! forward)
+                (*self) (true, 1);
+            else
+                ctx.complete (passed && ! undecided->empty() ? ScenarioResult::skip (*undecided) : std::move (result));
+        });
     };
-    hold ("Rewind", -1);
-    hold ("Fast forward", 1);
-    runSteps (ctx, steps, [&ctx, undecided]
-    {
-        auto result = ctx.verdict();
-        if (result.status == ScenarioStatus::Pass && ! undecided->empty())
-            result = ScenarioResult::skip (*undecided);
-        ctx.complete (std::move (result));
-    });
+    (*runHold) (false, 1);
     return std::nullopt;
 }
 
 const ScenarioRegistrar transportHoldScrubs { Scenario {
     "gui.transport_hold_scrubs", { "gui", "transport" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 40000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runTransportHoldScrubs (host, ctx); }
 } };
 

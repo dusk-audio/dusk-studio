@@ -2453,6 +2453,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return false;
        #endif
     }
+    bool doubleClickStartupControl (const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return startupDialogOpen() && owner.startupWindow->doubleClickControlForScenario (control);
+       #else
+        (void) control;
+        return false;
+       #endif
+    }
     bool scrollStartupList (float wheel) override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
