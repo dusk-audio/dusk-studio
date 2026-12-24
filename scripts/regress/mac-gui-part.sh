@@ -69,11 +69,13 @@ export DUSK_REGRESS_APP="$1" DUSK_REGRESS_FIXTURE_ROOTS="$2"
 out="$4"
 mkdir -p "$out"
 app_run list "$out/list" 60 || { echo "error: the app listed no scenarios:" >&2; cat "$out/list" >&2; exit 1; }
-selection=(--part "$3" --skips mac)
+# GitHub's Macs draw in software, which slows some cases far more than others, so
+# they have times of their own. Part 1 runs the headless scenarios as well there.
+selection=(--part "$3" --skips mac --busy 1:160 --times "$HERE/../../tools/gui-case-times-mac.tsv")
 [[ "$3" == engine ]] && selection=(--suite engine --skips mac-engine)
 rc=0
-python3 "$HERE/gui_parts.py" run --list "$out/list" --times "$HERE/../../tools/gui-case-times.tsv" \
-    "${selection[@]}" --budget "${DUSK_REGRESS_GUI_BUDGET:-900}" --rerun-failed --out "$out" \
+python3 "$HERE/gui_parts.py" run --list "$out/list" \
+    "${selection[@]}" --times "$HERE/../../tools/gui-case-times.tsv" --budget "${DUSK_REGRESS_GUI_BUDGET:-900}" --rerun-failed --out "$out" \
     -- bash "$HERE/mac-gui-part.sh" --launch || rc=$?
 [[ -f "$out/all.log" ]] && cat "$out/all.log"
 exit "$rc"

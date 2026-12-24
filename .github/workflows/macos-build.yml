@@ -345,8 +345,8 @@ jobs:
       - *save-ccache
       - *prune-ccache
 
-  # Four, because the account runs at most five macOS jobs at once and the unit
-  # tests are still going when these start.
+  # Five, because the account runs at most five macOS jobs at once. The last one
+  # waits for the unit tests' machine when those are still going.
   window:
     name: Window suite (macOS, part ${{ matrix.part }})
     needs: app
@@ -355,7 +355,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     steps:
       - name: Checkout Dusk Studio
         uses: actions/checkout@v7

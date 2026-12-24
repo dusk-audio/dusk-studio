@@ -182,11 +182,12 @@ resolve_app_bin() {
     regress_note "build type ${build_type}: ${APP_BIN}"
 }
 
+# At the lowest priority, so the machine stays usable for whoever sits at it.
 run_build() {
     if [[ -n "${DUSK_REGRESS_BUILD_LOCK:-}" ]]; then
-        flock "${DUSK_REGRESS_BUILD_LOCK}" "$@"
+        flock "${DUSK_REGRESS_BUILD_LOCK}" nice -n 19 "$@"
     else
-        "$@"
+        nice -n 19 "$@"
     fi
 }
 

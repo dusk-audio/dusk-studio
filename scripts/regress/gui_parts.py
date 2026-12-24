@@ -97,12 +97,15 @@ def deal(cases, times, count, load=None):
     return [sorted(names, key=order.get) for names in lists]
 
 
-def deal_part(cases, timed, times, part, parts, instances):
+def deal_part(cases, timed, times, part, parts, instances, busy=(1, 0)):
     """The case lists of one part's instances, and the list that runs after
-    them on its own."""
-    if instances == 1:
-        return [deal(cases, times, parts)[part - 1]], []
+    them on its own. busy names a part whose machine has other work, and the
+    seconds that takes."""
     load = [0] * parts
+    if busy[0] <= parts:
+        load[busy[0] - 1] = busy[1] * 1000
+    if instances == 1:
+        return [deal(cases, times, parts, load)[part - 1]], []
     alone = deal([c for c in cases if c in timed], times, parts, load)[part - 1]
     # While those run the other instances of their machine stand still.
     load = [ms * instances for ms in load]
@@ -218,7 +221,8 @@ class Part:
         if not cases:
             raise SystemExit(f"gui_parts: the scenario list has no {args.suite} case")
         times = read_times(args.times)
-        groups, alone = deal_part(cases, timed, times, args.part[0], args.part[1], args.instances)
+        groups, alone = deal_part(cases, timed, times, args.part[0], args.part[1],
+                                  args.instances, args.busy)
         begun = time.monotonic()
         threads = [threading.Thread(target=self.run_group, args=(names,), daemon=True)
                    for names in groups if names]
@@ -474,6 +478,13 @@ def part_number(text):
     return int(match[1]), int(match[2])
 
 
+def busy_part(text):
+    match = re.fullmatch(r"([1-9]\d*):(\d+)", text)
+    if not match:
+        raise argparse.ArgumentTypeError(f"'{text}' is not a part and its seconds such as 1:120")
+    return int(match[1]), int(match[2])
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -482,6 +493,8 @@ def main(argv):
     run.add_argument("--list", required=True, help="what the app prints for DUSKSTUDIO_RUN_SCENARIOS=list")
     run.add_argument("--times", action="append", default=[], help="case times; the first file that has a case counts")
     run.add_argument("--part", type=part_number, default=(1, 1))
+    run.add_argument("--busy", type=busy_part, default=(1, 0), metavar="PART:SECONDS",
+                     help="other work the machine of one part has; every part has to be told the same")
     run.add_argument("--instances", type=int, default=1, help="app instances at once on this machine")
     run.add_argument("--budget", type=int, required=True, help="seconds one instance may take")
     run.add_argument("--rerun-failed", action="store_true",

@@ -131,6 +131,12 @@ def main():
             assert sorted(seen) == sorted(cases), (parts, instances, seen)
     assert gui_parts.deal(["gui.first", "gui.second", "gui.long"], times, 2) \
         == [["gui.long"], ["gui.first", "gui.second"]]
+    for instances in (1, 2):
+        busy = [gui_parts.deal_part(cases, timed, times, part, 2, instances, (1, 900)) for part in (1, 2)]
+        assert not any(sum(busy[0][0], [])) and not busy[0][1], busy
+        assert sorted(sum(busy[1][0], []) + busy[1][1]) == sorted(cases), busy
+        assert gui_parts.deal_part(cases, timed, times, 1, 1, instances, (2, 900)) \
+            == gui_parts.deal_part(cases, timed, times, 1, 1, instances)
 
     with tempfile.TemporaryDirectory() as root:
         code, whole, log, runs, state = run(root)
