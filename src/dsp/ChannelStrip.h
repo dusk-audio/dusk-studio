@@ -268,10 +268,14 @@ public:
     bool commitNativeMultisample (NativeMultisampleSlot::PrimedLoad& primed);
     bool nativeMultisampleReloadFailed() const noexcept { return multisampleReloadFailed.load (std::memory_order_relaxed); }
     void markNativeMultisampleRestoreFailed() noexcept { multisampleReloadFailed.store (true, std::memory_order_relaxed); }
+    // How often a sample of the strip's soundfonts could not be read when a note
+    // needed it. Any thread; only goes up.
+    std::uint32_t soundfontReadFailures() const noexcept { return multisampleReadFailures.load (std::memory_order_relaxed); }
 #else
     bool isNativeMultisampleLoaded() const noexcept { return false; }
     void unloadNativeMultisample() noexcept {}
     bool nativeMultisampleReloadFailed() const noexcept { return false; }
+    std::uint32_t soundfontReadFailures() const noexcept { return 0; }
 #endif
 
     // Built-in unit rung - same contract as the CLAP block above, with a
@@ -589,6 +593,7 @@ private:
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     NativeMultisampleSlot nativeMultisampleSlot;
     std::atomic<bool>     multisampleReloadFailed { false };
+    std::atomic<std::uint32_t> multisampleReadFailures { 0 };
 #endif
     builtin::NativeBuiltinSlot builtinSlot;
     std::atomic<bool>          builtinRestoreFailed { false };

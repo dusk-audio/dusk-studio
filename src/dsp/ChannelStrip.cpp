@@ -2142,7 +2142,11 @@ void ChannelStrip::processAndAccumulate (const float* inL,
 #endif
 #if DUSKSTUDIO_HAS_MULTISAMPLE
             if (nativeMultisampleSlot.isLoaded())
+            {
                 nativeMultisampleSlot.processStereo (L, R, L, R, numSamples, &nativeMidiScratch, transport);
+                if (auto* instrument = nativeMultisampleSlot.getInstance())
+                    multisampleReadFailures.fetch_add (instrument->takeFailedSampleReads(), std::memory_order_relaxed);
+            }
             else
 #endif
             if (builtinSlot.isLoaded())

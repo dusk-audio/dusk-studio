@@ -30,7 +30,7 @@ src/engine/ipc/IpcSelfTest.cpp	4
 src/engine/ipc/PluginHostMain.cpp	43
 src/engine/midi/JuceMidiBackend.cpp	13
 src/engine/midi/JuceMidiBackend.h	2
-src/engine/multisample/DuskMultisampleProcessor.cpp	43
+src/engine/multisample/DuskMultisampleProcessor.cpp	36
 src/engine/multisample/DuskMultisampleProcessor.h	12
 src/engine/multisample/Sf2ToSfz.cpp	7
 src/engine/multisample/Sf2ToSfz.h	4

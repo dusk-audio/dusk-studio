@@ -100,6 +100,13 @@ public:
     // touched retains the previous count; destructive failures return 0.
     int getNumRegions() const noexcept;
 
+    // How often, since it was last asked, a sample file could not be read when a
+    // note needed the rest of it, which cuts the note short. Any thread.
+    std::uint32_t takeFailedSampleReads() noexcept
+    {
+        return failedSampleReads.exchange (0, std::memory_order_relaxed);
+    }
+
     // Reload the retained soundfont path from disk. No-op when no path is
     // retained. Returns true on success.
     bool reloadCurrentFile (std::string& errorMessage);
@@ -187,6 +194,9 @@ public:
         hdccDispatchObserverContext = context;
         hdccDispatchObserver = observer;
     }
+
+    // Cleared or destroyed instruments whose synths still wait for their reads.
+    static int synthsBeingFreedForTest() noexcept;
    #endif
 
     // Control-block metadata for the stock auto-skin (non-ARIA SFZ that
@@ -218,6 +228,9 @@ private:
     // sfizz_set_samples_per_block and read by the audio thread under the same
     // lock, so the guard can never see a size sfizz has not applied yet.
     std::atomic<int> currentBlockSize { 512 };
+    double currentSampleRate = 0.0;   // guarded by sfizzLock; 0 until activate()
+    unsigned synthFailedReads = 0;    // guarded by sfizzLock; the current synth's own count
+    std::atomic<std::uint32_t> failedSampleReads { 0 };
     // Distinguishes a retained retry path from an instrument sfizz still holds.
     std::atomic<bool> runtimeLoaded { false };
     juce::String loadedFilePath;     // retained across failed loads
