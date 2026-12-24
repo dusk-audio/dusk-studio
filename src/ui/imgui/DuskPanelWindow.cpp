@@ -88,7 +88,9 @@ bool scenarioFramesOnDemand = false;
 bool scenarioFrameFloor = true;
 
 // The scenario runner and the screenshot harness count frames and wait for them, so
-// under either one the panels draw continuously unless a case asks otherwise.
+// under either one the panels draw continuously unless a case asks otherwise. One
+// dimmed behind a dialog draws as it does in use: on a software renderer its frames
+// would hold up the dialog in front.
 bool harnessDrawsContinuously()
 {
     static const bool continuous = std::getenv ("DUSKSTUDIO_RUN_SCENARIOS") != nullptr
@@ -1124,7 +1126,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         {
             const auto wanted = [this] (const char* why) { wantedFor = why; return true; };
             if (! owner.shown) return false;
-            if (harnessDrawsContinuously()) return wanted ("the harness draws every frame");
+            if (harnessDrawsContinuously() && owner.coverDim() <= 0.0f)
+                return wanted ("the harness draws every frame");
             if (! owner.capturePath.empty()) return wanted ("a capture");
             if (owner.view == nullptr || imguiContext == nullptr) return wanted ("no view yet");
             if (framesOwed > 0 || now - lastInputAt < kInputHold) return wanted (lastActivity);

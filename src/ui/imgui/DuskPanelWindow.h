@@ -444,10 +444,10 @@ public:
     static bool inputSeenForScenario() noexcept;
     // Whether any panel is inside its own frame now.
     static bool drawingForScenario() noexcept;
-    // Scenario runs and screenshot captures draw every panel continuously, because
-    // they count and wait for frames. On, the panels draw on demand as they do
-    // outside a run; `floor` off also drops the periodic safety frame, so an idle
-    // panel's count holds exactly.
+    // Scenario runs and screenshot captures draw every panel that nothing dims
+    // continuously, because they count and wait for frames. On, those draw on demand
+    // too, as they do outside a run; `floor` off also drops the periodic safety
+    // frame, so an idle panel's count holds exactly.
     static void framesOnDemandForScenario (bool onDemand, bool floor) noexcept;
     // How far the last frame drawn after a rest moved Dear ImGui's clock, in
     // seconds; cleared by the call, and empty when no such frame was drawn since.
