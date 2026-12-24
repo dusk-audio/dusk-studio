@@ -512,7 +512,7 @@ bool BounceEngine::processOfflineBlock (
 }
 
 std::unique_ptr<dusk::audio::IFileWriteSink>
-BounceEngine::makeStagedWriter (const std::filesystem::path& path, std::string& errOut,
+BounceEngine::makeStagedWriter (const std::filesystem::path& path, bool replaces, std::string& errOut,
                                 StagedRender& staged) const
 {
     const auto refuse = [&] (const std::error_code& why)
@@ -524,6 +524,7 @@ BounceEngine::makeStagedWriter (const std::filesystem::path& path, std::string& 
     std::error_code error;
     staged.destination = path;
     staged.previous = snapshotOf (staged.target());
+    if (staged.previous.existed && ! replaces) return refuse (std::make_error_code (std::errc::file_exists));
     if (staged.previous.existed)
     {
         staged.destination = std::filesystem::canonical (staged.target(), error);
@@ -665,6 +666,7 @@ bool BounceEngine::start (const std::filesystem::path& outFile, double sr, int b
         return false;
     }
     outputFile = std::move (path);
+    outputReplaces = isFileThere (outputFile);
     if (mode == Mode::Stems)
     {
         stemTargets = stems ? std::move (*stems) : collectStemTargets (session, outputFile);
@@ -690,6 +692,7 @@ bool BounceEngine::startMasterExport (const std::filesystem::path& outFile, doub
         return false;
     }
     outputFile = std::move (path);
+    outputReplaces = isFileThere (outputFile);
     return launchRender();
 }
 
@@ -838,7 +841,7 @@ void BounceEngine::run()
     constexpr int kNumChannels = 2;   // bounce is always stereo
     std::string writerErr;
     std::vector<StagedRender> staged (1);
-    auto writer = makeStagedWriter (outputFile, writerErr, staged.front());
+    auto writer = makeStagedWriter (outputFile, outputReplaces, writerErr, staged.front());
     if (writer == nullptr)
     {
         staged.clear();
@@ -1127,7 +1130,7 @@ bool BounceEngine::runStemsMode()
     for (size_t i = 0; i < targets.size(); ++i)
     {
         std::string writerErr;
-        auto writer = makeStagedWriter (targets[i].file, writerErr, staged[i]);
+        auto writer = makeStagedWriter (targets[i].file, targets[i].replaces, writerErr, staged[i]);
         if (writer == nullptr)
         {
             {
@@ -1290,7 +1293,7 @@ bool BounceEngine::runRealtimeMode()
     if (renderMode == Mode::Stems)
         files = stemTargets;
     else
-        files.push_back ({ StemTarget::Kind::Mix, -1, outputFile });
+        files.push_back ({ StemTarget::Kind::Mix, -1, outputFile, outputReplaces });
     const int numFiles = (int) files.size();
 
     // Capture scratches sized to the live block; the callback never hands the
@@ -1317,7 +1320,7 @@ bool BounceEngine::runRealtimeMode()
     for (size_t i = 0; i < files.size(); ++i)
     {
         std::string writerErr;
-        auto writer = makeStagedWriter (files[i].file, writerErr, staged[i]);
+        auto writer = makeStagedWriter (files[i].file, files[i].replaces, writerErr, staged[i]);
         if (writer == nullptr)
         {
             {

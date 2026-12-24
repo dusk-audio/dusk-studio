@@ -2594,7 +2594,7 @@ Dusk Studio detaches from the realtime audio device and renders the project offl
 
 A render writes to a temporary file beside its target and replaces the target only once it is complete. Cancel it, quit during it or run out of disk space, and the file it was to replace is exactly as it was. The files of a stem bounce are replaced together, when every stem is complete. A freeze writes a new file, and deletes it if the freeze does not finish.
 
-A render that cannot write one of its files, such as a read-only `mixdown.wav`, stops there, and its dialog reads "Could not write [file]: [reason]". One that finishes but cannot take a file's place, because another program changed that file or took its name while the render ran, reads "Could not replace [file]: [reason]" and leaves every file as it was.
+A render that cannot write one of its files, such as a read-only `mixdown.wav`, stops there, and its dialog reads "Could not write [file]: [reason]". So does one that finds a file which was not there when you started it, since it replaces only the files it asked you about. One that finishes but cannot take a file's place, because another program changed that file or took its name while the render ran, reads "Could not replace [file]: [reason]" and leaves every file as it was.
 
 If Dusk Studio crashes or is killed during a render, the temporary file stays beside the target, in a folder whose name starts with `.dusk-render-`. You can delete that folder.
 

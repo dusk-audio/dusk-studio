@@ -1837,7 +1837,7 @@ private:
    #endif
 };
 
-enum class Ending { Finished, Cancelled, DiskFull, DiskFullAtTheEnd, StemTaken };
+enum class Ending { Finished, Cancelled, DiskFull, DiskFullAtTheEnd, StemTaken, TakenAtTheStart };
 
 struct OverwriteLeg
 {
@@ -1881,6 +1881,8 @@ std::vector<OverwriteLeg> overwriteLegs (std::int64_t length)
        #endif
         if (render.mode == Mode::Stems)
             legs.push_back ({ name + ", a stem's name taken meanwhile", render, Ending::StemTaken });
+        if (render.mode != Mode::FreezeTrack)
+            legs.push_back ({ name + ", a name taken before the worker ran", render, Ending::TakenAtTheStart });
         legs.push_back ({ name + ", finished", render, Ending::Finished });
     }
     return legs;
@@ -1889,7 +1891,8 @@ std::vector<OverwriteLeg> overwriteLegs (std::int64_t length)
 // A render over an earlier file takes its place only once it is complete, and a
 // stem set only when every stem can. Cancelled, out of disk space part way or as
 // the file is finished, or kept from placing one stem, it leaves every earlier
-// file byte for byte and nothing of its own. A freeze writes to a new name, so
+// file byte for byte and nothing of its own. A file that was not there when it
+// was started, which nobody was asked about, stops it. A freeze writes to a new name, so
 // an unfinished one leaves no file.
 std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ctx)
 {
@@ -1929,15 +1932,20 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
                 outputs.push_back (target.file);
         }
         const auto taken = outputs.back();
+        const bool takesName = ending == Ending::StemTaken || ending == Ending::TakenAtTheStart;
         for (const auto& output : outputs)
-            if (! freeze && ! (ending == Ending::StemTaken && output == taken)
+            if (! freeze && ! (takesName && output == taken)
                 && ! ctx.expect (writeBytes (output, earlier), label + ": could not lay out the earlier file"))
             {
                 ctx.complete (ctx.verdict());
                 return;
             }
 
-        auto run = startRender (ctx, out, leg.render, {}, [ending, disk, taken, earlier] (BounceEngine& bounce, float progress)
+        auto run = startRender (ctx, out, leg.render, [ending, taken, earlier]
+        {
+            if (ending == Ending::TakenAtTheStart) writeBytes (taken, earlier);
+        },
+        [ending, disk, taken, earlier] (BounceEngine& bounce, float progress)
         {
             if (progress <= 0.0f) return;
             std::error_code ignored;
@@ -1970,6 +1978,9 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
             if (ending == Ending::StemTaken)
                 ctx.expect (run->error.rfind ("Could not replace " + taken.filename().u8string() + ": ", 0) == 0,
                             label + ": did not name the stem: '" + run->error + "'");
+            if (ending == Ending::TakenAtTheStart)
+                ctx.expect (run->error.rfind ("Could not write " + taken.filename().u8string() + ": ", 0) == 0,
+                            label + ": did not name the file: '" + run->error + "'");
 
             ctx.expect (filesIn (folder) == (freeze && ! finished ? 0 : (int) outputs.size()),
                         label + ": left " + std::to_string (filesIn (folder)) + " files in the folder");

@@ -371,7 +371,9 @@ canonical source.
 - **Bounce stems could overwrite a file it had not asked about.** A track
   armed from a control surface while the overwrite question was open added its
   stem to the bounce, over any file of that name. The question now comes back
-  with the new file in its list.
+  with the new file in its list. A file that another program puts under a
+  bounce's or stem's name after the question stops the render instead of being
+  replaced.
 - **A MIDI take could shorten or drop what it was recorded over.** A take
   longer than the one recorded over it lost its end from the region's previous
   takes, and an event less than a tick from a punch that was off the grid

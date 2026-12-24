@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 #include "OfflineRenderQuality.h"
 #include "../session/Session.h"
+#include "../foundation/Fs.h"
 #include "../foundation/Text.h"
 #include "audiofile/IFileWriteSink.h"
 #include <algorithm>
@@ -173,7 +174,16 @@ public:
         StemTarget::Kind kind;
         int index;
         std::filesystem::path file;
+        // The file was there when the targets were collected, so the user can
+        // have been asked about it. A render leaves one that appears later alone.
+        bool replaces;
     };
+
+    static bool isFileThere (const std::filesystem::path& file)
+    {
+        std::error_code ignored;
+        return std::filesystem::is_regular_file (dusk::fs::nativeIOPath (file), ignored);
+    }
 
     static std::vector<StemDestination> collectStemTargets (const Session& session,
                                                              const std::filesystem::path& base)
@@ -181,9 +191,10 @@ public:
         std::vector<StemDestination> targets;
         visitStemRoutes (session, [&] (StemTarget::Kind kind, int index, const std::string& tag, const std::string& name)
         {
-            targets.push_back ({ kind, index, kind == StemTarget::Kind::Track
-                                                ? stemOutputFile (base, index, name)
-                                                : namedStemOutputFile (base, tag, name) });
+            auto file = kind == StemTarget::Kind::Track ? stemOutputFile (base, index, name)
+                                                        : namedStemOutputFile (base, tag, name);
+            const bool replaces = isFileThere (file);
+            targets.push_back ({ kind, index, std::move (file), replaces });
         });
         return targets;
     }
@@ -226,7 +237,8 @@ public:
     //
     // The render writes to a temporary file beside its target and takes the
     // target's place once it is complete, a stem set all together. Cancelled or
-    // failed, it leaves what was there.
+    // failed, it leaves what was there. It replaces only a file that was there
+    // when this was called, or when `stems` was collected.
     //
     // realtimeCapture (MasterMix / Stems only): instead of detaching the
     // engine, the session PLAYS live and the callback streams the capture
@@ -445,6 +457,7 @@ private:
     const int    renderOversamplingFactor;
 
     std::filesystem::path outputFile;
+    bool outputReplaces = false;   // StemDestination::replaces, for outputFile
     std::filesystem::path freezeOutput;
     // Mode::Stems: what collectStemTargets found when start() ran on the
     // message thread, before the worker exists. The worker only reads it.
@@ -481,7 +494,7 @@ private:
 
     struct StagedRender;
     std::unique_ptr<dusk::audio::IFileWriteSink>
-        makeStagedWriter (const std::filesystem::path& path, std::string& errOut,
+        makeStagedWriter (const std::filesystem::path& path, bool replaces, std::string& errOut,
                           StagedRender& staged) const;
 
     // Puts finished renders in place of their targets, all of them or none.

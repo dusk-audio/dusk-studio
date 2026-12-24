@@ -5635,8 +5635,7 @@ void MainComponent::bounceStems (const std::filesystem::path& base,
     std::string names;
     for (const auto& stem : stems)
     {
-        std::error_code ignored;
-        if (! std::filesystem::is_regular_file (stem.file, ignored)) continue;
+        if (! stem.replaces) continue;
         existing.push_back (stem.file);
         names += stem.file.filename().u8string() + "\n";
     }
