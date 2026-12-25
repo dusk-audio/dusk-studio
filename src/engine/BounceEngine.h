@@ -392,8 +392,15 @@ private:
     // start error while another BounceEngine has it.
     bool claimEngine();
     void releaseEngine() noexcept;
-    // Since the claim, whether a soundfont was cut short by a sample file that
-    // could not be read. Sets the error, naming the track.
+
+    // Detaches the engine from the device and prepares it for an offline render,
+    // through runOnMessageThread, whose result it returns.
+    bool takeEngineOffline();
+
+    // What live playing could not read before the render is not the render's.
+    void forgetEarlierSoundfontFailures();
+    // Whether a soundfont was cut short since then by a sample file that could
+    // not be read. Sets the error, naming the track.
     bool soundfontCutShort();
 
     // Last step of run(): the claim goes first, so that whoever sees

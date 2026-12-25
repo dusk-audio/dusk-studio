@@ -344,13 +344,29 @@ bool BounceEngine::claimEngine()
         return false;
     }
     engineClaimed.store (true, std::memory_order_release);
+    return true;
+}
+
+bool BounceEngine::takeEngineOffline()
+{
+    return runOnMessageThread ([this]
+    {
+        engine.detachAudioCallback();
+        engine.settleStripSettings();
+        engine.setRenderOversamplingOverride (renderOversamplingFactor);
+        engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
+        forgetEarlierSoundfontFailures();
+    });
+}
+
+void BounceEngine::forgetEarlierSoundfontFailures()
+{
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         auto& strip = engine.getChannelStrip (t);
         strip.forgetUncountedSoundfontFailures();
         soundfontFailuresBefore[(std::size_t) t] = strip.soundfontReadFailures();
     }
-    return true;
 }
 
 bool BounceEngine::soundfontCutShort()
@@ -854,16 +870,8 @@ void BounceEngine::run()
     // callback ourselves at non-realtime pace. State is restored at the
     // bottom of this function regardless of how we exit.
     ScopedOfflineRender offlineGuard (engine);
-    // Detach + re-prepare on the message thread: prepareForSelfTest reaches every
-    // hosted plugin's (de)activate, which the CLAP contract forbids off the main
-    // thread. The render override is cleared before the live re-prepare below.
-    if (! runOnMessageThread ([this]
-        {
-            engine.detachAudioCallback();
-            engine.settleStripSettings();
-            engine.setRenderOversamplingOverride (renderOversamplingFactor);
-            engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
-        }))
+    // The render override is cleared before the live re-prepare below.
+    if (! takeEngineOffline())
     {
         // Detach/prepare never ran (shutdown or dead message queue). The engine
         // is still live-attached and unprepared for offline - touch no engine
@@ -1089,16 +1097,8 @@ bool BounceEngine::runStemsMode()
     const auto& targets = stemTargets;
 
     ScopedOfflineRender offlineGuard (engine);
-    // Detach + re-prepare on the message thread (plugin (de)activate must not run
-    // on this worker - see runOnMessageThread). Clear the render override before
-    // the live re-prepare below.
-    if (! runOnMessageThread ([this]
-        {
-            engine.detachAudioCallback();
-            engine.settleStripSettings();
-            engine.setRenderOversamplingOverride (renderOversamplingFactor);
-            engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
-        }))
+    // The render override is cleared before the live re-prepare below.
+    if (! takeEngineOffline())
         return false;   // shutdown before detach/prepare - engine untouched
 
     auto& transport = engine.getTransport();
@@ -1378,6 +1378,7 @@ bool BounceEngine::runRealtimeMode()
                 }
                 transport.setLoopEnabled (false);
                 transport.setPlayhead (0);
+                forgetEarlierSoundfontFailures();
                 engine.play (PlaybackEngine::Audition::Ignore);
             }))
         {
@@ -1583,16 +1584,8 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::pat
         return false;
     }
 
-    // Detach + offline-prepare, exactly like the stem path (on the message
-    // thread - plugin (de)activate must not run on this worker).
     ScopedOfflineRender offlineGuard (engine);
-    if (! runOnMessageThread ([this]
-        {
-            engine.detachAudioCallback();
-            engine.settleStripSettings();
-            engine.setRenderOversamplingOverride (renderOversamplingFactor);
-            engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
-        }))
+    if (! takeEngineOffline())
     {
         // Detach/prepare never ran (shutdown) - engine untouched. Drop the
         // 0-byte file we truncated above and bail.

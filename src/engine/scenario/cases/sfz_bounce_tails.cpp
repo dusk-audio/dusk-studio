@@ -11,6 +11,7 @@
 #if DUSKSTUDIO_HAS_MULTISAMPLE
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -19,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -154,6 +156,44 @@ void bounceKeyedBus (ScenarioContext& ctx, const std::shared_ptr<Run>& run, cons
             session.track (kTrack).strip.mute.store (false);
             then();
         });
+    });
+}
+
+// With the sample gone, a note of it played live after the render was accepted,
+// while the engine still plays live, is not the render's.
+void bounceAfterLiveLoss (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::filesystem::path& out,
+                          std::function<void()> then)
+{
+    auto& regions = ctx.session().track (kTrack).midiRegions;
+    const auto all = regions.current();
+    auto without = all;
+    auto& notes = without.front().notes;
+    notes.erase (notes.begin() + kLostNote);
+    regions.publish (std::make_unique<std::vector<MidiRegion>> (std::move (without)));
+
+    renderTo (ctx, run, [&ctx, out] (BounceEngine& bounce)
+    {
+        bounce.onAccepted = [&ctx]
+        {
+            auto& engine = ctx.engine();
+            const auto& strip = engine.getChannelStrip (kTrack);
+            const auto before = strip.soundfontReadFailures();
+            ctx.expect (engine.auditionNoteOn (kTrack, 1, kFirstKey + kLostNote, 127), "the live note was not taken");
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+            while (strip.soundfontReadFailures() == before && std::chrono::steady_clock::now() < deadline)
+            {
+                ctx.pump (1);
+                std::this_thread::sleep_for (std::chrono::milliseconds (1));
+            }
+            ctx.expect (strip.soundfontReadFailures() != before, "the live note did not miss its sample");
+            engine.auditionNoteOff (kTrack, 1, kFirstKey + kLostNote);
+        };
+        return bounce.start (out, kRate, 1024, 0.2, BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav);
+    }, [&ctx, &regions, run, all, then = std::move (then)]
+    {
+        ctx.expect (run->ok, "a sample missed by a live note before the render failed the bounce: " + run->error);
+        regions.publish (std::make_unique<std::vector<MidiRegion>> (all));
+        then();
     });
 }
 
@@ -303,7 +343,10 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
             };
             renderAroundLostSample (ctx, run, [&ctx, run, putBack]
             {
-                bounceKeyedBus (ctx, run, ctx.sessionDir() / "without.wav", putBack);
+                bounceKeyedBus (ctx, run, ctx.sessionDir() / "without.wav", [&ctx, run, putBack]
+                {
+                    bounceAfterLiveLoss (ctx, run, ctx.sessionDir() / "without.wav", putBack);
+                });
             });
         });
     }, "the soundfont load did not finish");

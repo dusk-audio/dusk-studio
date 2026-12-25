@@ -2141,7 +2141,8 @@ void AudioEngine::discardTransportRequests() noexcept
 void AudioEngine::releaseRender() noexcept
 {
     // What came in since the last service was meant for the render's transport,
-    // and would move the live one.
+    // and would move the live one. It goes first: once the claim is gone, a
+    // service on the message thread could act on it.
     discardTransportRequests();
     renderClaimed.store (false, std::memory_order_release);
 }
