@@ -6,7 +6,6 @@
 #include "session/Session.h"
 #include "session/TakeComp.h"
 #include "session/UnreferencedAudio.h"
-#include "TestTempDirectory.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
@@ -987,9 +986,9 @@ TEST_CASE ("A short last MIDI pass leaves the older region to the longest pass, 
 TEST_CASE ("Recording over a short last MIDI pass keeps the longer pass before it whole",
            "[recording][recordmanager][loop-takes][midi][history]")
 {
-    const test::TempDirectory temp ("dusk-midi-over-short-pass");
+    const auto temp = makeSessionDir ("dusk-midi-over-short-pass-");
     Session session;
-    armTrack (session, juce::File (juce::String (temp.path().u8string())), Track::Mode::Midi);
+    armTrack (session, temp.dir, Track::Mode::Midi);
 
     RecordManager manager (session);
     const auto plan = loopPlan();
