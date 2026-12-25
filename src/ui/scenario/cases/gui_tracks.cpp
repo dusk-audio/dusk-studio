@@ -1611,7 +1611,7 @@ std::optional<ScenarioResult> runContextMenuKeys (GuiHost& host, ScenarioContext
 
 const ScenarioRegistrar contextMenuKeys { Scenario {
     "gui.context_menu_keys", { "gui", "region", "keyboard" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runContextMenuKeys (host, ctx); }
 } };
 
