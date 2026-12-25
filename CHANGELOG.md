@@ -387,7 +387,9 @@ canonical source.
   files into another session's folder either: it names the plug-in and asks.
 - **A bounce finished with notes missing when a soundfont lost a sample.** A
   sample that could no longer be read, on an unplugged drive for one, or whose
-  file had become shorter, cut its notes short without a word. The render now
+  file had become shorter, cut its notes short without a word. So did a read
+  that failed only once. A sample that failed to open while its instrument
+  loaded played wrong, or closed Dusk Studio on the first note. The render now
   stops and names the track.
 - **Clearing a soundfont could freeze the window.** With a sample still being
   read from a drive that had stopped answering, Clear and unload waited for
