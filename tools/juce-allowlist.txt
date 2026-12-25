@@ -4,7 +4,7 @@ src/dsp/AuxLaneStrip.cpp	14
 src/dsp/AuxLaneStrip.h	19
 src/dsp/ChannelStrip.cpp	13
 src/dsp/ChannelStrip.h	17
-src/engine/AudioEngine.cpp	40
+src/engine/AudioEngine.cpp	39
 src/engine/AudioEngine.h	5
 src/engine/AudioPipelineSelfTest.cpp	22
 src/engine/BounceEngine.cpp	8
@@ -30,7 +30,7 @@ src/engine/ipc/IpcSelfTest.cpp	4
 src/engine/ipc/PluginHostMain.cpp	43
 src/engine/midi/JuceMidiBackend.cpp	13
 src/engine/midi/JuceMidiBackend.h	2
-src/engine/multisample/DuskMultisampleProcessor.cpp	43
+src/engine/multisample/DuskMultisampleProcessor.cpp	36
 src/engine/multisample/DuskMultisampleProcessor.h	12
 src/engine/multisample/Sf2ToSfz.cpp	7
 src/engine/multisample/Sf2ToSfz.h	4
@@ -84,7 +84,7 @@ src/ui/ImportTargetPicker.cpp	93
 src/ui/ImportTargetPicker.h	11
 src/ui/Lv2PluginEditorComponent.cpp	3
 src/ui/Lv2PluginEditorComponent.h	4
-src/ui/MainComponent.cpp	382
+src/ui/MainComponent.cpp	380
 src/ui/MainComponent.h	53
 src/ui/MidiBindingsPanel.cpp	46
 src/ui/MidiBindingsPanel.h	15

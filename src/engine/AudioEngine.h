@@ -303,6 +303,19 @@ public:
     bool changeSfzLibraryLocation (std::filesystem::path destination, bool moveExisting, std::string& error);
     std::vector<sfz::ManagedSfzLocator> managedSfzInUse() const;
     void setAssetRenderActive (bool active) noexcept;
+
+    // One render at a time drives the engine: a bounce, stems, a freeze or a
+    // master export each move the transport, the stage and the mastering player.
+    // BounceEngine claims it before anything else of a render happens and lets
+    // go once the live engine is back. While it is claimed the transport is the
+    // render's alone, so transport input from the user has to be left out.
+    bool claimRender() noexcept
+    {
+        bool expected = false;
+        return renderClaimed.compare_exchange_strong (expected, true, std::memory_order_acq_rel);
+    }
+    void releaseRender() noexcept;
+    bool isRenderClaimed() const noexcept { return renderClaimed.load (std::memory_order_acquire); }
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     bool requestNativeMultisampleLoad (
         int trackIndex, std::filesystem::path path,
@@ -704,6 +717,7 @@ public:
     void armRealtimeBounce (RtBounceSink* sinks, int count) noexcept
     {
         rtBounceAborted.store (false, std::memory_order_relaxed);
+        rtBounceRolled.store (false, std::memory_order_relaxed);
         rtBounceSinks.store (sinks, std::memory_order_relaxed);
         rtBounceSinkCount.store (count, std::memory_order_release);
     }
@@ -714,6 +728,12 @@ public:
     bool wasRealtimeBounceAborted() const noexcept
     {
         return rtBounceAborted.load (std::memory_order_acquire);
+    }
+    // True once the armed sinks have a block to print. The strips' soundfont
+    // failures are marked (ChannelStrip::markSoundfontFailures) just before it.
+    bool hasRealtimeBounceRolled() const noexcept
+    {
+        return rtBounceRolled.load (std::memory_order_acquire);
     }
     void disarmRealtimeBounce() noexcept
     {
@@ -868,6 +888,9 @@ public:
         };
         std::array<Slot, Session::kNumTracks> tracks;
         std::array<std::array<Slot, AuxLaneParams::kMaxLanePlugins>, Session::kNumAuxLanes> aux;
+        // Owners whose LV2 plug-in keeps its last saved state, because a link
+        // makes its state folder another session's.
+        std::vector<int> lv2Kept;
     };
     // Message thread only; consume the prepared snapshot before yielding to other edits.
     // Preparation changes no Session fields or native sidecar files. A slot whose
@@ -876,9 +899,11 @@ public:
     // could not capture keep what it fell back on, unread, and do not fail this
     // one. False when a slot failed here; the preparation still comes back, so it
     // can be offered to a later keepFrom. Kept slots stay unsaved in
-    // pluginStateBaseline().
+    // pluginStateBaseline(). lv2StateRoot is the session folder the save will
+    // put LV2 state files in, empty when it stages them for a new one.
     bool preparePluginStateForSave (PreparedPluginState&, std::string& error,
-                                    const PreparedPluginState* keepFrom = nullptr);
+                                    const PreparedPluginState* keepFrom = nullptr,
+                                    const std::filesystem::path& lv2StateRoot = {});
     bool publishPluginStateForSave (bool capturePluginState = false,
                                      const PreparedPluginState* prepared = nullptr,
                                      std::string* error = nullptr,
@@ -1134,6 +1159,8 @@ private:
     RecordManager   recordManager   { session };
     std::unique_ptr<sfz::LibraryService> sfzLibrary;
     std::atomic<unsigned> assetRenderHolds { 0 };
+    std::atomic<bool> renderClaimed { false };
+    void discardTransportRequests() noexcept;
     std::mutex assetPauseMutex;
     void updateAssetWorkPause() noexcept;
     // takeStarting: Record is about to open its files, with the audio thread
@@ -1344,6 +1371,7 @@ private:
     std::atomic<AudioEngine::RtBounceSink*> rtBounceSinks { nullptr };
     std::atomic<int> rtBounceSinkCount { 0 };
     std::atomic<bool> rtBounceAborted { false };
+    std::atomic<bool> rtBounceRolled { false };
 
     std::array<ChannelStrip, Session::kNumTracks> stripStorage;
     // The strip each track slot runs, by slot. The strips stay where they are
@@ -1446,8 +1474,12 @@ private:
     // The block's compressor keys (keyrouting::Routing): which strip keys
     // which, and the groups strips run in so a key is taken in the block it
     // keys. The audio thread resolves it from the session at the top of the
-    // strip pass and wires the strips to it.
+    // strip pass and wires the strips to it, after routeReturnMutes has decided
+    // which buses and aux returns are in the mix.
+    void routeReturnMutes (std::int64_t blockStart, bool anyBusSolo) noexcept;
     void resolveBlockKeys() noexcept;
+    std::array<bool, Session::kNumBuses> busPasses {};
+    std::array<bool, Session::kNumAuxLanes> auxPasses {};
     keyrouting::Routing blockKeys;
 
     // The block's lane plan. The audio thread writes it before runBlock, whose

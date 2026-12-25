@@ -445,3 +445,94 @@ TEST_CASE ("A resting strip's noise gate shuts through the silence",
     else
         CHECK (peak > 1.0e-4f);
 }
+
+// ChannelStrip::outputReachesMix says whether a render needs what the strip
+// plays: whether it gets to the mix through a bus or a send that is in it, or
+// to a stem of its own.
+namespace
+{
+struct Routed : Strip
+{
+    static constexpr int kRampBlocks = 15;   // the strip's 20 ms ramps
+    const Block tone = toneBlock (0.25f);
+    std::array<bool, ChannelStrip::kNumBuses> busIn {};
+    std::array<bool, ChannelStrip::kNumAuxSends> auxIn {};
+
+    Routed() : Strip (ChannelStrip::kInsertEmpty) {}
+
+    bool reaches() const { return strip.outputReachesMix (busIn, auxIn); }
+    void play (int blocks) { for (int b = 0; b < blocks; ++b) block (tone.data(), nullptr, false, true); }
+};
+} // namespace
+
+TEST_CASE ("A strip reaches the mix through a bus or a send that is in it, and its own stem always",
+           "[channel-strip][routing]")
+{
+    Routed s;
+    CHECK (s.reaches());                  // no bus: straight to the master
+    s.params.busAssign[1] = true;
+    CHECK_FALSE (s.reaches());
+    s.params.busAssign[2] = true;
+    s.busIn[0] = true;
+    CHECK_FALSE (s.reaches());
+    s.busIn[2] = true;
+    CHECK (s.reaches());
+    s.busIn[2] = false;
+
+    s.auxIn[0] = s.auxIn[1] = true;
+    CHECK_FALSE (s.reaches());
+    s.params.liveAuxSendDb[3] = 0.0f;     // an aux that is out
+    CHECK_FALSE (s.reaches());
+    s.params.liveAuxSendDb[1] = -20.0f;
+    CHECK (s.reaches());
+    s.params.auxSendsBypassed = true;
+    CHECK_FALSE (s.reaches());
+
+    Block tapL {}, tapR {};
+    s.strip.setStemCapture (tapL.data(), tapR.data());
+    CHECK (s.reaches());
+}
+
+TEST_CASE ("A strip reaches the mix until a route or a send that was closed has faded out",
+           "[channel-strip][routing]")
+{
+    Routed s;
+    const auto fadesOut = [&s]
+    {
+        CHECK (s.reaches());
+        s.play (1);
+        CHECK (s.reaches());
+        s.play (Routed::kRampBlocks);
+        CHECK_FALSE (s.reaches());
+    };
+
+    SECTION ("from the master to a bus that is out")
+    {
+        s.play (Routed::kRampBlocks + 1);
+        s.params.busAssign[0] = true;
+        fadesOut();
+    }
+    SECTION ("from a bus that is in to one that is out")
+    {
+        s.busIn[1] = true;
+        s.params.busAssign[1] = true;
+        s.play (Routed::kRampBlocks + 1);
+        s.params.busAssign[1] = false;
+        s.params.busAssign[0] = true;
+        fadesOut();
+    }
+    SECTION ("a send turned off, and the sends bypassed")
+    {
+        s.auxIn[2] = true;
+        s.params.busAssign[0] = true;
+        for (const bool bypass : { false, true })
+        {
+            CAPTURE (bypass);
+            s.params.liveAuxSendDb[2] = 0.0f;
+            s.play (Routed::kRampBlocks + 1);
+            if (bypass) s.params.auxSendsBypassed = true;
+            else        s.params.liveAuxSendDb[2] = duskstudio::ChannelStripParams::kAuxSendOffDb;
+            fadesOut();
+        }
+    }
+}

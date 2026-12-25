@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "TestFolderLink.h"
 #include "TestTempDirectory.h"
 #include "foundation/Fs.h"
 
@@ -219,4 +220,30 @@ TEST_CASE ("loadFileAsString returns nothing for a path it opens but cannot read
     CHECK (text.empty());
     std::error_code error;
     stdfs::remove_all (directory, error);
+}
+
+TEST_CASE ("A linked folder below a root is found wherever it is on the way down", "[foundation][fs]")
+{
+    const duskstudio::test::TempDirectory temp ("dusk-linked-folder-");
+    const auto real = temp.path() / "real";
+    const auto elsewhere = temp.path() / "elsewhere";
+    stdfs::create_directories (real / "audio" / "freeze");
+    stdfs::create_directories (elsewhere / "freeze");
+    std::error_code error;
+
+    CHECK (fs::linkedFolderBelow (real, real / "audio" / "freeze", error).empty());
+    CHECK_FALSE (error);
+    CHECK (fs::linkedFolderBelow (real, real / "audio" / "missing" / "deeper", error).empty());
+    CHECK_FALSE (error);
+    CHECK (fs::linkedFolderBelow (real, elsewhere, error) == elsewhere);
+
+    // A session opened through a link to its own folder still owns what is in it.
+    duskstudio::test::linkFolder (real, temp.path() / "opened");
+    CHECK (fs::linkedFolderBelow (temp.path() / "opened", temp.path() / "opened" / "audio" / "freeze", error).empty());
+    CHECK_FALSE (error);
+
+    duskstudio::test::linkFolder (elsewhere, real / "borrowed");
+    CHECK (fs::linkedFolderBelow (real, real / "borrowed", error) == real / "borrowed");
+    CHECK (fs::linkedFolderBelow (real, real / "borrowed" / "freeze", error) == real / "borrowed");
+    CHECK_FALSE (error);
 }

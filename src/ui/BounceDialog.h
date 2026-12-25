@@ -4,7 +4,9 @@
 #include "../foundation/MessageThread.h"
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 #include "../engine/BounceEngine.h"
 #include "MiniTimelineStrip.h"
 #include "RenderInProgress.h"
@@ -33,7 +35,7 @@ public:
     // realtime plays the session live and captures it (hardware inserts
     // print); MasterMix / Stems only. beforeRender runs inside the constructor
     // once the render is accepted and before it opens any file, and not at all
-    // when it cannot start.
+    // when it cannot start. stems: as in BounceEngine::start.
     BounceDialog (AudioEngine& engine,
                    Session& session,
                    const std::filesystem::path& outputFile,
@@ -43,7 +45,8 @@ public:
                    double renderSampleRate = 0.0,
                    int wavBitDepth = 24,
                    bool realtime = false,
-                   std::function<void()> beforeRender = {});
+                   std::function<void()> beforeRender = {},
+                   std::optional<std::vector<BounceEngine::StemDestination>> stems = std::nullopt);
     ~BounceDialog() override;
     bool isRenderRunning() const override { return bounceEngine != nullptr && bounceEngine->isRendering(); }
     bool hasUnfinishedRender() const override { return bounceEngine != nullptr && ! finished; }

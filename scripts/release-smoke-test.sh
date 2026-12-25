@@ -173,7 +173,7 @@ run_app() {
 if [[ "$PLATFORM" == "linux" && -n "$ROOT" ]]; then
     if command -v Xvfb >/dev/null 2>&1; then
         DISPLAY_NUM=":$(( 90 + RANDOM % 8 ))"
-        Xvfb "$DISPLAY_NUM" -screen 0 1280x800x24 >/dev/null 2>&1 &
+        Xvfb "$DISPLAY_NUM" -screen 0 1280x800x24 -noreset >/dev/null 2>&1 &
         XVFB_PID=$!
         sleep 3
     else

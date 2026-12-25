@@ -268,10 +268,28 @@ public:
     bool commitNativeMultisample (NativeMultisampleSlot::PrimedLoad& primed);
     bool nativeMultisampleReloadFailed() const noexcept { return multisampleReloadFailed.load (std::memory_order_relaxed); }
     void markNativeMultisampleRestoreFailed() noexcept { multisampleReloadFailed.store (true, std::memory_order_relaxed); }
+    // How often a sample of the strip's soundfonts could not be read when a note
+    // needed it, while the strip was heard (setHeard). Any thread; only goes up.
+    std::uint32_t soundfontReadFailures() const noexcept { return multisampleReadFailures.load (std::memory_order_relaxed); }
+    // Starts the count of soundfontFailuresSinceMark over, so that a render is
+    // not blamed for a note played before it. On the audio thread between
+    // blocks, or with the engine detached from it.
+    void markSoundfontFailures() noexcept
+    {
+        if (auto* instrument = nativeMultisampleSlot.getInstance()) instrument->forgetUncountedFailedReads();
+        multisampleFailuresMark.store (soundfontReadFailures(), std::memory_order_relaxed);
+    }
+    std::uint32_t soundfontFailuresSinceMark() const noexcept
+    {
+        return soundfontReadFailures() - multisampleFailuresMark.load (std::memory_order_relaxed);
+    }
 #else
     bool isNativeMultisampleLoaded() const noexcept { return false; }
     void unloadNativeMultisample() noexcept {}
     bool nativeMultisampleReloadFailed() const noexcept { return false; }
+    std::uint32_t soundfontReadFailures() const noexcept { return 0; }
+    void markSoundfontFailures() noexcept {}
+    std::uint32_t soundfontFailuresSinceMark() const noexcept { return 0; }
 #endif
 
     // Built-in unit rung - same contract as the CLAP block above, with a
@@ -457,6 +475,7 @@ public:
     // it costs nothing on the live path. Message thread only, set while the
     // engine is detached for the offline render - never during live audio.
     void setFreezeCapture (float* l, float* r) noexcept { freezeCapL = l; freezeCapR = r; }
+    bool isFreezeCapturing() const noexcept { return freezeCapL != nullptr && freezeCapR != nullptr; }
 
     // setStemCapture points the strip at a stereo scratch the stems render
     // reads each block: the post-fader / post-pan output (the track's full
@@ -481,6 +500,15 @@ public:
     // before the block.
     void setKeySource (const ChannelStrip* source) noexcept { keySourceStrip = source; }
     void setKeyTapWanted (bool wanted) noexcept { keyTapWanted = wanted; }
+    // Says the strip is in the mix, is printed or keys a compressor that is
+    // heard this block. Engine, audio thread, before the block.
+    void setHeard (bool isHeard) noexcept { heard = isHeard; }
+    // Whether what the strip puts out can sound in the mix or in a stem of its
+    // own, given the buses and aux returns that are in the mix. Only routes and
+    // mutes count: a fader that is down is a level. Audio thread, once the
+    // block's sends are routed.
+    bool outputReachesMix (const std::array<bool, kNumBuses>& busIn,
+                           const std::array<bool, kNumAuxSends>& auxIn) const noexcept;
 
     // The delays keyrouting::delaysFor gives this strip: `compensation` joins
     // its delay compensation ahead of the EQ, `pre` is the part of it that
@@ -589,6 +617,8 @@ private:
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     NativeMultisampleSlot nativeMultisampleSlot;
     std::atomic<bool>     multisampleReloadFailed { false };
+    std::atomic<std::uint32_t> multisampleReadFailures { 0 };
+    std::atomic<std::uint32_t> multisampleFailuresMark { 0 };
 #endif
     builtin::NativeBuiltinSlot builtinSlot;
     std::atomic<bool>          builtinRestoreFailed { false };
@@ -785,6 +815,7 @@ private:
     // the block; keyOut* what this block published (keyTapL).
     const ChannelStrip* keySourceStrip = nullptr;
     bool keyTapWanted = false;
+    bool heard = true;
     const float* keyOutL = nullptr;
     const float* keyOutR = nullptr;
     const float* busKeyOutL = nullptr;

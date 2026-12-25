@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "TestFolderLink.h"
 #include "TestTempDirectory.h"
 #include "foundation/Fs.h"
 #include "session/SessionBackups.h"
@@ -337,6 +338,25 @@ TEST_CASE ("Keeping a session backup applies retention to the backups folder", "
     CHECK (result.removed == expected);
     CHECK (namesIn (folder).size() == 21);
     CHECK (read (folder / "notes.txt") == "mine");
+}
+
+TEST_CASE ("Retention removes nothing through a backups folder that is a link", "[session][backups]")
+{
+    const duskstudio::test::TempDirectory temp ("dusk-session-backups-linked-");
+    const auto theirs = temp.path() / "original" / "backups";
+    const auto dir = temp.path() / "second";
+    stdfs::create_directories (theirs);
+    stdfs::create_directory (dir);
+    const auto old = namesFrom (Clock::now() - Days (100), 25, std::chrono::seconds (1));
+    for (const auto& name : old)
+        write (theirs / name, name);
+    duskstudio::test::linkFolder (theirs, dir / "backups");
+
+    const auto result = backups::keepSaved (dir, Clock::now(), "{}");
+    CHECK (result.failures.empty());
+    CHECK (result.removed.empty());
+    for (const auto& name : old)
+        CHECK (read (theirs / name) == name);
 }
 
 TEST_CASE ("Retention keeps a pinned backup until its pin goes", "[session][backups]")

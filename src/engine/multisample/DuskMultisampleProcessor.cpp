@@ -11,6 +11,14 @@
 #include <sfizz.h>
 
 #include <algorithm>
+#include <chrono>
+#include <deque>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <system_error>
+#include <thread>
+#include <utility>
 
 namespace duskstudio
 {
@@ -23,7 +31,119 @@ bool isRenderCancelled (void* flag)
 {
     return static_cast<const std::atomic<bool>*> (flag)->load (std::memory_order_relaxed);
 }
+
+sfizz_synth_t* createSynth()
+{
+    auto* synth = sfizz_create_synth();
+    if (synth == nullptr) return nullptr;
+    // Offline blocks run in sfizz's freewheeling mode, which has interpolation
+    // settings of its own. Give it the live ones: a render should differ from
+    // playback in waiting for the disk, not in how the instrument sounds.
+    sfizz_set_sample_quality (synth, SFIZZ_PROCESS_FREEWHEELING,
+                              sfizz_get_sample_quality (synth, SFIZZ_PROCESS_LIVE));
+    sfizz_set_oscillator_quality (synth, SFIZZ_PROCESS_FREEWHEELING,
+                                  sfizz_get_oscillator_quality (synth, SFIZZ_PROCESS_LIVE));
+    return synth;
 }
+
+void deleteSampleFolder (const std::filesystem::path& folder)
+{
+    std::error_code ignored;
+    if (! folder.empty()) std::filesystem::remove_all (dusk::fs::nativeIOPath (folder), ignored);
+}
+
+// Frees synths, and then deletes the folders of samples made for them. sfizz waits,
+// for as long as it takes, for reads it has going, and one from a drive that stopped
+// answering may never end. That wait gets a thread of its own, which the caller,
+// usually the UI, gives up on after a moment. Only a few may hang like that at once;
+// what comes after them keeps its memory until one of them is done.
+class SynthRetirer
+{
+public:
+    void retire (sfizz_synth_t* synth, std::filesystem::path sampleFolder)
+    {
+        if (synth == nullptr && sampleFolder.empty()) return;
+        const auto released = std::make_shared<std::atomic<bool>> (false);
+        {
+            const std::lock_guard<std::mutex> lock (mutex);
+            waiting.push_back ({ synth, std::move (sampleFolder), released });
+            ++held;
+            if (threads == DuskMultisampleProcessor::kMaxSynthFreeingThreads) return;
+            try
+            {
+                std::thread ([this] { work(); }).detach();
+                ++threads;
+            }
+            catch (const std::system_error&)
+            {
+                // Freeing it here could hang the caller. A running thread or the
+                // next one started takes it.
+                return;
+            }
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (250);
+        while (! released->load (std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+    }
+
+    int numHeld() const    { const std::lock_guard<std::mutex> lock (mutex); return held; }
+    int numThreads() const { const std::lock_guard<std::mutex> lock (mutex); return threads; }
+
+private:
+    struct Retired
+    {
+        sfizz_synth_t* synth;
+        std::filesystem::path sampleFolder;
+        std::shared_ptr<std::atomic<bool>> released;
+    };
+
+    void work()
+    {
+        for (;;)
+        {
+            Retired next;
+            {
+                const std::lock_guard<std::mutex> lock (mutex);
+                if (waiting.empty())
+                {
+                    --threads;
+                    return;
+                }
+                next = std::move (waiting.front());
+                waiting.pop_front();
+            }
+            if (next.synth != nullptr) sfizz_free (next.synth);
+            deleteSampleFolder (next.sampleFolder);
+            next.released->store (true, std::memory_order_release);
+            const std::lock_guard<std::mutex> lock (mutex);
+            --held;
+        }
+    }
+
+    mutable std::mutex mutex;
+    std::deque<Retired> waiting;
+    int held = 0, threads = 0;
+};
+
+// Never destroyed: a thread that hangs outlives every static object.
+SynthRetirer& synthRetirer()
+{
+    static auto& retirer = *new SynthRetirer;
+    return retirer;
+}
+}
+
+#if defined(DUSKSTUDIO_TESTS)
+int DuskMultisampleProcessor::synthsBeingFreedForTest() noexcept
+{
+    return synthRetirer().numHeld();
+}
+
+int DuskMultisampleProcessor::synthFreeingThreadsForTest() noexcept
+{
+    return synthRetirer().numThreads();
+}
+#endif
 
 struct DuskMultisampleProcessor::Impl
 {
@@ -33,7 +153,7 @@ struct DuskMultisampleProcessor::Impl
     // run it through the sfizz engine (no fluidsynth dependency). This
     // dir holds the extracted samples for the currently loaded SF2;
     // deleted on reload / clear / destruction.
-    juce::File sf2TempDir;
+    std::filesystem::path sf2TempDir;
 };
 
 DuskMultisampleProcessor::DuskMultisampleProcessor()
@@ -50,22 +170,11 @@ DuskMultisampleProcessor::DuskMultisampleProcessor()
     layout.eventInIndex = 0;
     layout.isInstrument = true;
 
-    impl->synth = sfizz_create_synth();
+    impl->synth = createSynth();
     // sfizz allocates per-voice state lazily on activate(), so the ctor is
     // cheap.
     // Match sfizz's initial gain so the first render applies our requested volume.
     if (impl->synth != nullptr) lastAppliedVolDb = sfizz_get_volume (impl->synth);
-
-    // Offline blocks run in sfizz's freewheeling mode, which has interpolation
-    // settings of its own. Give it the live ones: a render should differ from
-    // playback in waiting for the disk, not in how the instrument sounds.
-    if (impl->synth != nullptr)
-    {
-        sfizz_set_sample_quality (impl->synth, SFIZZ_PROCESS_FREEWHEELING,
-                                  sfizz_get_sample_quality (impl->synth, SFIZZ_PROCESS_LIVE));
-        sfizz_set_oscillator_quality (impl->synth, SFIZZ_PROCESS_FREEWHEELING,
-                                      sfizz_get_oscillator_quality (impl->synth, SFIZZ_PROCESS_LIVE));
-    }
 
     // -1 = "CC never set by the UI" so widgets fall back to their own
     // default instead of snapping to 0.
@@ -93,8 +202,7 @@ float DuskMultisampleProcessor::getHDCC (int cc) const noexcept
 std::filesystem::path DuskMultisampleProcessor::getControlImagePath() const
 {
     const auto path = getLoadedPathSnapshot();
-    if (impl == nullptr || impl->synth == nullptr || path.empty()
-        || isLoadPending())
+    if (path.empty() || isLoadPending() || impl == nullptr || impl->synth == nullptr)
         return {};
 
     // Round-trip the '/image' OSC query through a transient sfizz client.
@@ -125,7 +233,7 @@ std::filesystem::path DuskMultisampleProcessor::getControlImagePath() const
 std::vector<std::pair<int, std::string>> DuskMultisampleProcessor::getControlCcLabels() const
 {
     std::vector<std::pair<int, std::string>> out;
-    if (impl == nullptr || impl->synth == nullptr || isLoadPending()) return out;
+    if (isLoadPending() || impl == nullptr || impl->synth == nullptr) return out;
     const unsigned n = sfizz_get_num_cc_labels (impl->synth);
     out.reserve (n);
     for (unsigned i = 0; i < n; ++i)
@@ -143,10 +251,8 @@ DuskMultisampleProcessor::~DuskMultisampleProcessor()
     // Wait for any in-flight background load before freeing the synth it uses;
     // the load jobs dereference impl->synth.
     loadPool.removeAllJobs (false, -1);
-    if (impl != nullptr && impl->synth != nullptr)
-        sfizz_free (impl->synth);
-    if (impl != nullptr && impl->sf2TempDir != juce::File())
-        impl->sf2TempDir.deleteRecursively();
+    if (impl != nullptr)
+        synthRetirer().retire (impl->synth, impl->sf2TempDir);
 }
 
 void DuskMultisampleProcessor::publishLoadedState (const juce::String& path,
@@ -210,11 +316,6 @@ bool DuskMultisampleProcessor::create (const MultisampleBundle& bundle,
 bool DuskMultisampleProcessor::activate (double sampleRate, int maxBlockFrames,
                                           std::string& errorOut)
 {
-    if (impl == nullptr || impl->synth == nullptr)
-    {
-        errorOut = "sfizz synth not initialised";
-        return false;
-    }
     if (sampleRate <= 0.0 || maxBlockFrames <= 0)
     {
         errorOut = "invalid activation spec";
@@ -226,6 +327,15 @@ bool DuskMultisampleProcessor::activate (double sampleRate, int maxBlockFrames,
         // publish lives in here too: the audio thread reads it under the same
         // lock, so it can never see a size sfizz has not been resized to yet.
         const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        if (impl == nullptr || impl->synth == nullptr)
+        {
+            errorOut = "sfizz synth not initialised";
+            return false;
+        }
+        currentSampleRate = sampleRate;
+        // A render starts without what was playing live, and playback after it without
+        // the last notes of the render.
+        sfizz_all_sound_off (impl->synth);
         sfizz_set_sample_rate (impl->synth, (float) sampleRate);
         sfizz_set_samples_per_block (impl->synth, maxBlockFrames);
         currentBlockSize.store (maxBlockFrames, std::memory_order_release);
@@ -250,7 +360,7 @@ bool DuskMultisampleProcessor::reactivate (double sampleRate, int maxBlockFrames
 int DuskMultisampleProcessor::getNumRegions() const noexcept
 {
     // A background load is mutating the synth off-thread - don't read it.
-    if (impl == nullptr || impl->synth == nullptr || isLoadPending()) return 0;
+    if (isLoadPending() || impl == nullptr || impl->synth == nullptr) return 0;
     return sfizz_get_num_regions (impl->synth);
 }
 
@@ -269,17 +379,41 @@ bool DuskMultisampleProcessor::reloadCurrentFile (std::string& errorMessage)
     return loadSf2File (f, errorMessage, presetToRestore);
 }
 
+#if defined(DUSKSTUDIO_TESTS)
+unsigned DuskMultisampleProcessor::synthFailedReadsForTest() const noexcept
+{
+    return sfizz_get_num_failed_sample_loads (impl->synth);
+}
+#endif
+
 void DuskMultisampleProcessor::clearRuntimeState (bool preservePresetMetadata)
 {
-    if (impl != nullptr && impl->synth != nullptr)
+    if (impl != nullptr)
     {
-        const juce::SpinLock::ScopedLockType lock (sfizzLock);
-        sfizz_load_string (impl->synth, "", "");
-    }
-    if (impl != nullptr && impl->sf2TempDir != juce::File())
-    {
-        impl->sf2TempDir.deleteRecursively();
-        impl->sf2TempDir = juce::File();
+        // Emptying the synth would wait for the reads it has going, so a new one
+        // takes its place, set up as the old one was.
+        auto* replaced = createSynth();
+        {
+            const juce::SpinLock::ScopedLockType lock (sfizzLock);
+            if (replaced == nullptr)
+            {
+                if (impl->synth != nullptr) sfizz_load_string (impl->synth, "", "");
+            }
+            else
+            {
+                if (currentSampleRate > 0.0)
+                {
+                    sfizz_set_sample_rate (replaced, (float) currentSampleRate);
+                    sfizz_set_samples_per_block (replaced, currentBlockSize.load (std::memory_order_relaxed));
+                }
+                sfizz_set_num_voices (replaced, overrides.polyphony.load (std::memory_order_relaxed));
+                lastAppliedVolDb = sfizz_get_volume (replaced);
+                lastAppliedTuneCents = 0.0f;
+                synthFailedReads = 0;
+                std::swap (impl->synth, replaced);
+            }
+        }
+        synthRetirer().retire (replaced, std::exchange (impl->sf2TempDir, {}));
     }
     if (! preservePresetMetadata)
     {
@@ -523,9 +657,7 @@ bool DuskMultisampleProcessor::applySf2Preset (const juce::File& sf2,
     runtimeLoaded.store (true, std::memory_order_release);
 
     // New sample set is live - drop the previous load's temp dir.
-    if (impl->sf2TempDir != juce::File() && impl->sf2TempDir != newDir)
-        impl->sf2TempDir.deleteRecursively();
-    impl->sf2TempDir = newDir;
+    deleteSampleFolder (std::exchange (impl->sf2TempDir, std::filesystem::u8path (newDir.getFullPathName().toStdString())));
 
     if (publishState)
     {
@@ -550,12 +682,13 @@ void DuskMultisampleProcessor::setPolyphony (int newPolyphony)
     // Message/loader-thread entry point - never the audio thread.
     const int clamped = std::clamp (newPolyphony, 1, 256);
     overrides.polyphony.store (clamped, std::memory_order_relaxed);
-    if (impl != nullptr && impl->synth != nullptr)
+    if (impl != nullptr)
     {
         // sfizz_set_num_voices is marked OFF (not callable while RT
         // functions run) - hold the render lock so processBlock dry-passes
         // for the duration instead of racing it.
         const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        if (impl->synth == nullptr) return;
         sfizz_set_num_voices (impl->synth, clamped);
         lastAppliedPolyphony = clamped;
     }
@@ -609,11 +742,7 @@ bool DuskMultisampleProcessor::loadSfzFile (const juce::File& sfz,
     }
     // Drop any SF2-extracted temp samples - this slot is now a plain
     // SFZ load and the previous SF2's WAVs are no longer referenced.
-    if (impl->sf2TempDir != juce::File())
-    {
-        impl->sf2TempDir.deleteRecursively();
-        impl->sf2TempDir = juce::File();
-    }
+    deleteSampleFolder (std::exchange (impl->sf2TempDir, {}));
     // Clear SF2 preset state - an SFZ load has no presets, and leaving
     // the previous SF2's list around would show a stale program switcher.
     {
@@ -638,17 +767,23 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
     // Acquire-load the gate FIRST: it is what publishes everything activate()
     // wrote, currentBlockSize included.
     if (! active.load (std::memory_order_acquire)) return;
-    if (impl == nullptr || impl->synth == nullptr) return;
+    if (impl == nullptr) return;
 
     // Loads mutate the sfizz synth from the loader thread; TRY-lock and pass
     // one silent block instead of racing them (PluginSlot's prepare<->process
     // pattern). The message-thread mutators take this lock blocking.
     const juce::SpinLock::ScopedTryLockType renderLock (sfizzLock);
-    if (! renderLock.isLocked()) return;
+    if (! renderLock.isLocked() || impl->synth == nullptr) return;
 
     // Under the render lock: sfizz is sized for the activate() block size and a
     // longer block would run past its scratch.
     if (numSamples > currentBlockSize.load (std::memory_order_acquire)) return;
+
+    if (forgetFailedReads.exchange (false, std::memory_order_acquire))
+    {
+        synthFailedReads = sfizz_get_num_failed_sample_loads (impl->synth);
+        failedSampleReads.store (0, std::memory_order_relaxed);
+    }
 
     // Apply RT-safe override drift before MIDI dispatch. Each
     // setter is a no-op when the cached "last applied" equals the
@@ -754,10 +889,14 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
                                           const_cast<std::atomic<bool>*> (io.renderCancelled));
         sfizz_enable_freewheeling (impl->synth);
         sfizz_render_block (impl->synth, chans, 2, numSamples);
-        return;
     }
-    sfizz_disable_freewheeling (impl->synth);
-    sfizz_render_block (impl->synth, chans, 2, numSamples);
+    else
+    {
+        sfizz_disable_freewheeling (impl->synth);
+        sfizz_render_block (impl->synth, chans, 2, numSamples);
+    }
+    const auto failed = sfizz_get_num_failed_sample_loads (impl->synth);
+    failedSampleReads.fetch_add (failed - std::exchange (synthFailedReads, failed), std::memory_order_relaxed);
 }
 
 bool DuskMultisampleProcessor::saveState (std::vector<uint8_t>& out) const

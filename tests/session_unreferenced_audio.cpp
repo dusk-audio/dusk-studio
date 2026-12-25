@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "TestFolderLink.h"
+#include "TestTempDirectory.h"
 #include "engine/RecordManager.h"
 #include "session/Session.h"
 #include "session/SessionBackups.h"
@@ -201,6 +203,38 @@ TEST_CASE ("Clean out finds the freeze renders nothing plays", "[session][cleano
     CHECK_FALSE (holds (found, notOurs));
     CHECK (found.totalBytes == left.getSize() + olderLeft.getSize());
     dir.deleteRecursively();
+}
+
+TEST_CASE ("Clean out offers nothing from a folder that is a link", "[session][cleanout][freeze]")
+{
+    const duskstudio::test::TempDirectory temp ("dusk-studio-linked-audio-");
+    const auto theirs = temp.path() / "original" / "audio";
+    const auto dir = temp.path() / "second";
+    std::filesystem::create_directories (theirs / "freeze");
+    std::filesystem::create_directories (dir);
+    REQUIRE (dusk::fs::writeStringToFile (theirs / "take.wav", "their take"));
+    REQUIRE (dusk::fs::writeStringToFile (theirs / "freeze" / "freeze_track03-0123456789abcdef.wav", "their render"));
+
+    std::filesystem::path linked;
+    SECTION ("the audio folder")
+    {
+        linked = dir / "audio";
+        duskstudio::test::linkFolder (theirs, linked);
+    }
+    SECTION ("the freeze folder")
+    {
+        linked = dir / "audio" / "freeze";
+        std::filesystem::create_directories (linked.parent_path());
+        REQUIRE (dusk::fs::writeStringToFile (linked.parent_path() / "orphan.wav", "this session's own"));
+        duskstudio::test::linkFolder (theirs / "freeze", linked);
+    }
+
+    duskstudio::Session session;
+    session.setSessionDirectory (juce::File (dir.u8string()));
+    const auto found = duskstudio::findUnreferencedAudio (session);
+    CHECK (found.linkedFolder == linked.lexically_normal());
+    CHECK (found.files.empty());
+    CHECK_FALSE (found.scanFailed);
 }
 
 // The session as it was last saved, the autosave a crash would offer and every

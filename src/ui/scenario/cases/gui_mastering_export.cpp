@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -697,7 +698,7 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
     // checked. The second has one second plus the tail, which a fast machine
     // renders before any check can catch it running, so that one is judged by
     // the file it leaves for the player instead.
-    const auto bounceStems = [&host, &ctx, &player, base] (std::vector<Step>& into, bool longRender)
+    const auto openStemsPrompt = [&host, &ctx, base] (std::vector<Step>& into)
     {
         into.push_back ({ 200, [&host, &ctx]
         {
@@ -713,6 +714,10 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
             typeReplacing (host, base.string());
             ctx.expect (host.clickModalButton ("Save"), "the stems browser has no Save button");
         } });
+    };
+    const auto bounceStems = [&host, &ctx, &player, openStemsPrompt] (std::vector<Step>& into, bool longRender)
+    {
+        openStemsPrompt (into);
         into.push_back ({ 500, [] {}, [&host] { return host.clickModalButton ("Overwrite"); },
                           "a stems bounce over the loaded stem did not ask to overwrite it", {}, kSettleBoundMs });
         into.push_back ({ 100, [&host, &ctx, &player, longRender]
@@ -752,7 +757,40 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
         });
     };
 
+    // Arming a track from a control surface while the question is up adds its
+    // stem to the bounce. That file was not in the list, so it is asked about.
     auto steps = std::make_shared<std::vector<Step>>();
+    const auto unlisted = folder / "stems" / "stems_02_Bass.wav";
+    if (! writeSilence (unlisted, kStemFrames / 2)) return ScenarioResult::fail ("could not write the second stem");
+    const auto unlistedBytes = fileBytes (unlisted);
+    const auto asksAbout = [&host] (const fs::path& file)
+    {
+        const auto text = host.confirmationText();
+        return std::any_of (text.begin(), text.end(), [&file] (const std::string& line)
+        { return line.find (file.filename().string()) != std::string::npos; });
+    };
+    openStemsPrompt (*steps);
+    steps->push_back ({ 500, [&host, &ctx, &session, asksAbout, stem, unlisted]
+    {
+        ctx.expect (asksAbout (stem) && ! asksAbout (unlisted),
+                    "the first question is '" + host.modalText() + "', not about the loaded stem alone");
+        session.track (1).name = "Bass";
+        session.track (1).recordArmed.store (true);
+        ctx.expect (host.clickModalButton ("Overwrite"), "the first question has no Overwrite button");
+    } });
+    steps->push_back ({ 300, [&host, &ctx, &session, &player, asksAbout, stem, stemBytes, unlisted, unlistedBytes]
+    {
+        ctx.expect (! host.renderRunning(), "a stem that was never listed went into the bounce unasked");
+        ctx.expect (asksAbout (stem) && asksAbout (unlisted),
+                    "the second question is '" + host.modalText() + "', not about both stems");
+        ctx.expect (host.clickModalButton ("Cancel"), "the second question has no Cancel button");
+        ctx.expect (fileBytes (unlisted) == unlistedBytes && fileBytes (stem) == stemBytes,
+                    "a stem changed before both were agreed to");
+        ctx.expect (player.isLoaded(), "the mastering player let go of its mix for a bounce that never started");
+        session.track (1).recordArmed.store (false);
+        std::error_code ignored;
+        fs::remove (unlisted, ignored);
+    } });
     bounceStems (*steps, true);
     steps->push_back ({ 300, [&host, &ctx]
     {
@@ -790,7 +828,7 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
 
 const ScenarioRegistrar bounceStemsReleasesMix { Scenario {
     "gui.bounce_stems_releases_mastering_mix", { "gui", "bounce", "mastering" }, Needs::Engine | Needs::Gui,
-    {}, {}, 40000,
+    {}, {}, 45000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runBounceStemsReleasesMix (host, ctx); }
 } };
 
@@ -1015,11 +1053,47 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
     } });
     steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Clean out unreferenced files..."); },
                         "the File menu has no Clean out", {}, kSettleBoundMs });
-    steps->push_back ({ 100, [&host, &ctx, refused]
+    steps->push_back ({ 100, [refused]
+    { refused ("Nothing cleaned out: finish or cancel the render first", "File > Clean out unreferenced files..."); } });
+    // A second render would close the mix this one reads and move the engine
+    // from under it.
+    for (const auto& [item, refusal] : { std::pair { "Mixdown", "Mixdown not started" },
+                                         std::pair { "Bounce...", "Bounce not started" },
+                                         std::pair { "Bounce stems...", "Stem bounce not started" } })
     {
-        refused ("Nothing cleaned out: finish or cancel the render first", "File > Clean out unreferenced files...");
-        ctx.expect (host.clickModalButton ("Cancel"), "the export did not offer Cancel");
-    } });
+        steps->push_back ({ 50, [&host, &ctx]
+        { ctx.expect (host.clickFileMenu(), "the File menu is unavailable during the export"); } });
+        steps->push_back ({ 150, [] {}, [&host, item = std::string (item)] { return host.clickContextMenuItem (item); },
+                            std::string ("the File menu has no ") + item, {}, kSettleBoundMs });
+        steps->push_back ({ 100, [&host, &ctx, refused, item = std::string (item), refusal = std::string (refusal)]
+        {
+            refused (refusal + ": finish or cancel the render first", "File > " + item);
+            ctx.expect (host.hostedRenderCount() == 1, "File > " + item + " put a second render beside the export");
+        } });
+    }
+    steps->push_back ({ 50, [&host] { host.pressPeerKey (commandChord ('Z'), 'z'); } });
+    steps->push_back ({ 100, [refused] { refused ("Nothing undone: finish or cancel the render first", "Undo"); } });
+    // The export plays the mastering player: no transport key may stop or move it.
+    for (const auto& [name, key, text] : { std::tuple { "Space", "spacebar", ' ' }, std::tuple { "Home", "home", '\0' },
+                                           std::tuple { "Period", ".", '.' }, std::tuple { "R", "R", 'r' } })
+        for (const bool atPeer : { true, false })
+        {
+            auto from = std::make_shared<std::int64_t>();
+            steps->push_back ({ 50, [&host, &player, from, atPeer, key = std::string (key), text = text]
+            {
+                *from = player.getPlayhead();
+                if (atPeer) host.pressPeerKey (key, text);
+                else        host.pressKey (key, text);
+            } });
+            steps->push_back ({ 100, [&host, &ctx, &engine, &player, from, name = std::string (name)]
+            {
+                ctx.expect (player.isPlaying() && player.getPlayhead() > *from && host.renderRunning(),
+                            name + " stopped or moved what the export plays");
+                ctx.expect (engine.getTransport().isStopped(), name + " rolled the transport during the export");
+            } });
+        }
+    steps->push_back ({ 50, [&host, &ctx]
+    { ctx.expect (host.clickModalButton ("Cancel"), "the export did not offer Cancel"); } });
     runSteps (ctx, steps, [&host, &ctx, &engine]
     {
         ctx.waitUntil ([&host] { return ! host.renderRunning(); }, 5000, [&host, &ctx, &engine]

@@ -106,8 +106,8 @@ def run(root, **options):
             (state / "out/all.log").read_text(), runs, state)
 
 
-def faults(*reports, skips=None, count=len(CASES)):
-    return gui_parts.check(list(reports), "linux", skips or {}, count)
+def faults(*reports, skips=None, count=len(CASES), system="linux"):
+    return gui_parts.check(list(reports), system, skips or {}, count)
 
 
 def main():
@@ -231,8 +231,24 @@ def main():
         assert any("has to leave the list" in f for f in faults(whole, skips={"gui.third": "not here"}))
         assert any("does not have" in f for f in faults(whole, skips={"gui.gone": "x"}))
 
+        # Windows has no LV2 host and no PipeWire, so no case needs a place on the list
+        # to skip for want of one there. Elsewhere, or for another fixture, it does.
+        def skipping(reason):
+            rows = [dict(row, detail=reason) if row["case"] == "gui.third" else row for row in skipped["results"]]
+            return dict(skipped, results=rows)
+        for reason in ("missing fixture: any_case.lv2", "built without the native LV2 host",
+                       "built without the native PipeWire backend"):
+            assert not faults(skipping(reason), system="windows"), reason
+            assert faults(skipping(reason)) == [f"gui.third skipped, which linux must not: {reason}"]
+        for reason in ("missing fixture: any_case.clap", "missing fixture: any_case.lv2 and more"):
+            assert faults(skipping(reason), system="windows") == [f"gui.third skipped, which windows must not: {reason}"]
+
     windows = gui_parts.read_skips("windows")
-    assert len(windows) > 40 and windows["gui.lv2_midi_learn"] == "missing fixture: file_state.lv2"
+    assert len(windows) > 40 and windows["gui.alert_real_picks"] == "requires a driver sending real pointer input"
+    for system in ("windows", "windows-engine"):
+        absent = gui_parts.absent_reason(system)
+        assert not [name for name, reason in gui_parts.read_skips(system).items() if absent.match(reason)], \
+            f"{system} lists a skip its missing LV2 host or PipeWire already allows"
     assert gui_parts.catalog_count() > 400
     for system in ("linux", "mac", "linux-engine", "mac-engine", "windows-engine"):
         assert gui_parts.read_skips(system), system

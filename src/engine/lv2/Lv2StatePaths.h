@@ -535,6 +535,13 @@ inline void pruneUnreferencedSharedFiles (const std::filesystem::path& stateDir)
 
     for (const auto& root : sharedRoots)
     {
+        // A store that is a link belongs to another slot or session, whose
+        // generations were not read here.
+        if (std::filesystem::symlink_status (root, ec).type() != std::filesystem::file_type::directory)
+        {
+            ec.clear();
+            continue;
+        }
         std::vector<std::filesystem::path> directories;
         std::filesystem::recursive_directory_iterator it (
             root, std::filesystem::directory_options::skip_permission_denied, ec);

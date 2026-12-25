@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -142,9 +143,8 @@ public:
     // The stem files a Stems bounce against `base` would write, in render
     // order: tracks with content or armed, then buses any of those tracks
     // route into, then aux lanes any of them send to. Message thread: it reads
-    // the regions, names and automation lanes edits replace. start() takes the
-    // render's list from here and the UI's overwrite-conflict check does too,
-    // so the two can't drift.
+    // the regions, names and automation lanes edits replace. The UI asks about
+    // the existing files in this list and hands the same list to start().
     struct StemTarget
     {
         // Mix is never produced by collectStemTargets; the realtime
@@ -173,20 +173,15 @@ public:
         StemTarget::Kind kind;
         int index;
         std::filesystem::path file;
+        // The file was there when the targets were collected, so the user can
+        // have been asked about it. A render leaves one that appears later alone.
+        bool replaces;
     };
 
+    static bool isFileThere (const std::filesystem::path& file);
+
     static std::vector<StemDestination> collectStemTargets (const Session& session,
-                                                             const std::filesystem::path& base)
-    {
-        std::vector<StemDestination> targets;
-        visitStemRoutes (session, [&] (StemTarget::Kind kind, int index, const std::string& tag, const std::string& name)
-        {
-            targets.push_back ({ kind, index, kind == StemTarget::Kind::Track
-                                                ? stemOutputFile (base, index, name)
-                                                : namedStemOutputFile (base, tag, name) });
-        });
-        return targets;
-    }
+                                                             const std::filesystem::path& base);
 
     // True when any rendered track's strip or any aux lane has a hardware
     // insert routed. Offline renders can't run the external loop (the device
@@ -217,7 +212,8 @@ public:
                   OfflineRenderQuality quality = OfflineRenderQuality::High) noexcept;
     ~BounceEngine() override;
 
-    // False if a render is already in flight. sampleRate <= 0 uses
+    // False if a render is already in flight, here or in another BounceEngine
+    // on the same engine. sampleRate <= 0 uses
     // engine's current rate. blockSize 1024 amortises overhead vs
     // realtime. tail = silence appended so reverb/comp tails decay.
     // wavBitDepth: 24 (default) or 16 - 16 gets TPDF dither at ±1 LSB
@@ -225,7 +221,8 @@ public:
     //
     // The render writes to a temporary file beside its target and takes the
     // target's place once it is complete, a stem set all together. Cancelled or
-    // failed, it leaves what was there.
+    // failed, it leaves what was there. It replaces only a file that was there
+    // when this was called, or when `stems` was collected.
     //
     // realtimeCapture (MasterMix / Stems only): instead of detaching the
     // engine, the session PLAYS live and the callback streams the capture
@@ -233,6 +230,9 @@ public:
     // external loop needs the device rolling. Renders at the device rate,
     // always WAV, at the user's live oversampling (it prints what you hear,
     // minus the monitoring click). The transport must be stopped to start.
+    //
+    // stems (Stems only): the files to write, as the user was asked about them.
+    // Left out, they are collected from the session here.
     bool start (const std::filesystem::path& outputFile,
                 double sampleRate = 0.0,
                 int blockSize = 1024,
@@ -241,7 +241,8 @@ public:
                 Format format = Format::Wav,
                 int mp3BitrateKbps = 320,
                 int wavBitDepth = 24,
-                bool realtimeCapture = false);
+                bool realtimeCapture = false,
+                std::optional<std::vector<StemDestination>> stems = std::nullopt);
 
     bool startMasterExport (const std::filesystem::path& outputPath,
                             double sampleRate, int blockSize, double tailSeconds,
@@ -282,7 +283,8 @@ public:
     std::int64_t  getRenderedSamples() const noexcept { return renderedSamples.load (std::memory_order_relaxed); }
 
     // Runs on the caller's thread after the request passes validation and
-    // before the worker opens any output file.
+    // before the worker opens any output file. The engine is this render's alone
+    // by then, so it may close a file the render is about to replace.
     std::function<void()>                  onAccepted;
 
     // Called on the worker thread. Use dusk::callAsync for UI.
@@ -386,6 +388,24 @@ private:
     void holdAssetRenderPause() noexcept;
     void releaseAssetRenderPause() noexcept;
 
+    // The engine's render claim (AudioEngine::claimRender), refused with a
+    // start error while another BounceEngine has it.
+    bool claimEngine();
+    void releaseEngine() noexcept;
+
+    // Detaches the engine from the device and prepares it for an offline render,
+    // through runOnMessageThread, whose result it returns.
+    bool takeEngineOffline();
+
+    // Whether a soundfont was cut short, since the strips' failures were marked
+    // as the render began, by a sample file that could not be read. Sets the
+    // error, naming the track.
+    bool soundfontCutShort();
+
+    // Last step of run(): the claim goes first, so that whoever sees
+    // isRendering() turn false can start the next render at once.
+    void finishRun (bool succeeded);
+
     // Run fn on the message thread and block the worker until it completes.
     // The offline render detaches the audio device and re-prepares the engine,
     // which reaches every hosted plugin's activate/deactivate - CLAP (and the
@@ -405,8 +425,9 @@ private:
 
     // Drive one offline callback block. A concurrent process-gate early-out
     // does not advance engine state, so wait for the gate and retry instead of
-    // committing its silent output. Returns false when cancelled or when the
-    // process gate stays raised past the bounded retry window.
+    // committing its silent output. Returns false when cancelled, when the
+    // process gate stays raised past the bounded retry window, or when
+    // something other than the render moved or stopped what it plays.
     bool processOfflineBlock (const float* const* inputChannelData,
                               int numInputChannels,
                               float* const* outputChannelData,
@@ -414,11 +435,19 @@ private:
                               int numSamples,
                               const device::CallbackContext& context);
 
+    // The render owns the stage, the transport and the mastering player. A block
+    // played after someone else stopped or moved them would go into the file as
+    // if it belonged there. watchPlayback notes where a render that has just been
+    // set in motion stands; playbackUndisturbed compares after each block.
+    void watchPlayback() noexcept;
+    bool playbackUndisturbed() const noexcept;
+
     AudioEngine& engine;
     Session&     session;
     const int    renderOversamplingFactor;
 
     std::filesystem::path outputFile;
+    bool outputReplaces = false;   // StemDestination::replaces, for outputFile
     std::filesystem::path freezeOutput;
     // Mode::Stems: what collectStemTargets found when start() ran on the
     // message thread, before the worker exists. The worker only reads it.
@@ -433,17 +462,20 @@ private:
     int          renderWavBitDepth = 24;
     int          freezeTrackIndex = -1;   // Mode::FreezeTrack target
     std::int64_t  freezeLenSamples = 0;
+    std::int64_t  playedUpTo       = 0;   // transport position after the last block
+    std::uint64_t playerRevision   = 0;
 
     std::atomic<bool>  rendering        { false };
     std::atomic<bool>  cancelRequested  { false };
     std::atomic<bool>  pauseHeld        { false };
+    std::atomic<bool>  engineClaimed    { false };
     std::atomic<float> progress         { 0.0f };
     std::atomic<std::int64_t> renderedSamples { 0 };
     std::atomic<int>   totalStemsToRender { 0 };
     std::string lastError;
     mutable std::mutex lastErrorLock;
 
-    void setStartError (const char* message);
+    void setError (std::string message);
     bool prepareRender (double sampleRate, int blockSize, double tailSeconds, Mode mode,
                         Format format, int mp3BitrateKbps, int wavBitDepth, bool realtimeCapture);
     bool launchRender();
@@ -451,7 +483,7 @@ private:
 
     struct StagedRender;
     std::unique_ptr<dusk::audio::IFileWriteSink>
-        makeStagedWriter (const std::filesystem::path& path, std::string& errOut,
+        makeStagedWriter (const std::filesystem::path& path, bool replaces, std::string& errOut,
                           StagedRender& staged) const;
 
     // Puts finished renders in place of their targets, all of them or none.

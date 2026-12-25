@@ -3,6 +3,7 @@
 #include "SessionBackups.h"
 #include "../engine/LegacyStateBase64.h"
 #include "../engine/lv2/Lv2StatePaths.h"
+#include "../foundation/Fs.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -55,12 +56,15 @@ bool addStatesOf (const std::filesystem::path& sessionFile, StateHashes& states)
 void dropUnnamed (const std::filesystem::path& sessionDir)
 {
     std::error_code ec;
+    const auto root = sessionDir / "state" / "lv2";
+    if (! dusk::fs::linkedFolderBelow (sessionDir, root, ec).empty()) return;
     std::vector<std::filesystem::path> slots;
-    std::filesystem::directory_iterator it (sessionDir / "state" / "lv2", ec);
+    std::filesystem::directory_iterator it (root, ec);
     const std::filesystem::directory_iterator end;
     for (; ! ec && it != end; it.increment (ec))
     {
         std::error_code notListed;
+        if (! dusk::fs::linkedFolderBelow (root, it->path(), notListed).empty()) continue;
         if (! lv2::statepaths::keptGenerations (it->path(), notListed).empty())
             slots.push_back (it->path());
     }
@@ -80,5 +84,20 @@ void dropUnnamed (const std::filesystem::path& sessionDir)
         {
             return named.count (std::hash<std::string_view> {} (textOf (state))) != 0;
         });
+}
+
+std::filesystem::path otherSessionHolding (const std::filesystem::path& sessionDir, const std::string& slotTag)
+{
+    std::error_code ec;
+    const auto slot = sessionDir / "state" / "lv2" / slotTag;
+    if (dusk::fs::linkedFolderBelow (sessionDir, slot, ec).empty()) return {};
+    const auto slots = std::filesystem::weakly_canonical (slot, ec).parent_path();
+    if (ec || slots.filename() != "lv2" || slots.parent_path().filename() != "state") return {};
+
+    auto owner = slots.parent_path().parent_path();
+    if (std::filesystem::equivalent (owner, sessionDir, ec)) return {};
+    for (const auto* name : { "session.json", "session.json.autosave" })
+        if (std::filesystem::exists (owner / name, ec)) return owner;
+    return {};
 }
 } // namespace duskstudio::savedlv2states

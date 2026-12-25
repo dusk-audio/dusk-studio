@@ -32,6 +32,9 @@ struct UnreferencedAudio
     // The session.json, autosave, backup or backups folder that could not be
     // read, so there is no telling what it plays; nothing is listed.
     std::filesystem::path unreadableSavedCopy;
+    // The audio directory or its freeze folder, when it is a link to another
+    // folder. Other sessions may use what is there, so nothing is listed.
+    std::filesystem::path linkedFolder;
 };
 
 // heldRegion is a region kept off the timeline, such as the region clipboard's.

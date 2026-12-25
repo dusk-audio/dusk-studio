@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "engine/audiofile/FileWriter.h"
 #include "engine/multisample/NativeMultisampleSlot.h"
+#include "TestTempDirectory.h"
 
 #include <algorithm>
 #include <atomic>
@@ -10,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <random>
 #include <string>
 #include <system_error>
@@ -48,6 +51,18 @@ struct ScopedPathCleanup
         std::filesystem::remove_all (path, ignored);
     }
 };
+
+bool writeLongSample (const std::filesystem::path& path, double sampleRate, int frames)
+{
+    // A constant level, so the end of a note is as loud as its start.
+    const std::vector<float> samples ((std::size_t) frames, 0.1f);
+    dusk::audio::WriteSpec spec;
+    spec.sampleRate = sampleRate;
+    spec.numChannels = 1;
+    spec.bitsPerSample = 16;
+    auto writer = dusk::audio::FileWriter::create (path, spec);
+    return writer != nullptr && writer->writeInterleaved (samples.data(), (std::int64_t) samples.size());
+}
 
 float peakAfterNoteOn (duskstudio::NativeMultisampleSlot& slot, int blockSize)
 {
@@ -115,19 +130,11 @@ TEST_CASE ("An offline render plays a soundfont's samples to their end", "[multi
     constexpr int blocksPerNote = 24;
     constexpr int speed = 16;
 
-    // A constant level, so the end of a note is as loud as its start.
-    const std::vector<float> samples ((std::size_t) (blockSize * blocksPerNote * speed), 0.1f);
     std::string instrument = "<global> loop_mode=one_shot transpose=48\n";
     for (int note = 0; note < numNotes; ++note)
     {
         const auto name = std::to_string (note) + ".wav";
-        dusk::audio::WriteSpec spec;
-        spec.sampleRate = sampleRate;
-        spec.numChannels = 1;
-        spec.bitsPerSample = 16;
-        auto writer = dusk::audio::FileWriter::create (cleanup.path / name, spec);
-        REQUIRE (writer);
-        REQUIRE (writer->writeInterleaved (samples.data(), (std::int64_t) samples.size()));
+        REQUIRE (writeLongSample (cleanup.path / name, sampleRate, blockSize * blocksPerNote * speed));
         instrument += "<region> key=" + std::to_string (firstKey + note) + " sample=" + name + "\n";
     }
     const auto soundfont = cleanup.path / "tails.sfz";
@@ -170,11 +177,143 @@ TEST_CASE ("An offline render plays a soundfont's samples to their end", "[multi
     CHECK (cutShort == 0);
 }
 
+// With the file of a sample gone, a note gets no further than the start sfizz
+// has in memory. The render that plays it has to hear about that.
+// The engine prepares every slot again before a render and after it.
+TEST_CASE ("A soundfont that is prepared again stops what it was playing", "[multisample][slot]")
+{
+    const ScopedPathCleanup cleanup { createUniqueTempDirectory() };
+    REQUIRE_FALSE (cleanup.path.empty());
+
+    static constexpr double sampleRate = 48000.0;
+    static constexpr int blockSize = 1024;
+    REQUIRE (writeLongSample (cleanup.path / "held.wav", sampleRate, blockSize * 64));
+    const auto soundfont = cleanup.path / "held.sfz";
+    {
+        std::ofstream file (soundfont);
+        file << "<region> key=60 sample=held.wav\n";
+        REQUIRE (file.good());
+    }
+    std::string error;
+    auto primed = duskstudio::NativeMultisampleSlot::prime (soundfont, sampleRate, blockSize, error);
+    INFO (error);
+    REQUIRE (primed);
+    duskstudio::NativeMultisampleSlot slot;
+    REQUIRE (slot.commit (primed, blockSize));
+    slot.setOfflineRender (true, nullptr);
+    REQUIRE (peakAfterNoteOn (slot, blockSize) > 1.0e-3f);
+
+    REQUIRE (slot.reactivate (sampleRate, blockSize, error));
+    std::vector<float> left ((std::size_t) blockSize), right ((std::size_t) blockSize);
+    slot.processStereo (left.data(), right.data(), left.data(), right.data(), blockSize, nullptr);
+    const auto isLoud = [] (float x) { return std::abs (x) > 0.0f; };
+    CHECK (std::none_of (left.begin(), left.end(), isLoud));
+    CHECK (std::none_of (right.begin(), right.end(), isLoud));
+
+    CHECK (peakAfterNoteOn (slot, blockSize) > 1.0e-3f);
+}
+
+TEST_CASE ("A sample that cannot be read in an offline render is counted", "[multisample][slot]")
+{
+    const ScopedPathCleanup cleanup { createUniqueTempDirectory() };
+    REQUIRE_FALSE (cleanup.path.empty());
+
+    static constexpr double sampleRate = 48000.0;
+    static constexpr int blockSize = 1024;
+    const auto sample = cleanup.path / "gone.wav";
+    REQUIRE (writeLongSample (sample, sampleRate, blockSize * 256));
+    const auto soundfont = cleanup.path / "gone.sfz";
+    {
+        std::ofstream file (soundfont);
+        file << "<region> key=60 loop_mode=one_shot sample=gone.wav\n";
+        REQUIRE (file.good());
+    }
+    std::string error;
+    auto primed = duskstudio::NativeMultisampleSlot::prime (soundfont, sampleRate, blockSize, error);
+    INFO (error);
+    REQUIRE (primed);
+    duskstudio::NativeMultisampleSlot slot;
+    REQUIRE (slot.commit (primed, blockSize));
+    slot.setOfflineRender (true, nullptr);
+    const auto away = cleanup.path / "away.wav";
+    std::filesystem::rename (sample, away);
+
+    CHECK (peakAfterNoteOn (slot, blockSize) > 0.0f);
+    CHECK (slot.getInstance()->takeFailedSampleReads() == 1);
+
+    std::filesystem::rename (away, sample);
+    CHECK (peakAfterNoteOn (slot, blockSize) > 0.0f);
+    CHECK (slot.getInstance()->takeFailedSampleReads() == 0);
+
+    slot.getInstance()->clearLoadedFile();
+    duskstudio::MultisampleBundle bundle;
+    REQUIRE (bundle.load (soundfont.u8string(), error));
+    REQUIRE (slot.getInstance()->create (bundle, {}, error, false));
+    std::filesystem::rename (sample, away);
+    CHECK (peakAfterNoteOn (slot, blockSize) > 0.0f);
+    CHECK (slot.getInstance()->takeFailedSampleReads() == 1);
+}
+
+// A live note whose read fails after the last live block is not the render's to
+// report, and one the render plays itself still is.
+TEST_CASE ("A read that failed before a render is not counted by it", "[multisample][slot][ipc]")
+{
+    const duskstudio::test::TempDirectory folder ("dusk-multisample-late-read");
+
+    static constexpr double sampleRate = 48000.0;
+    static constexpr int blockSize = 64;
+    REQUIRE (writeLongSample (folder.path() / "gone.wav", sampleRate, 262144));
+    const auto soundfont = folder.path() / "gone.sfz";
+    {
+        std::ofstream file (soundfont);
+        file << "<region> key=60 loop_mode=one_shot sample=gone.wav\n";
+        REQUIRE (file.good());
+    }
+    std::string error;
+    auto primed = duskstudio::NativeMultisampleSlot::prime (soundfont, sampleRate, blockSize, error);
+    INFO (error);
+    REQUIRE (primed);
+    duskstudio::NativeMultisampleSlot slot;
+    REQUIRE (slot.commit (primed, blockSize));
+    std::filesystem::remove (folder.path() / "gone.wav");
+
+    std::vector<float> left ((std::size_t) blockSize), right ((std::size_t) blockSize);
+    dusk::MidiBuffer noteOn;
+    noteOn.reserveBytes (64);
+    const std::uint8_t down[] { 0x90, 60, 100 };
+    REQUIRE (noteOn.addEvent (down, 3, 0));
+    const auto play = [&] (const dusk::MidiBuffer* events)
+    {
+        slot.processStereo (left.data(), right.data(), left.data(), right.data(), blockSize, events);
+        return slot.getInstance()->takeFailedSampleReads();
+    };
+    const auto counted = play (&noteOn);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+    while (slot.getInstance()->synthFailedReadsForTest() == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for (std::chrono::milliseconds (1));
+    REQUIRE (slot.getInstance()->synthFailedReadsForTest() == 1);
+
+    slot.setOfflineRender (true, nullptr);
+    SECTION ("without a render's claim the next block counts it")
+    {
+        CHECK (counted + play (nullptr) == 1);
+    }
+    SECTION ("after a render's claim the next block leaves it out")
+    {
+        // Counted by a block and left with the instrument, as a muted track does
+        slot.processStereo (left.data(), right.data(), left.data(), right.data(), blockSize, nullptr);
+        slot.getInstance()->forgetUncountedFailedReads();
+        CHECK (play (nullptr) == 0);
+        CHECK (play (&noteOn) == 1);
+    }
+}
+
 #if ! defined(_WIN32)
 // Once the start of the sample is loaded a pipe takes the file's place. As long
 // as this test holds it open, the read of the rest gets neither data nor an end,
 // like one from a drive that stopped answering.
-TEST_CASE ("Cancelling an offline render ends its wait for a soundfont's samples", "[multisample][slot]")
+TEST_CASE ("A read that hangs holds up neither a cancelled render nor the unloading of its soundfont",
+           "[multisample][slot][ipc]")
 {
     const ScopedPathCleanup cleanup { createUniqueTempDirectory() };
     REQUIRE_FALSE (cleanup.path.empty());
@@ -182,16 +321,7 @@ TEST_CASE ("Cancelling an offline render ends its wait for a soundfont's samples
     static constexpr double sampleRate = 48000.0;
     static constexpr int blockSize = 1024;
     const auto sample = cleanup.path / "stuck.wav";
-    {
-        const std::vector<float> samples ((std::size_t) (blockSize * 256), 0.1f);
-        dusk::audio::WriteSpec spec;
-        spec.sampleRate = sampleRate;
-        spec.numChannels = 1;
-        spec.bitsPerSample = 16;
-        auto writer = dusk::audio::FileWriter::create (sample, spec);
-        REQUIRE (writer);
-        REQUIRE (writer->writeInterleaved (samples.data(), (std::int64_t) samples.size()));
-    }
+    REQUIRE (writeLongSample (sample, sampleRate, blockSize * 256));
     const auto soundfont = cleanup.path / "stuck.sfz";
     {
         std::ofstream file (soundfont);
@@ -235,10 +365,117 @@ TEST_CASE ("Cancelling an offline render ends its wait for a soundfont's samples
     cancelled.store (true, std::memory_order_relaxed);
     const bool endedOnCancel = endsWithin (std::chrono::seconds (10));
 
-    std::filesystem::remove (sample);
-    close (pipe);
+    // The read hangs until the pipe closes. Clear and Unload would wait for it on
+    // this thread, which is the UI's, so give them the pipe's end after a while.
+    std::atomic<bool> unloaded { false };
+    std::atomic<bool> gaveUp { false };
+    if (! endedOnCancel) close (pipe);
     render.join();
+    std::thread rescue ([&]
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+        while (! unloaded.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for (std::chrono::milliseconds (5));
+        gaveUp.store (! unloaded.load());
+        std::filesystem::remove (sample);
+        if (endedOnCancel) close (pipe);
+    });
+    std::string pathAfterClear = "not cleared";
+    SECTION ("Clear")
+    {
+        slot.getInstance()->clearLoadedFile();
+        pathAfterClear = slot.getInstance()->getLoadedPathSnapshot();
+        unloaded.store (true);
+        rescue.join();
+        slot.setOfflineRender (false, nullptr);
+        CHECK_THAT (peakAfterNoteOn (slot, blockSize), Catch::Matchers::WithinAbs (0.0, 1.0e-9));
+        std::string reloadError;
+        std::ofstream (soundfont) << "<region> key=60 sample=*sine\n";
+        duskstudio::MultisampleBundle bundle;
+        REQUIRE (bundle.load (soundfont.u8string(), reloadError));
+        CHECK (slot.getInstance()->create (bundle, {}, reloadError, false));
+        CHECK (peakAfterNoteOn (slot, blockSize) > 1.0e-3f);
+    }
+    SECTION ("Unload")
+    {
+        slot.unload();
+        pathAfterClear.clear();
+        unloaded.store (true);
+        rescue.join();
+    }
+    // sfizz frees the synth on a thread that outlives neither the read nor this test.
+    const auto freed = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+    while (duskstudio::DuskMultisampleProcessor::synthsBeingFreedForTest() > 0
+           && std::chrono::steady_clock::now() < freed)
+        std::this_thread::sleep_for (std::chrono::milliseconds (5));
     CHECK (waited);
     CHECK (endedOnCancel);
+    CHECK_FALSE (gaveUp.load());
+    CHECK (pathAfterClear.empty());
+    CHECK (duskstudio::DuskMultisampleProcessor::synthsBeingFreedForTest() == 0);
+}
+
+TEST_CASE ("Soundfonts whose reads hang are freed on only a few threads", "[multisample][slot][ipc]")
+{
+    using duskstudio::DuskMultisampleProcessor;
+    const ScopedPathCleanup cleanup { createUniqueTempDirectory() };
+    REQUIRE_FALSE (cleanup.path.empty());
+
+    static constexpr double sampleRate = 48000.0;
+    static constexpr int blockSize = 1024;
+    static constexpr int numSlots = DuskMultisampleProcessor::kMaxSynthFreeingThreads + 3;
+    const auto sample = cleanup.path / "stuck.wav";
+    REQUIRE (writeLongSample (sample, sampleRate, blockSize * 256));
+    const auto soundfont = cleanup.path / "stuck.sfz";
+    std::ofstream (soundfont) << "<region> key=60 loop_mode=one_shot sample=stuck.wav\n";
+
+    std::vector<std::unique_ptr<duskstudio::NativeMultisampleSlot>> slots;
+    for (int i = 0; i < numSlots; ++i)
+    {
+        std::string error;
+        auto primed = duskstudio::NativeMultisampleSlot::prime (soundfont, sampleRate, blockSize, error);
+        INFO (error);
+        REQUIRE (primed);
+        slots.push_back (std::make_unique<duskstudio::NativeMultisampleSlot>());
+        REQUIRE (slots.back()->commit (primed, blockSize));
+    }
+
+    std::filesystem::remove (sample);
+    REQUIRE (mkfifo (sample.c_str(), 0600) == 0);
+    const int pipe = open (sample.c_str(), O_RDWR);
+    REQUIRE (pipe >= 0);
+
+    // sfizz shares its reading threads between synths, and those that find none
+    // free wait just as long for the read they queued.
+    for (auto& slot : slots) peakAfterNoteOn (*slot, blockSize);
+    std::this_thread::sleep_for (std::chrono::milliseconds (100));
+    std::vector<std::chrono::steady_clock::duration> unloads;
+    for (auto& slot : slots)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        slot->unload();
+        unloads.push_back (std::chrono::steady_clock::now() - start);
+    }
+    const int held = DuskMultisampleProcessor::synthsBeingFreedForTest();
+    const int threads = DuskMultisampleProcessor::synthFreeingThreadsForTest();
+
+    std::filesystem::remove (sample);
+    close (pipe);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+    while ((DuskMultisampleProcessor::synthsBeingFreedForTest() > 0
+            || DuskMultisampleProcessor::synthFreeingThreadsForTest() > 0)
+           && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for (std::chrono::milliseconds (5));
+
+    CHECK (held > DuskMultisampleProcessor::kMaxSynthFreeingThreads);
+    CHECK (threads == DuskMultisampleProcessor::kMaxSynthFreeingThreads);
+    // An unload waits 250 ms for its thread, and not at all without one.
+    for (std::size_t i = DuskMultisampleProcessor::kMaxSynthFreeingThreads; i < unloads.size(); ++i)
+    {
+        CAPTURE (i);
+        CHECK (unloads[i] < std::chrono::milliseconds (250));
+    }
+    CHECK (DuskMultisampleProcessor::synthsBeingFreedForTest() == 0);
+    CHECK (DuskMultisampleProcessor::synthFreeingThreadsForTest() == 0);
 }
 #endif

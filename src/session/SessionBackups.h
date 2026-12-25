@@ -22,7 +22,8 @@
 // A backup is never replaced. Retention, after each write, is the only thing
 // that removes files there, and only files with backup names: it keeps the 20
 // newest and the newest of each of the last 30 days (UTC), today included, and
-// any backup a Pin holds.
+// any backup a Pin holds. It removes nothing when backups/ is a link to another
+// folder.
 //
 // Nothing here throws. The session folder must exist; backups/ is made in it
 // when needed, and a session folder that has gone is never made again.

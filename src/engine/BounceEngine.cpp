@@ -333,6 +333,57 @@ BounceEngine::~BounceEngine()
     cancel();
     stopThread (5000);
     releaseAssetRenderPause();
+    releaseEngine();
+}
+
+bool BounceEngine::claimEngine()
+{
+    if (! engine.claimRender())
+    {
+        setError ("Another render is running. Finish or cancel it first.");
+        return false;
+    }
+    engineClaimed.store (true, std::memory_order_release);
+    return true;
+}
+
+bool BounceEngine::takeEngineOffline()
+{
+    return runOnMessageThread ([this]
+    {
+        engine.detachAudioCallback();
+        engine.settleStripSettings();
+        engine.setRenderOversamplingOverride (renderOversamplingFactor);
+        engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
+        // What live playing could not read is not the render's.
+        for (int t = 0; t < Session::kNumTracks; ++t)
+            engine.getChannelStrip (t).markSoundfontFailures();
+    });
+}
+
+bool BounceEngine::soundfontCutShort()
+{
+    for (int t = 0; t < Session::kNumTracks; ++t)
+    {
+        if (engine.getChannelStrip (t).soundfontFailuresSinceMark() == 0) continue;
+        setError ("A sample of the soundfont on track " + std::to_string (t + 1) + " could not be read. "
+                  "Check that the drive holding its files is connected, then render again.");
+        return true;
+    }
+    return false;
+}
+
+void BounceEngine::releaseEngine() noexcept
+{
+    if (engineClaimed.exchange (false, std::memory_order_acq_rel))
+        engine.releaseRender();
+}
+
+void BounceEngine::finishRun (bool succeeded)
+{
+    releaseEngine();
+    rendering.store (false, std::memory_order_release);
+    if (onFinished) onFinished (succeeded, getLastError());
 }
 
 void BounceEngine::holdAssetRenderPause() noexcept
@@ -389,6 +440,22 @@ bool BounceEngine::runOnMessageThread (std::function<void()> fn)
     return true;
 }
 
+void BounceEngine::watchPlayback() noexcept
+{
+    playedUpTo = engine.getTransport().getPlayhead();
+    playerRevision = engine.getMasteringPlayer().getControlRevision();
+}
+
+bool BounceEngine::playbackUndisturbed() const noexcept
+{
+    if (renderMode == Mode::MasteringChain)
+        return engine.getStage() == AudioEngine::Stage::Mastering
+            && engine.getMasteringPlayer().getControlRevision() == playerRevision;
+    const auto& transport = engine.getTransport();
+    return engine.getStage() == AudioEngine::Stage::Mixing
+        && transport.isPlaying() && transport.getPlayhead() == playedUpTo;
+}
+
 bool BounceEngine::processOfflineBlock (
     const float* const* inputChannelData,
     int numInputChannels,
@@ -409,8 +476,7 @@ bool BounceEngine::processOfflineBlock (
         if (engine.getStage() == AudioEngine::Stage::Mastering
             && ! engine.getMasteringPlayer().primeOfflineBlock (numSamples))
         {
-            const std::lock_guard<std::mutex> lock (lastErrorLock);
-            lastError = "Cannot read the mastering source for offline export";
+            setError ("Cannot read the mastering source for offline export");
             return false;
         }
         engine.getPlaybackEngine().primeAt (engine.getTransport().getPlayhead());
@@ -422,7 +488,13 @@ bool BounceEngine::processOfflineBlock (
                                       numSamples,
                                       offlineContext);
         if (engine.getGatedBlockCount() == gatedBefore)
-            return true;
+        {
+            playedUpTo += numSamples;
+            if (soundfontCutShort()) return false;
+            if (playbackUndisturbed()) return true;
+            setError ("Playback was stopped or moved during the render");
+            return false;
+        }
 
         if (cancelRequested.load (std::memory_order_relaxed))
             return false;
@@ -448,7 +520,7 @@ bool BounceEngine::processOfflineBlock (
 }
 
 std::unique_ptr<dusk::audio::IFileWriteSink>
-BounceEngine::makeStagedWriter (const std::filesystem::path& path, std::string& errOut,
+BounceEngine::makeStagedWriter (const std::filesystem::path& path, bool replaces, std::string& errOut,
                                 StagedRender& staged) const
 {
     const auto refuse = [&] (const std::error_code& why)
@@ -460,6 +532,7 @@ BounceEngine::makeStagedWriter (const std::filesystem::path& path, std::string& 
     std::error_code error;
     staged.destination = path;
     staged.previous = snapshotOf (staged.target());
+    if (staged.previous.existed && ! replaces) return refuse (std::make_error_code (std::errc::file_exists));
     if (staged.previous.existed)
     {
         staged.destination = std::filesystem::canonical (staged.target(), error);
@@ -587,7 +660,7 @@ std::int64_t BounceEngine::computeBounceLength (double sampleRate, double tail) 
 
 bool BounceEngine::start (const std::filesystem::path& outFile, double sr, int bs, double tail,
                           Mode mode, Format format, int mp3BitrateKbps, int wavBitDepth,
-                          bool realtimeCapture)
+                          bool realtimeCapture, std::optional<std::vector<StemDestination>> stems)
 {
     if (mode == Mode::MasteringChain)
         return startMasterExport (outFile, sr, bs, tail, format, mp3BitrateKbps, wavBitDepth);
@@ -597,16 +670,17 @@ bool BounceEngine::start (const std::filesystem::path& outFile, double sr, int b
     auto path = outFile.is_absolute() ? outFile : dusk::fs::absolutePathForInspection (outFile, error);
     if (error)
     {
-        setStartError ("Could not resolve the bounce destination");
+        setError ("Could not resolve the bounce destination");
         return false;
     }
     outputFile = std::move (path);
+    outputReplaces = isFileThere (outputFile);
     if (mode == Mode::Stems)
     {
-        stemTargets = collectStemTargets (session, outputFile);
+        stemTargets = stems ? std::move (*stems) : collectStemTargets (session, outputFile);
         if (stemTargets.empty())
         {
-            setStartError ("No tracks with content or armed for recording");
+            setError ("No tracks with content or armed for recording");
             return false;
         }
     }
@@ -622,17 +696,18 @@ bool BounceEngine::startMasterExport (const std::filesystem::path& outFile, doub
     auto path = outFile.is_absolute() ? outFile : dusk::fs::absolutePathForInspection (outFile, error);
     if (error)
     {
-        setStartError ("Could not resolve the master export destination");
+        setError ("Could not resolve the master export destination");
         return false;
     }
     outputFile = std::move (path);
+    outputReplaces = isFileThere (outputFile);
     return launchRender();
 }
 
-void BounceEngine::setStartError (const char* message)
+void BounceEngine::setError (std::string message)
 {
     const std::lock_guard<std::mutex> lock (lastErrorLock);
-    lastError = message;
+    lastError = std::move (message);
 }
 
 bool BounceEngine::prepareRender (double sr, int bs, double tail, Mode mode, Format format,
@@ -643,7 +718,7 @@ bool BounceEngine::prepareRender (double sr, int bs, double tail, Mode mode, For
    #if DUSKSTUDIO_HAS_MULTISAMPLE
     if (engine.hasPendingMultisampleLoads())
     {
-        setStartError (pendingSoundfontRefusal (engine));
+        setError (pendingSoundfontRefusal (engine));
         return false;
     }
    #endif
@@ -653,7 +728,7 @@ bool BounceEngine::prepareRender (double sr, int bs, double tail, Mode mode, For
     // default-initialised (-1 / 0) freeze render.
     if (mode == Mode::FreezeTrack)
     {
-        setStartError ("FreezeTrack render must go through startFreeze()");
+        setError ("FreezeTrack render must go through startFreeze()");
         return false;
     }
 
@@ -666,7 +741,7 @@ bool BounceEngine::prepareRender (double sr, int bs, double tail, Mode mode, For
         sr = 0.0;
         if (! engine.getTransport().isStopped())
         {
-            setStartError ("Stop the transport before a realtime bounce");
+            setError ("Stop the transport before a realtime bounce");
             return false;
         }
     }
@@ -714,6 +789,8 @@ bool BounceEngine::prepareRender (double sr, int bs, double tail, Mode mode, For
 
 bool BounceEngine::launchRender()
 {
+    if (! claimEngine()) return false;
+
     // The progress view reads the stem count before the worker starts.
     totalStemsToRender.store ((int) stemTargets.size(), std::memory_order_relaxed);
 
@@ -722,15 +799,16 @@ bool BounceEngine::launchRender()
     cancelRequested.store (false, std::memory_order_relaxed);
     progress.store (0.0f, std::memory_order_relaxed);
     renderedSamples.store (0, std::memory_order_relaxed);
-    setStartError ("");
+    setError ("");
     rendering.store (true, std::memory_order_relaxed);
 
     holdAssetRenderPause();
     if (! startThread())
     {
         releaseAssetRenderPause();
+        releaseEngine();
         rendering.store (false, std::memory_order_release);
-        setStartError ("Could not start the bounce render thread");
+        setError ("Could not start the bounce render thread");
         return false;
     }
     return true;
@@ -748,42 +826,21 @@ void BounceEngine::run()
 
     if (renderRealtime)
     {
-        const bool ok = runRealtimeMode();
-        rendering.store (false, std::memory_order_release);
-        std::string errSnapshot;
-        {
-            const std::lock_guard<std::mutex> lock (lastErrorLock);
-            errSnapshot = lastError;
-        }
-        if (onFinished) onFinished (ok, errSnapshot);
+        finishRun (runRealtimeMode());
         return;
     }
 
     if (renderMode == Mode::Stems)
     {
-        const bool ok = runStemsMode();
-        rendering.store (false, std::memory_order_release);
-        std::string errSnapshot;
-        {
-            const std::lock_guard<std::mutex> lock (lastErrorLock);
-            errSnapshot = lastError;
-        }
-        if (onFinished) onFinished (ok, errSnapshot);
+        finishRun (runStemsMode());
         return;
     }
 
     if (renderMode == Mode::FreezeTrack)
     {
-        const bool ok = renderFreezeTrack (freezeTrackIndex, freezeOutput,
-                                            freezeLenSamples, renderSampleRate,
-                                            renderBlockSize);
-        rendering.store (false, std::memory_order_release);
-        std::string errSnapshot;
-        {
-            const std::lock_guard<std::mutex> lock (lastErrorLock);
-            errSnapshot = lastError;
-        }
-        if (onFinished) onFinished (ok, errSnapshot);
+        finishRun (renderFreezeTrack (freezeTrackIndex, freezeOutput,
+                                       freezeLenSamples, renderSampleRate,
+                                       renderBlockSize));
         return;
     }
 
@@ -792,16 +849,12 @@ void BounceEngine::run()
     constexpr int kNumChannels = 2;   // bounce is always stereo
     std::string writerErr;
     std::vector<StagedRender> staged (1);
-    auto writer = makeStagedWriter (outputFile, writerErr, staged.front());
+    auto writer = makeStagedWriter (outputFile, outputReplaces, writerErr, staged.front());
     if (writer == nullptr)
     {
         staged.clear();
-        {
-            const std::lock_guard<std::mutex> lock (lastErrorLock);
-            lastError = writerErr;
-        }
-        rendering.store (false, std::memory_order_release);
-        if (onFinished) onFinished (false, writerErr);
+        setError (writerErr);
+        finishRun (false);
         return;
     }
 
@@ -809,22 +862,15 @@ void BounceEngine::run()
     // callback ourselves at non-realtime pace. State is restored at the
     // bottom of this function regardless of how we exit.
     ScopedOfflineRender offlineGuard (engine);
-    // Detach + re-prepare on the message thread: prepareForSelfTest reaches every
-    // hosted plugin's (de)activate, which the CLAP contract forbids off the main
-    // thread. The render override is cleared before the live re-prepare below.
-    if (! runOnMessageThread ([this]
-        {
-            engine.detachAudioCallback();
-            engine.settleStripSettings();
-            engine.setRenderOversamplingOverride (renderOversamplingFactor);
-            engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
-        }))
+    // The render override is cleared before the live re-prepare below.
+    if (! takeEngineOffline())
     {
         // Detach/prepare never ran (shutdown or dead message queue). The engine
         // is still live-attached and unprepared for offline - touch no engine
         // state. Drop the partial file and bail.
         writer.reset();
         staged.clear();
+        releaseEngine();
         rendering.store (false, std::memory_order_release);
         return;
     }
@@ -877,6 +923,7 @@ void BounceEngine::run()
         engine.getMasteringPlayer().setPlayhead (0);
         engine.getMasteringPlayer().play();
     }
+    watchPlayback();
 
     // Lead-in: everything between the timeline and the captured output delays
     // it - plugin compensation, the oversamplers, the master-stage aux delay
@@ -1001,13 +1048,7 @@ void BounceEngine::run()
             engine.restoreMasteringLoudness (*measured);
     });
 
-    rendering.store (false, std::memory_order_release);
-    std::string errSnapshot;
-    {
-        const std::lock_guard<std::mutex> lock (lastErrorLock);
-        errSnapshot = lastError;
-    }
-    if (onFinished) onFinished (succeeded, errSnapshot);
+    finishRun (succeeded);
 }
 
 void BounceEngine::armStemTap (const StemDestination& target, float* l, float* r)
@@ -1048,16 +1089,8 @@ bool BounceEngine::runStemsMode()
     const auto& targets = stemTargets;
 
     ScopedOfflineRender offlineGuard (engine);
-    // Detach + re-prepare on the message thread (plugin (de)activate must not run
-    // on this worker - see runOnMessageThread). Clear the render override before
-    // the live re-prepare below.
-    if (! runOnMessageThread ([this]
-        {
-            engine.detachAudioCallback();
-            engine.settleStripSettings();
-            engine.setRenderOversamplingOverride (renderOversamplingFactor);
-            engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
-        }))
+    // The render override is cleared before the live re-prepare below.
+    if (! takeEngineOffline())
         return false;   // shutdown before detach/prepare - engine untouched
 
     auto& transport = engine.getTransport();
@@ -1089,7 +1122,7 @@ bool BounceEngine::runStemsMode()
     for (size_t i = 0; i < targets.size(); ++i)
     {
         std::string writerErr;
-        auto writer = makeStagedWriter (targets[i].file, writerErr, staged[i]);
+        auto writer = makeStagedWriter (targets[i].file, targets[i].replaces, writerErr, staged[i]);
         if (writer == nullptr)
         {
             {
@@ -1127,6 +1160,7 @@ bool BounceEngine::runStemsMode()
         transport.setPlayhead (0);
         transport.setState (Transport::State::Playing);
         engine.getPlaybackEngine().preparePlayback (PlaybackEngine::Audition::Ignore);
+        watchPlayback();
 
         // Per-kind PDC lead-in trim (see leadInFor). Trimming each stem by
         // its own offset keeps the whole set mutually sample-aligned at
@@ -1251,7 +1285,7 @@ bool BounceEngine::runRealtimeMode()
     if (renderMode == Mode::Stems)
         files = stemTargets;
     else
-        files.push_back ({ StemTarget::Kind::Mix, -1, outputFile });
+        files.push_back ({ StemTarget::Kind::Mix, -1, outputFile, outputReplaces });
     const int numFiles = (int) files.size();
 
     // Capture scratches sized to the live block; the callback never hands the
@@ -1278,7 +1312,7 @@ bool BounceEngine::runRealtimeMode()
     for (size_t i = 0; i < files.size(); ++i)
     {
         std::string writerErr;
-        auto writer = makeStagedWriter (files[i].file, writerErr, staged[i]);
+        auto writer = makeStagedWriter (files[i].file, files[i].replaces, writerErr, staged[i]);
         if (writer == nullptr)
         {
             {
@@ -1377,6 +1411,11 @@ bool BounceEngine::runRealtimeMode()
                     succeeded = false;
                     break;
                 }
+                if (engine.hasRealtimeBounceRolled() && soundfontCutShort())
+                {
+                    succeeded = false;
+                    break;
+                }
                 if (engine.wasRealtimeBounceAborted())
                 {
                     // A re-prepare (device change, buffer renegotiation)
@@ -1458,17 +1497,15 @@ bool BounceEngine::startFreeze (int trackIndex, const std::filesystem::path& out
     if (rendering.load (std::memory_order_acquire))
         return false;
 
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    if (engine.hasPendingMultisampleLoads())
     {
-        const std::lock_guard<std::mutex> lock (lastErrorLock);
-       #if DUSKSTUDIO_HAS_MULTISAMPLE
-        if (engine.hasPendingMultisampleLoads())
-        {
-            lastError = pendingSoundfontRefusal (engine);
-            return false;
-        }
-       #endif
-        lastError.clear();
+        setError (pendingSoundfontRefusal (engine));
+        return false;
     }
+   #endif
+    if (! claimEngine()) return false;
+    setError ("");
 
     freezeOutput     = outFile;
     renderSampleRate = (sampleRate > 0.0) ? sampleRate : engine.getTimelineSampleRate();
@@ -1490,9 +1527,9 @@ bool BounceEngine::startFreeze (int trackIndex, const std::filesystem::path& out
     if (! startThread())   // -> run() -> renderFreezeTrack on the worker thread
     {
         releaseAssetRenderPause();
+        releaseEngine();
         rendering.store (false, std::memory_order_release);
-        const std::lock_guard<std::mutex> lock (lastErrorLock);
-        lastError = "Could not start the freeze render thread";
+        setError ("Could not start the freeze render thread");
         return false;
     }
     return true;
@@ -1504,17 +1541,26 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::pat
     // Clear any stale error from a prior render at the API boundary: a direct
     // synchronous call (test harness) doesn't go through startFreeze (which clears
     // it), so getLastError() must reflect THIS render's outcome, not the last one.
-    { const std::lock_guard<std::mutex> lock (lastErrorLock); lastError.clear(); }
+    setError ("");
 
     // Caller (startFreeze / run, or a direct synchronous test) owns the
     // rendering + cancelRequested flags; this method only does the render.
     if (trackIndex < 0 || trackIndex >= Session::kNumTracks || lenSamples <= 0)
     {
-        const std::lock_guard<std::mutex> lock (lastErrorLock);
-        lastError = "Invalid freeze render request";
+        setError ("Invalid freeze render request");
         return false;
     }
 
+    // startFreeze has claimed the engine already; a direct call has not.
+    struct ClaimGuard
+    {
+        BounceEngine& owner;
+        const bool claims;
+        ~ClaimGuard() { if (claims) owner.releaseEngine(); }
+    } const claimGuard { *this, ! engineClaimed.load (std::memory_order_acquire) };
+    if (claimGuard.claims && ! claimEngine()) return false;
+
+    renderMode       = Mode::FreezeTrack;
     renderSampleRate = (sampleRate > 0.0) ? sampleRate : renderSampleRate;
     renderBlockSize  = std::max (16, blockSize);
     renderFormat     = Format::Wav;   // freeze is always WAV (sample-accurate re-import)
@@ -1525,21 +1571,12 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::pat
     auto writer = makeWriter (outFile, writerErr);
     if (writer == nullptr)
     {
-        const std::lock_guard<std::mutex> lock (lastErrorLock);
-        lastError = writerErr;
+        setError (writerErr);
         return false;
     }
 
-    // Detach + offline-prepare, exactly like the stem path (on the message
-    // thread - plugin (de)activate must not run on this worker).
     ScopedOfflineRender offlineGuard (engine);
-    if (! runOnMessageThread ([this]
-        {
-            engine.detachAudioCallback();
-            engine.settleStripSettings();
-            engine.setRenderOversamplingOverride (renderOversamplingFactor);
-            engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
-        }))
+    if (! takeEngineOffline())
     {
         // Detach/prepare never ran (shutdown) - engine untouched. Drop the
         // 0-byte file we truncated above and bail.
@@ -1588,6 +1625,7 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::pat
     transport.setPlayhead (0);
     transport.setState (Transport::State::Playing);
     engine.getPlaybackEngine().preparePlayback (PlaybackEngine::Audition::Ignore);
+    watchPlayback();
 
     engine.getChannelStrip (trackIndex).setFreezeCapture (capL.data(), capR.data());
 

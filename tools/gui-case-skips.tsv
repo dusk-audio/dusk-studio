@@ -1,5 +1,7 @@
 # The scenarios a system may skip, each with the only reason it may give.
 # The window cases of Windows have their list in scripts/regress/windows/lib.ps1.
+# Windows has no LV2 host and no PipeWire: what skips there for want of one needs no
+# row, see Get-RegressWindowsAbsentReason in that file.
 # "linux" and "mac" are the window suite on GitHub's machines, and the names with
 # "-engine" the suite without a window there; "mac-real-input" is the hands-on run
 # on the Mac. scripts/regress.sh hands-on linux runs what the two Linux lists skip
@@ -112,26 +114,8 @@ mac-engine	device.pipewire_server_loss_commits	built without the native PipeWire
 mac-engine	engine.dsp_lane_back_on_realtime_after_stop	the realtime CPU-time guard is Linux-only
 mac-engine	region.renders_refuse_a_file_that_fails_to_sync	requires the native audio-file fault fixture
 windows-engine	bounce.export_master_finalization_failure_keeps_previous	filling the disk takes a POSIX file size limit
-windows-engine	device.pipewire_deferred_rate_change_follows	built without the native PipeWire backend
-windows-engine	device.pipewire_longer_cycle_keeps_mastering	built without the native PipeWire backend
-windows-engine	device.pipewire_longer_cycle_keeps_playing	built without the native PipeWire backend
-windows-engine	device.pipewire_longer_cycle_keeps_recording	built without the native PipeWire backend
-windows-engine	device.pipewire_open_adopts_graph_rate	built without the native PipeWire backend
-windows-engine	device.pipewire_rate_change_follows	built without the native PipeWire backend
-windows-engine	device.pipewire_restart_reports_adopted_rate	built without the native PipeWire backend
-windows-engine	device.pipewire_server_loss_commits	built without the native PipeWire backend
 windows-engine	engine.dsp_lane_back_on_realtime_after_stop	the realtime CPU-time guard is Linux-only
-windows-engine	lv2.earlier_saves_open_with_their_files	missing fixture: file_state.lv2
-windows-engine	lv2.earlier_saves_open_with_their_settings	missing fixture: state_probe.lv2
-windows-engine	lv2.file_state_inside_session	missing fixture: file_state.lv2
-windows-engine	lv2.large_store_timing_bound	missing fixture: file_state.lv2
-windows-engine	lv2.latency_follows_reported_port	built without the native LV2 host
-windows-engine	lv2.midi_seams_keep_live_keys	missing fixture: midi_seam_probe.lv2
-windows-engine	lv2.params_numbering_stable	missing fixture: many_patch.lv2
-windows-engine	lv2.pending_state_follows_save_as	missing fixture: file_state.lv2
-windows-engine	lv2.worker_processes_and_bounces	missing fixture: worker.lv2
 windows-engine	oop.killed_child_bypasses	Windows tracks the child by handle, not by pid
 windows-engine	oop.unload_reaps_child	Windows tracks the child by handle, not by pid
 windows-engine	region.renders_refuse_a_file_that_fails_to_sync	requires the native audio-file fault fixture
 windows-engine	scan.cancel_au	AU scanning is macOS only
-windows-engine	scan.cancel_lv2	built without the native LV2 host

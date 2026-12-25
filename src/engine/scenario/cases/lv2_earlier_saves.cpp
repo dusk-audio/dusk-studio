@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -212,7 +213,82 @@ ScenarioResult runEarlierSaves (ScenarioContext& ctx, const char* fixture, const
     expectNamed ("the session saved from it");
     return ctx.verdict();
 }
+
+// Every file below a folder by its path there, with a link's target or a file's bytes.
+std::map<std::string, std::string> contentsOf (const fs::path& folder)
+{
+    std::map<std::string, std::string> contents;
+    std::error_code error;
+    for (fs::recursive_directory_iterator it (folder, error), end; ! error && it != end; it.increment (error))
+        contents[it->path().lexically_relative (folder).generic_u8string()]
+            = it->is_symlink (error) ? fs::read_symlink (it->path(), error).u8string()
+            : it->is_directory (error) ? std::string() : dusk::fs::loadFileAsString (it->path());
+    return contents;
+}
+
+// A link can make one session's state folder another's. The save asks, as for any
+// state it cannot capture, and changes nothing there; a folder that no session
+// holds is the session's own, wherever the link leads.
+ScenarioResult runStateFolderOfAnotherSession (ScenarioContext& ctx)
+{
+    SavedPlugins plugins (ctx);
+    if (! plugins.load (*ctx.fixture ("file_state.lv2"), "urn:duskstudio:test:file-state")) return ctx.verdict();
+    plugins.saveWith (0.25);
+
+    const auto other = ctx.tempDir() / "another session";
+    std::error_code error;
+    fs::create_directories (other, error);
+    if (! error) fs::rename (plugins.stateFolder(), other / "state", error);
+    if (! error) fs::copy_file (plugins.sessionFile(), other / "session.json", error);
+    if (! error) fs::create_directory_symlink (other / "state", plugins.stateFolder(), error);
+    if (! ctx.expect (! error, "could not lay out the two sessions: " + error.message())) return ctx.verdict();
+
+    auto& engine = ctx.engine();
+    const auto theirs = contentsOf (other / "state");
+    ctx.expect (! theirs.empty(), "the other session holds no state");
+    const auto lastSaved = std::make_pair (ctx.session().track (kTrackIndex).nativeLv2StateBase64,
+                                           ctx.session().auxLane (0).nativeLv2StateBase64[0]);
+    const auto savedBaseline = engine.pluginStateBaseline();
+    plugins.setGain (0.50);
+
+    AudioEngine::PreparedPluginState refused, kept;
+    std::string why;
+    ctx.expect (! engine.preparePluginStateForSave (refused, why, nullptr, ctx.sessionDir()), "the save did not ask");
+    ctx.note (why);
+    ctx.expect (why.rfind ("Track 1 - ", 0) == 0 && why.find ("\nAux 1 slot 1 - ") != std::string::npos
+                    && why.find (fs::weakly_canonical (other, error).u8string()) != std::string::npos,
+                "the plug-ins or the other session are not named: " + why);
+
+    ctx.expect (engine.preparePluginStateForSave (kept, why, &refused, ctx.sessionDir()) && why.empty(),
+                "Save anyway asked again: " + why);
+    ctx.expect (engine.publishPluginStateForSave (true, &kept), "Save anyway did not save");
+    ctx.expect (contentsOf (other / "state") == theirs, "the save changed the other session's files");
+    ctx.expect (std::make_pair (ctx.session().track (kTrackIndex).nativeLv2StateBase64,
+                                ctx.session().auxLane (0).nativeLv2StateBase64[0]) == lastSaved,
+                "Save anyway did not keep the last saved state");
+    auto baseline = engine.pluginStateBaseline();
+    baseline.keepUncapturedFrom (savedBaseline);
+    ctx.expect (engine.pluginStateChangedSince (baseline), "the changes count as saved");
+    ctx.expect (engine.preparePluginStateForSave (kept, why), "a save into a new folder asked: " + why);
+
+    fs::remove (other / "session.json", error);
+    plugins.save();
+    ctx.expect (contentsOf (other / "state") != theirs, "a folder no session holds was not saved into");
+    plugins.open (plugins.sessionFile());
+    plugins.expectRestored ("the session saved through the link", 0.50, true);
+    return ctx.verdict();
+}
 #endif
+
+std::optional<ScenarioResult> stateFolderOfAnotherSession (ScenarioContext& ctx)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_LV2
+    return runStateFolderOfAnotherSession (ctx);
+   #else
+    (void) ctx;
+    return ScenarioResult::skip ("built without the native LV2 host");
+   #endif
+}
 
 std::optional<ScenarioResult> earlierSaves (ScenarioContext& ctx, const char* fixture, const char* plugin,
                                             bool keepsFiles)
@@ -241,6 +317,14 @@ const ScenarioRegistrar filesRegistrar { Scenario {
     { "file_state.lv2" },
     [] (ScenarioContext& ctx)
     { return earlierSaves (ctx, "file_state.lv2", "urn:duskstudio:test:file-state", true); }
+} };
+
+const ScenarioRegistrar otherSessionRegistrar { Scenario {
+    "lv2.save_asks_before_another_sessions_folder",
+    { "lv2", "state", "session" },
+    Needs::Engine,
+    { "file_state.lv2" },
+    [] (ScenarioContext& ctx) { return stateFolderOfAnotherSession (ctx); }
 } };
 } // namespace
 } // namespace duskstudio::scenario

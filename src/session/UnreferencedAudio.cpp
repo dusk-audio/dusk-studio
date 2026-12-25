@@ -211,6 +211,14 @@ UnreferencedAudio findUnreferencedAudio (const Session& session, const AudioRegi
         found.scanFailed = error && error != std::errc::no_such_file_or_directory;
         return found;
     }
+    const auto freezeDir = audioDir / freezefiles::kFolder;
+    found.linkedFolder = dusk::fs::linkedFolderBelow (sessionDir, freezeDir, error);
+    if (error)
+    {
+        found.linkedFolder.clear();
+        found.scanFailed = true;
+    }
+    if (error || ! found.linkedFolder.empty()) return found;
 
     References live;
     const auto remember = [&] (const std::filesystem::path& path)
@@ -283,7 +291,6 @@ UnreferencedAudio findUnreferencedAudio (const Session& session, const AudioRegi
         if (error) found.scanFailed = true;
     };
     scan (audioDir, isWavName);
-    const auto freezeDir = audioDir / freezefiles::kFolder;
     if (std::filesystem::exists (freezeDir, error)) scan (freezeDir, isFreezeRender);
     else if (error) found.scanFailed = true;
     return found;

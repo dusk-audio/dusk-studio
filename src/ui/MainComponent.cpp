@@ -85,6 +85,7 @@
 #include "../foundation/Text.h"
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 
 namespace duskstudio
 {
@@ -1856,6 +1857,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     // Bounce: Ctrl/Cmd+B (Logic-style; intuitive "B for Bounce")
     if (code == 'B' && cmd) { menuItemSelected (1011, 0); return true; }              // Bounce
 
+    // Window: F11 and View > Full Screen share the same path.
+    if (key == juce::KeyPress::F11Key)
+        return toggleFullScreen();
+
+    // A render plays the transport or the mastering player into its file, so the
+    // keys that stop, move or loop them do nothing until it is over.
+    if (engine.isRenderClaimed() && isModalForwardableShortcut (key)) return true;
+
     // Transport: Space toggles play/stop, R toggles record
     // Pro Tools / Reaper / Logic / Bitwig all use Space as the universal
     // play-stop toggle. R for record matches Pro Tools / Cubase. Both
@@ -2086,10 +2095,6 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             }
         }
     }
-
-    // Window: F11 and View > Full Screen share the same path.
-    if (key == juce::KeyPress::F11Key)
-        return toggleFullScreen();
 
     return false;
 }
@@ -2975,7 +2980,7 @@ void MainComponent::openShortcuts()
 void MainComponent::switchToStage (AudioEngine::Stage s)
 {
     if (engine.getStage() == s) return;
-    if (masteringView && masteringView->exporting())
+    if (engine.isRenderClaimed() || (masteringView && masteringView->exporting()))
     {
         syncStageUi (engine.getStage());
         return;
@@ -3113,6 +3118,8 @@ void MainComponent::reloadMasteringMixAfterRender (const std::filesystem::path& 
 
 void MainComponent::doMixdown()
 {
+    if (refusedWhileRendering ("Mixdown not started")) return;
+
     // One-shot bounce of the master mix to <sessionDir>/mixdown.wav, then
     // auto-switch to Mastering with that file loaded. No file dialog -
     // overwrites mixdown.wav each time. The "Bounce..." button retains
@@ -3815,11 +3822,15 @@ bool MainComponent::createNewSessionAt (const juce::File& dir, SessionTemplate t
 // out would take them for strays.
 bool MainComponent::refusedWhileBusy (const char* refusal)
 {
-    const char* busy = dpImportJob != nullptr     ? "DP import"
-                     : ! runningRenders().empty() ? "render"
-                                                  : nullptr;
-    if (busy == nullptr) return false;
-    setStatusText ((std::string (refusal) + ": finish or cancel the " + busy + " first").c_str());
+    if (dpImportJob == nullptr) return refusedWhileRendering (refusal);
+    setStatusText ((std::string (refusal) + ": finish or cancel the DP import first").c_str());
+    return true;
+}
+
+bool MainComponent::refusedWhileRendering (const char* refusal)
+{
+    if (runningRenders().empty()) return false;
+    setStatusText ((std::string (refusal) + ": finish or cancel the render first").c_str());
     return true;
 }
 
@@ -3938,7 +3949,8 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         if (transportBar != nullptr) transportBar->notifyRecordStopped();
     }
 
-    if (! engine.preparePluginStateForSave (preparedPluginState, captureError, keepFrom))
+    if (! engine.preparePluginStateForSave (preparedPluginState, captureError, keepFrom,
+                                            dir == oldDir ? oldPath : std::filesystem::path {}))
     {
         saveIncomplete = true;
         setStatusForPath ("Save failed", dir);
@@ -5496,6 +5508,8 @@ void MainComponent::openFromFilePrompt (std::function<void (bool opened)> onReso
 
 void MainComponent::openBounceDialog()
 {
+    if (refusedWhileRendering ("Bounce not started")) return;
+
     auto defaultDir = session.getSessionDirectory();
     if (! defaultDir.isDirectory())
         defaultDir = toFile (dusk::fs::appMusicDir());
@@ -5573,6 +5587,8 @@ void MainComponent::openBounceDialog()
 
 void MainComponent::openBounceStemsDialog()
 {
+    if (refusedWhileRendering ("Stem bounce not started")) return;
+
     // Pick a base WAV; per-stem filenames derive from it via
     // BounceEngine::stemOutputFile (<base>_<NN>_<sanitized-track>.wav).
     // Default into a stems/ subfolder - a full set is 20+ files and would
@@ -5602,59 +5618,68 @@ void MainComponent::openBounceStemsDialog()
         if (! outFile.hasFileExtension ("wav"))
             outFile = outFile.withFileExtension ("wav");
 
-        // Preflight: the base WAV is never written for stems - the real
-        // targets are the derived stem files. Ask BounceEngine for the exact
-        // set it would write (tracks + bus / aux stems) and warn if any
-        // already exist.
-        juce::StringArray conflicts;
-        for (const auto& tgt : BounceEngine::collectStemTargets (session, outFile))
-            if (tgt.file.existsAsFile())
-                conflicts.add (tgt.file.getFileName());
+        bounceStems (toPath (outFile), {}, std::nullopt);
+    });
+}
 
-        const auto basePath = toPath (outFile);
-        auto launch = [this, basePath] (bool realtime)
-        {
-            auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                           basePath,
-                                                           BounceEngine::Mode::Stems,
-                                                           BounceEngine::Format::Wav,
-                                                           320, 0.0, 24, realtime,
-                                                           [this, basePath]
-                                                           {
-                                                               for (const auto& stem : BounceEngine::collectStemTargets (session, basePath))
-                                                                   releaseMasteringMixFor (stem.file);
-                                                           });
-            panel->setSize (520, 200);
-            juce::Component::SafePointer<MainComponent> safeThis (this);
-            panel->onRequestClose = [safeThis, basePath]
-            {
-                if (safeThis == nullptr) return;
-                safeThis->bounceModal.close();
-                for (const auto& stem : BounceEngine::collectStemTargets (safeThis->session, basePath))
-                    safeThis->reloadMasteringMixAfterRender (stem.file);
-            };
-            bounceModal.show (*this, std::move (panel), {}, false, false);
-        };
+// The base WAV is never written for stems: the files are the ones BounceEngine
+// derives from it. A control surface can arm or rename a track while either
+// question is up and so change which files those are, so the set is read again
+// after each answer, and a file the user has not agreed to replace is asked
+// about. The render gets the set that was checked.
+void MainComponent::bounceStems (const std::filesystem::path& base,
+                                 std::vector<std::filesystem::path> replaceable,
+                                 std::optional<bool> realtime)
+{
+    const auto stems = BounceEngine::collectStemTargets (session, base);
+    std::vector<std::filesystem::path> existing;
+    std::string names;
+    for (const auto& stem : stems)
+    {
+        if (! stem.replaces) continue;
+        existing.push_back (stem.file);
+        names += stem.file.filename().u8string() + "\n";
+    }
 
-        if (conflicts.isEmpty())
-        {
-            askBounceRealtime (launch);
-            return;
-        }
-
-        const auto msg = "These stem files already exist and will be overwritten:\n\n"
-                       + conflicts.joinIntoString ("\n")
-                       + "\n\nContinue?";
-        juce::Component::SafePointer<MainComponent> safe (this);
-        showDuskConfirm (*this, "Overwrite stems?", msg,
+    juce::Component::SafePointer<MainComponent> safe (this);
+    if (std::any_of (existing.begin(), existing.end(), [&replaceable] (const std::filesystem::path& file)
+        { return std::find (replaceable.begin(), replaceable.end(), file) == replaceable.end(); }))
+    {
+        alerts::confirm ("Overwrite stems?",
+                         "These stem files already exist and will be overwritten:\n\n" + names + "\nContinue?",
                          "Overwrite",
-                         [safe, launch]() mutable
+                         [safe, base, existing, realtime]
                          {
-                             if (safe.getComponent() != nullptr)
-                                 safe->askBounceRealtime (launch);
+                             if (safe != nullptr) safe->bounceStems (base, existing, realtime);
                          },
                          "Cancel", {}, /*destructive*/ true);
-    });
+        return;
+    }
+    if (! realtime)
+    {
+        askBounceRealtime ([this, base, replaceable] (bool chosen) { bounceStems (base, replaceable, chosen); });
+        return;
+    }
+
+    auto panel = std::make_unique<BounceDialog> (engine, session, base,
+                                                   BounceEngine::Mode::Stems,
+                                                   BounceEngine::Format::Wav,
+                                                   320, 0.0, 24, *realtime,
+                                                   [this, stems]
+                                                   {
+                                                       for (const auto& stem : stems)
+                                                           releaseMasteringMixFor (stem.file);
+                                                   },
+                                                   stems);
+    panel->setSize (520, 200);
+    panel->onRequestClose = [safe, stems]
+    {
+        if (safe == nullptr) return;
+        safe->bounceModal.close();
+        for (const auto& stem : stems)
+            safe->reloadMasteringMixAfterRender (stem.file);
+    };
+    bounceModal.show (*this, std::move (panel), {}, false, false);
 }
 
 // One undo step per imported file, so undoing a step from before it that puts
@@ -6849,6 +6874,14 @@ void MainComponent::cleanOutUnreferencedFiles()
                           "connected, then try again.");
         return;
     }
+    if (! unreferenced.linkedFolder.empty())
+    {
+        const auto name = unreferenced.linkedFolder.lexically_relative (toPath (session.getSessionDirectory())).generic_u8string();
+        alerts::info ("Clean out",
+                      "The " + name + " folder of this session is a link to another folder. "
+                      "Other sessions may use the files in it, so nothing was deleted.");
+        return;
+    }
     if (unreferenced.referenceUnreadable)
     {
         showDuskAlert (*this, "Clean out",
@@ -7586,6 +7619,8 @@ void MainComponent::undoOrRedo (bool redo)
             return;
         }
     }
+    // It could take back a region the render is still reading.
+    if (refusedWhileRendering (redo ? "Nothing redone" : "Nothing undone")) return;
     undoOrExplain (engine, *this, redo);
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (pianoRollShowing())

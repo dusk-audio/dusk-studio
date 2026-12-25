@@ -72,6 +72,25 @@ void resolve (const int* stripSource, const bool* frozen, const int* busSource,
     out.groupStart[(std::size_t) out.numGroups] = n;
 }
 
+std::array<bool, kTracks> keysHeard (const Routing& routing, const bool* inMix,
+                                     const bool* stripCompOn, const bool* busCompHeard) noexcept
+{
+    std::array<bool, kTracks> heard {};
+    for (int b = 0; b < kBuses; ++b)
+        if (const int s = routing.busSource[(std::size_t) b]; s != kNone && busCompHeard[b])
+            heard[(std::size_t) s] = true;
+    // Each strip comes after its source, so from the end every strip a key
+    // reaches is known before the key itself.
+    for (int i = kTracks; --i >= 0;)
+    {
+        const int t = routing.order[(std::size_t) i];
+        const int s = routing.source[(std::size_t) t];
+        if (s != kNone && stripCompOn[t] && (inMix[t] || heard[(std::size_t) t]))
+            heard[(std::size_t) s] = true;
+    }
+    return heard;
+}
+
 StripDelays delaysFor (const Routing& routing, int track, int latency) noexcept
 {
     StripDelays d;

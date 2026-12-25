@@ -46,6 +46,9 @@ public:
     // Changes on every load and unload, a reload of the same file included,
     // so a view can follow the source by polling. Message thread.
     std::uint64_t getSourceGeneration() const noexcept { return sourceGeneration; }
+    // Changes on every play, stop, seek, load and unload, but not when the
+    // player moves along or stops itself at the end of the file.
+    std::uint64_t getControlRevision() const noexcept { return controlRevision.load (std::memory_order_acquire); }
 
     // Transport.
     void play() noexcept

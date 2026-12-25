@@ -80,6 +80,32 @@ inline std::filesystem::path nativeIOPath (const std::filesystem::path& path)
    #endif
 }
 
+// The first folder on the way from root down to folder that is a symbolic link or
+// a Windows junction, so what is in it may belong to someone else; empty when every
+// one that exists is a folder of its own. root may itself be reached through a
+// link. A folder that is not below root is returned as it is. On an error the
+// folder that could not be looked at is returned.
+inline std::filesystem::path linkedFolderBelow (const std::filesystem::path& root, const std::filesystem::path& folder,
+                                                std::error_code& error)
+{
+    error.clear();
+    const auto relative = folder.lexically_normal().lexically_relative (root.lexically_normal());
+    if (relative.empty() || *relative.begin() == "..") return folder;
+    auto level = root;
+    for (const auto& name : relative)
+    {
+        level /= name;
+        const auto type = std::filesystem::symlink_status (nativeIOPath (level), error).type();
+        if (type == std::filesystem::file_type::not_found)
+        {
+            error.clear();
+            return {};
+        }
+        if (error || type != std::filesystem::file_type::directory) return level;
+    }
+    return {};
+}
+
 inline std::string loadFileAsString (const std::filesystem::path& path)
 {
     std::ifstream in (nativeIOPath (path), std::ios::binary);

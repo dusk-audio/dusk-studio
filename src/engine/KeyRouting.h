@@ -52,6 +52,13 @@ struct Routing
 void resolve (const int* stripSource, const bool* frozen, const int* busSource,
               Routing& out) noexcept;
 
+// The tracks whose key can be heard: it reaches a strip or a bus in the mix
+// through compressors that are on. inMix[t]: track t's strip is in the mix or
+// is printed. stripCompOn: the compressor is on. busCompHeard: it is on, and
+// its bus is in the mix. Any thread.
+std::array<bool, kTracks> keysHeard (const Routing& routing, const bool* inMix,
+                                     const bool* stripCompOn, const bool* busCompHeard) noexcept;
+
 // The delays one strip carries for the keys, for a strips' compressor stage
 // whose plug-in has `latency`. A strip's key is taken after its compressor,
 // which delays it by that latency, so the strip a key reaches waits that much

@@ -568,6 +568,43 @@ void ChannelStrip::updateGainTargets (bool passing, bool afterRest) noexcept
     }
 }
 
+bool ChannelStrip::outputReachesMix (const std::array<bool, kNumBuses>& busIn,
+                                     const std::array<bool, kNumAuxSends>& auxIn) const noexcept
+{
+    if (paramsRef == nullptr) return false;
+    // A stem is tapped ahead of the routing, so it holds the strip wherever the
+    // strip goes.
+    if (stemCapL.load (std::memory_order_acquire) != nullptr) return true;
+
+    // A route or a send just closed is heard until its gain is down, except
+    // where the gains take their settings at once (updateGainTargets).
+    const bool sendsRamp = ! restedInMix;
+    const bool routesRamp = sendsRamp && faderGain.getCurrentValue() > 0.0f;
+
+    bool onBus = false;
+    float widest = 0.0f;
+    for (int i = 0; i < kNumBuses; ++i)
+    {
+        const bool assigned = paramsRef->busAssign[(size_t) i].load (std::memory_order_relaxed);
+        const float gain = busGain[(size_t) i].getCurrentValue();
+        if (busIn[(size_t) i] && (assigned || (routesRamp && gain > 0.0f))) return true;
+        onBus = onBus || assigned;
+        widest = std::max (widest, gain);
+    }
+    // The master gets what the widest bus route leaves.
+    if (! onBus || (routesRamp && widest < 1.0f)) return true;
+
+    const bool bypassed = paramsRef->auxSendsBypassed.load (std::memory_order_relaxed);
+    for (int i = 0; i < kNumAuxSends; ++i)
+    {
+        const bool open = ! bypassed && paramsRef->liveAuxSendDb[(size_t) i].load (std::memory_order_relaxed)
+                                            > ChannelStripParams::kAuxSendOffDb;
+        if (auxIn[(size_t) i] && (open || (sendsRamp && auxSendGain[(size_t) i].getCurrentValue() > 0.0f)))
+            return true;
+    }
+    return false;
+}
+
 void ChannelStrip::parkGainSmoothers (int numSamples) noexcept
 {
     faderGain.setTargetValue (0.0f);
@@ -2142,7 +2179,13 @@ void ChannelStrip::processAndAccumulate (const float* inL,
 #endif
 #if DUSKSTUDIO_HAS_MULTISAMPLE
             if (nativeMultisampleSlot.isLoaded())
+            {
                 nativeMultisampleSlot.processStereo (L, R, L, R, numSamples, &nativeMidiScratch, transport);
+                // A failure nobody hears stays with the instrument: its note may
+                // still sound when the strip is heard again.
+                if (auto* instrument = nativeMultisampleSlot.getInstance(); heard && instrument != nullptr)
+                    multisampleReadFailures.fetch_add (instrument->takeFailedSampleReads(), std::memory_order_relaxed);
+            }
             else
 #endif
             if (builtinSlot.isLoaded())

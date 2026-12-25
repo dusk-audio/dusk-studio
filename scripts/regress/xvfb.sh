@@ -31,7 +31,7 @@ xvfb_session_start() {
     XVFB_DISPLAY_FILE="$(mktemp "${TMPDIR:-/tmp}/duskstudio-regress-display.XXXXXX")"
     XVFB_LOG_FILE="$(mktemp "${TMPDIR:-/tmp}/duskstudio-regress-xvfb.XXXXXX")"
     ${with_parent[@]+"${with_parent[@]}"} \
-        Xvfb -displayfd 3 -screen 0 "${XVFB_SCREEN:-1920x1200x24}" -nolisten tcp +extension GLX +render \
+        Xvfb -displayfd 3 -screen 0 "${XVFB_SCREEN:-1920x1200x24}" -nolisten tcp -noreset +extension GLX +render \
         3>"$XVFB_DISPLAY_FILE" 2>"$XVFB_LOG_FILE" &
     XVFB_PID=$!
     for ((attempt = 0; attempt < 100; ++attempt)); do

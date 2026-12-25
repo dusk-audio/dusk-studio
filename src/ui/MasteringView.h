@@ -82,6 +82,9 @@ public:
     void shellChanged();
     bool exporting() const;
     bool clickExportForScenario (const std::string& label);
+    // Closes the export dialog whatever it shows, cancelling a render under it. The
+    // cancelled render does not give the audio callback back.
+    void dropExportForScenario();
 
     // Loads the session's mastering source into the player, or unloads the player when
     // the session names none; false when the named file would not load. Needs no view:

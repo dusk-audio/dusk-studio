@@ -24,6 +24,7 @@
 #include "../session/MidiMerge.h"
 #include "../session/MidiRecovery.h"
 #include "../session/MidiBindingState.h"
+#include "../session/SavedLv2States.h"
 #include "../session/TakeComp.h"
 #include "../session/TrackMove.h"
 #include "DeviceFallbackMessage.h"
@@ -917,7 +918,7 @@ AudioEngine::AudioEngine (Session& sessionToBindTo, int initialWorkers)
     playbackEngine.bindTransport (transport);
     transport.onLocate = [this] (std::int64_t position)
     {
-        if (offlineRenderActive.load (std::memory_order_acquire)
+        if (offlineRenderActive.load (std::memory_order_acquire) || isRenderClaimed()
             || recordManager.isLoopCaptureActive()) return;
         if (transport.isStopped()) transport.commitLocate (position);
         else transport.requestLocate (position);
@@ -1775,19 +1776,23 @@ void AudioEngine::unfreezeTrack (int trackIndex)
 
     // Delete the baked WAV - but only one we created: inside the session's audio
     // dir and named like our freeze output. A corrupt session could otherwise
-    // point frozenAudioPath at an unrelated user file, and deleteFile() is
-    // destructive.
-    const juce::File wav (track.frozenAudioPath);
-    const auto audioDir  = session.getAudioDirectory();
-    const auto freezeDir = audioDir.getChildFile (freezefiles::kFolder);
-    const auto parent    = wav.getParentDirectory();
+    // point frozenAudioPath at an unrelated user file, and a deleted file is
+    // gone.
+    const auto sessionDir = std::filesystem::u8path (session.getSessionDirectory().getFullPathName().toStdString());
+    const auto wav = std::filesystem::u8path (track.frozenAudioPath.toStdString());
+    const auto audioDir = sessionDir / "audio";
+    const auto folder = wav.parent_path();
     // Current freezes live in <audio>/freeze/; older sessions wrote straight into
     // <audio>/. The name has to be one of this track's, so a corrupt path can't
     // delete another track's render.
-    const bool engineOwned = (parent == freezeDir || parent == audioDir)
-                          && freezefiles::isRenderOf (wav.getFileName().toStdString(), trackIndex);
-    if (engineOwned && wav.existsAsFile())
-        wav.deleteFile();
+    // A folder that is a link may be another session's, whose render has the
+    // same kind of name.
+    std::error_code error;
+    const bool engineOwned = (folder == audioDir / freezefiles::kFolder || folder == audioDir)
+                          && freezefiles::isRenderOf (wav.filename().u8string(), trackIndex)
+                          && dusk::fs::linkedFolderBelow (sessionDir, folder, error).empty();
+    if (engineOwned && std::filesystem::is_regular_file (dusk::fs::nativeIOPath (wav), error))
+        std::filesystem::remove (dusk::fs::nativeIOPath (wav), error);
     track.frozenAudioPath.clear();
     track.frozenRegion = AudioRegion {};
 }
@@ -2127,14 +2132,25 @@ void AudioEngine::updateAssetWorkPause() noexcept
 #endif
 }
 
+void AudioEngine::discardTransportRequests() noexcept
+{
+    session.pendingTransportAction.exchange ((int) PendingTransportAction::None, std::memory_order_acquire);
+    session.pendingTransportPlayhead.exchange ((std::int64_t) -1, std::memory_order_relaxed);
+}
+
+void AudioEngine::releaseRender() noexcept
+{
+    // What came in since the last service was meant for the render's transport,
+    // and would move the live one. It goes first: once the claim is gone, a
+    // service on the message thread could act on it.
+    discardTransportRequests();
+    renderClaimed.store (false, std::memory_order_release);
+}
+
 void AudioEngine::setOfflineRenderActive (bool active) noexcept
 {
     if (! active && offlineRenderActive.load (std::memory_order_acquire))
-    {
-        session.pendingTransportAction.exchange ((int) PendingTransportAction::None,
-                                                 std::memory_order_acquire);
-        session.pendingTransportPlayhead.exchange ((std::int64_t) -1, std::memory_order_relaxed);
-    }
+        discardTransportRequests();
     offlineRenderActive.store (active, std::memory_order_release);
     updateAssetWorkPause();
 }
@@ -2952,11 +2968,12 @@ void AudioEngine::pressStop()
 AudioEngine::TransportService AudioEngine::serviceTransportRequests()
 {
     TransportService done;
-    if (offlineRenderActive.load (std::memory_order_acquire))
+    const bool offline = offlineRenderActive.load (std::memory_order_acquire);
+    if (offline || isRenderClaimed())
     {
-        session.pendingTransportAction.exchange ((int) PendingTransportAction::None,
-                                                 std::memory_order_acquire);
-        session.pendingTransportPlayhead.exchange ((std::int64_t) -1, std::memory_order_relaxed);
+        discardTransportRequests();
+        // A realtime bounce plays the live engine, which still settles its strips.
+        if (! offline) settleStripSettings();
         return done;
     }
 
@@ -3415,7 +3432,8 @@ void AudioEngine::jumpToLastRecordPoint()
 
 bool AudioEngine::preparePluginStateForSave (PreparedPluginState& prepared,
                                              std::string& error,
-                                             const PreparedPluginState* keepFrom)
+                                             const PreparedPluginState* keepFrom,
+                                             [[maybe_unused]] const std::filesystem::path& lv2StateRoot)
 {
     error.clear();
     PreparedPluginState pending;
@@ -3493,6 +3511,36 @@ bool AudioEngine::preparePluginStateForSave (PreparedPluginState& prepared,
     for (const auto& saved : pending.tracks) listFailure (saved);
     for (const auto& lane : pending.aux)
         for (const auto& saved : lane) listFailure (saved);
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+    const auto checkStateFolder = [&] (const lv2::NativeLv2Slot& slot, const std::string& tag,
+                                       const std::string& location, int owner)
+    {
+        const auto other = savedlv2states::otherSessionHolding (lv2StateRoot, tag);
+        if (other.empty()) return;
+        pending.lv2Kept.push_back (owner);
+        if (keepFrom != nullptr
+            && std::find (keepFrom->lv2Kept.begin(), keepFrom->lv2Kept.end(), owner) != keepFrom->lv2Kept.end())
+            return;
+        failed = true;
+        if (! error.empty()) error += '\n';
+        error += location + " - " + hosting::nativePluginName (slot.getPath(), slot.getPluginId())
+                 + ": a link puts its files in the folder of another session, " + other.u8string()
+                 + ". Save As gives this session a folder of its own";
+    };
+    if (! lv2StateRoot.empty())
+    {
+        for (int track = 0; track < Session::kNumTracks; ++track)
+            if (strips[(size_t) track]->isNativeLv2Loaded())
+                checkStateFolder (strips[(size_t) track]->getNativeLv2Slot(), session.lv2StateTagFor (track),
+                                  "Track " + std::to_string (track + 1), pluginNormalizationTrackOwner (track));
+        for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
+            for (int slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
+                if (auxLaneStrips[(size_t) lane].isNativeLv2Loaded (slot))
+                    checkStateFolder (auxLaneStrips[(size_t) lane].getNativeLv2Slot (slot), lv2AuxStateTag (lane, slot),
+                                      "Aux " + std::to_string (lane + 1) + " slot " + std::to_string (slot + 1),
+                                      pluginNormalizationAuxOwner (lane, slot));
+    }
+#endif
     prepared = std::move (pending);
     return ! failed;
 }
@@ -3532,12 +3580,16 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                                              [[maybe_unused]] const std::filesystem::path& lv2StagingRoot)
 {
     if (error != nullptr) error->clear();
+    std::filesystem::path inPlaceRoot;
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+    if (lv2StagingRoot.empty()) inPlaceRoot = lv2SessionRoot (session);
+#endif
     std::optional<PreparedPluginState> captured;
     if (capturePluginState && prepared == nullptr)
     {
         captured.emplace();
         std::string captureError;
-        if (! preparePluginStateForSave (*captured, captureError))
+        if (! preparePluginStateForSave (*captured, captureError, nullptr, inPlaceRoot))
         {
             if (error != nullptr) *error = std::move (captureError);
             return false;
@@ -3545,8 +3597,12 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
         prepared = &*captured;
     }
 #if DUSKSTUDIO_HAS_NATIVE_LV2
-    const auto lv2CaptureRoot = capturePluginState && lv2StagingRoot.empty()
-                              ? lv2SessionRoot (session) : lv2StagingRoot;
+    const auto lv2CaptureRoot = capturePluginState && lv2StagingRoot.empty() ? inPlaceRoot : lv2StagingRoot;
+    const auto lv2Kept = [&prepared] (int owner)
+    {
+        return prepared != nullptr && std::find (prepared->lv2Kept.begin(), prepared->lv2Kept.end(), owner)
+                                          != prepared->lv2Kept.end();
+    };
 #endif
     // Built-ins and multisample snapshot controls without pausing DSP.
     for (int t = 0; t < Session::kNumTracks; ++t)
@@ -3741,7 +3797,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 nativeSlot.setStateDirectory (lv2StateDirFor (lv2CaptureRoot, session.lv2StateTagFor (t)));
             // Preserve the carried blob when a plugin can't serialize (no state
             // extension / save failure) - don't wipe it on a save round-trip.
-            if (capturePluginState && ! strip.nativeLv2ReloadFailed())
+            if (capturePluginState && lv2Kept (owner))
+                uncaptured[pluginStateIndex (owner, PluginStateKind::Lv2)] = true;
+            else if (capturePluginState && ! strip.nativeLv2ReloadFailed())
             {
                 nativeSlot.flushPendingWrites();
                 stateTokens[pluginStateIndex (owner, PluginStateKind::Lv2)] = pluginStateTokenOf (nativeSlot);
@@ -3869,7 +3927,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     nativeSlot.setStateDirectory (lv2StateDirFor (lv2CaptureRoot, lv2AuxStateTag (a, s)));
                 // See the track block above: preserve the carried blob when the
                 // plugin can't serialize.
-                if (capturePluginState && ! strip.nativeLv2ReloadFailed (s))
+                if (capturePluginState && lv2Kept (owner))
+                    uncaptured[pluginStateIndex (owner, PluginStateKind::Lv2)] = true;
+                else if (capturePluginState && ! strip.nativeLv2ReloadFailed (s))
                 {
                     nativeSlot.flushPendingWrites();
                     stateTokens[pluginStateIndex (owner, PluginStateKind::Lv2)] = pluginStateTokenOf (nativeSlot);
@@ -6124,6 +6184,31 @@ void AudioEngine::accumulateStrip (int t, float* mL, float* mR,
                                              job.frozen);
 }
 
+void AudioEngine::routeReturnMutes (std::int64_t blockStart, bool anyBusSolo) noexcept
+{
+    const auto routeMute = [blockStart] (const auto& params) noexcept
+    {
+        const int mode = params.automationMode.load (std::memory_order_acquire);
+        const auto& lane = params.automationLanes[(size_t) AutomationParam::Mute];
+        const bool readsLane = (mode == (int) AutomationMode::Read || mode == (int) AutomationMode::Touch)
+                             && ! lane.passOpen.load (std::memory_order_acquire);
+        const auto& pts = lane.pointsForRead();
+        const bool muted = (readsLane && ! pts.empty())
+            ? (evaluateLane (pts, blockStart, AutomationParam::Mute) >= 0.5f)
+            : params.mute.load (std::memory_order_relaxed);
+        params.liveMute.store (muted, std::memory_order_relaxed);
+        return muted;
+    };
+    for (int b = 0; b < Session::kNumBuses; ++b)
+    {
+        const auto& params = session.bus (b).strip;
+        busPasses[(size_t) b] = ! routeMute (params)
+                             && (! anyBusSolo || params.solo.load (std::memory_order_relaxed));
+    }
+    for (int a = 0; a < Session::kNumAuxLanes; ++a)
+        auxPasses[(size_t) a] = ! routeMute (session.auxLane (a).params);
+}
+
 void AudioEngine::resolveBlockKeys() noexcept
 {
     int source[Session::kNumTracks];
@@ -6137,11 +6222,31 @@ void AudioEngine::resolveBlockKeys() noexcept
     for (int b = 0; b < Session::kNumBuses; ++b)
         busSource[b] = session.bus (b).strip.compKeySource.load (std::memory_order_relaxed);
     keyrouting::resolve (source, frozen, busSource, blockKeys);
+
+    // A freeze prints one strip and no bus.
+    bool freezing = false;
+    for (int t = 0; t < Session::kNumTracks; ++t)
+        freezing = freezing || strips[(size_t) t]->isFreezeCapturing();
+    bool inMix[Session::kNumTracks];
+    bool stripCompOn[Session::kNumTracks];
+    bool busCompHeard[Session::kNumBuses];
+    for (int t = 0; t < Session::kNumTracks; ++t)
+    {
+        inMix[t] = freezing ? strips[(size_t) t]->isFreezeCapturing()
+                            : trackJobs[(size_t) t].passes && strips[(size_t) t]->outputReachesMix (busPasses, auxPasses);
+        stripCompOn[t] = session.track (t).strip.compEnabled.load (std::memory_order_relaxed);
+    }
+    for (int b = 0; b < Session::kNumBuses; ++b)
+        busCompHeard[b] = ! freezing && busPasses[(size_t) b]
+                          && session.bus (b).strip.compEnabled.load (std::memory_order_relaxed);
+    const auto keyHeard = keyrouting::keysHeard (blockKeys, inMix, stripCompOn, busCompHeard);
+
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         const int from = blockKeys.source[(size_t) t];
         strips[(size_t) t]->setKeySource (from != keyrouting::kNone ? strips[(size_t) from] : nullptr);
         strips[(size_t) t]->setKeyTapWanted (blockKeys.keysStrip[(size_t) t] || blockKeys.keysBus[(size_t) t]);
+        strips[(size_t) t]->setHeard (inMix[t] || keyHeard[(size_t) t]);
     }
 }
 
@@ -9066,7 +9171,16 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     // willRunChain only steers the plan: every strip runs exactly once either
     // way, so a wrong guess costs time, not correctness. A strip whose
     // compressor is keyed from another runs after it, on its lane.
+    routeReturnMutes (blockStartSamples, anyBusSolo);
     resolveBlockKeys();
+    // A sample missed up to here was for live playing. The first block that
+    // rolls with the sinks armed is the first one they print.
+    if (isPlaying && rtBounceSinkCount.load (std::memory_order_acquire) > 0
+        && ! rtBounceRolled.load (std::memory_order_relaxed))
+    {
+        for (auto* strip : strips) strip->markSoundfontFailures();
+        rtBounceRolled.store (true, std::memory_order_release);
+    }
     int poolLanes = 0;
     if (workerPool.isActive())
     {
@@ -9265,10 +9379,10 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         const auto& params = session.bus (a).strip;
 
         // Bus automation routing - mirror of the per-track / per-aux blocks.
-        // Drive liveFaderDb / livePan / liveMute from the lane in Read or
+        // Drive liveFaderDb / livePan from the lane in Read or
         // (Touch && !touched) mode; pass the manual setpoint through
-        // otherwise. BusStrip::updateGainTargets reads liveFaderDb / livePan;
-        // the mute gate below reads liveMute. Solo isn't automated.
+        // otherwise. BusStrip::updateGainTargets reads both. routeReturnMutes
+        // has done the mute, which the keys need before the strips run.
         {
             const int amode = params.automationMode.load (std::memory_order_acquire);
             {
@@ -9295,24 +9409,9 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                     : params.pan.load (std::memory_order_relaxed);
                 params.livePan.store (v, std::memory_order_relaxed);
             }
-            {
-                const auto& lane = params.automationLanes[(size_t) AutomationParam::Mute];
-                const bool readsLane = (amode == (int) AutomationMode::Read
-                                        || amode == (int) AutomationMode::Touch)
-                                     && ! lane.passOpen.load (std::memory_order_acquire);
-                const auto& pts = lane.pointsForRead();
-                const bool effective = (readsLane && ! pts.empty())
-                    ? (evaluateLane (pts, blockStartSamples, AutomationParam::Mute) >= 0.5f)
-                    : params.mute.load (std::memory_order_relaxed);
-                params.liveMute.store (effective, std::memory_order_relaxed);
-            }
         }
 
-        const bool muted   = params.liveMute.load (std::memory_order_relaxed);
-        const bool soloed  = params.solo.load (std::memory_order_relaxed);
-        const bool passes  = ! muted && (anyBusSolo ? soloed : true);
-
-        if (! passes)
+        if (! busPasses[(size_t) a])
         {
             busStrips[(size_t) a].discardPendingDrain();
             continue;
@@ -9422,41 +9521,25 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     }
 
     // AUX automation routing. Mirror of the per-track per-block block
-    // up at the top: for each aux lane, drive liveReturnLevelDb /
-    // liveMute from the lane in Read or (Touch && !touched) mode,
-    // and pass the manual setpoint through otherwise. AuxLaneStrip
-    // reads the live atoms - see updateGainTarget / the mute check
-    // in AuxLaneStrip::processStereoBlock.
+    // up at the top: for each aux lane, drive liveReturnLevelDb from the
+    // lane in Read or (Touch && !touched) mode, and pass the manual
+    // setpoint through otherwise. AuxLaneStrip reads the live atom - see
+    // updateGainTarget. routeReturnMutes has done the mute.
     for (int a = 0; a < Session::kNumAuxLanes; ++a)
     {
         auto& aparams = session.auxLane (a).params;
         const int amode = aparams.automationMode.load (std::memory_order_acquire);
 
-        // FaderDb (continuous).
-        {
-            const auto& lane = aparams.automationLanes[(size_t) AutomationParam::FaderDb];
-            const bool touched = aparams.faderTouched.load (std::memory_order_acquire);
-            const bool readsLane = (amode == (int) AutomationMode::Read
-                                    || (amode == (int) AutomationMode::Touch && ! touched))
-                                 && ! lane.passOpen.load (std::memory_order_acquire);
-            const auto& pts = lane.pointsForRead();
-            const float v = (readsLane && ! pts.empty())
-                ? evaluateLane (pts, blockStartSamples, AutomationParam::FaderDb)
-                : aparams.returnLevelDb.load (std::memory_order_relaxed);
-            aparams.liveReturnLevelDb.store (v, std::memory_order_relaxed);
-        }
-        // Mute (discrete).
-        {
-            const auto& lane = aparams.automationLanes[(size_t) AutomationParam::Mute];
-            const bool readsLane = (amode == (int) AutomationMode::Read
-                                    || amode == (int) AutomationMode::Touch)
-                                 && ! lane.passOpen.load (std::memory_order_acquire);
-            const auto& pts = lane.pointsForRead();
-            const bool effective = (readsLane && ! pts.empty())
-                ? (evaluateLane (pts, blockStartSamples, AutomationParam::Mute) >= 0.5f)
-                : aparams.mute.load (std::memory_order_relaxed);
-            aparams.liveMute.store (effective, std::memory_order_relaxed);
-        }
+        const auto& lane = aparams.automationLanes[(size_t) AutomationParam::FaderDb];
+        const bool touched = aparams.faderTouched.load (std::memory_order_acquire);
+        const bool readsLane = (amode == (int) AutomationMode::Read
+                                || (amode == (int) AutomationMode::Touch && ! touched))
+                             && ! lane.passOpen.load (std::memory_order_acquire);
+        const auto& pts = lane.pointsForRead();
+        const float v = (readsLane && ! pts.empty())
+            ? evaluateLane (pts, blockStartSamples, AutomationParam::FaderDb)
+            : aparams.returnLevelDb.load (std::memory_order_relaxed);
+        aparams.liveReturnLevelDb.store (v, std::memory_order_relaxed);
     }
 
     // Master automation routing - single FaderDb lane.

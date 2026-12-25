@@ -100,6 +100,17 @@ public:
     // touched retains the previous count; destructive failures return 0.
     int getNumRegions() const noexcept;
 
+    // How often, since it was last asked, a sample file could not be read when a
+    // note needed the rest of it, which cuts the note short. Any thread.
+    std::uint32_t takeFailedSampleReads() noexcept
+    {
+        return failedSampleReads.exchange (0, std::memory_order_relaxed);
+    }
+    // A read can fail after the last block that would have counted it, and a count
+    // can wait for a muted track to be heard. The next block leaves out what failed
+    // before it. Any thread.
+    void forgetUncountedFailedReads() noexcept { forgetFailedReads.store (true, std::memory_order_release); }
+
     // Reload the retained soundfont path from disk. No-op when no path is
     // retained. Returns true on success.
     bool reloadCurrentFile (std::string& errorMessage);
@@ -176,6 +187,9 @@ public:
     // its own default). Read on the message thread by the editor.
     float getHDCC (int cc) const noexcept;
 
+    // Threads that may hang at once on freeing synths whose sample files do not answer.
+    static constexpr int kMaxSynthFreeingThreads = 4;
+
    #if defined(DUSKSTUDIO_TESTS)
     // Observes successful sfizz_send_hdcc dispatches at block top. Kept out
     // of production builds; tests use it to verify the coalescer without
@@ -187,6 +201,12 @@ public:
         hdccDispatchObserverContext = context;
         hdccDispatchObserver = observer;
     }
+
+    // Cleared or destroyed instruments whose synths still wait for their reads.
+    static int synthsBeingFreedForTest() noexcept;
+    static int synthFreeingThreadsForTest() noexcept;
+    // Failed reads as the synth has them, counted by a block or not.
+    unsigned synthFailedReadsForTest() const noexcept;
    #endif
 
     // Control-block metadata for the stock auto-skin (non-ARIA SFZ that
@@ -218,6 +238,10 @@ private:
     // sfizz_set_samples_per_block and read by the audio thread under the same
     // lock, so the guard can never see a size sfizz has not applied yet.
     std::atomic<int> currentBlockSize { 512 };
+    double currentSampleRate = 0.0;   // guarded by sfizzLock; 0 until activate()
+    unsigned synthFailedReads = 0;    // guarded by sfizzLock; the current synth's own count
+    std::atomic<std::uint32_t> failedSampleReads { 0 };
+    std::atomic<bool> forgetFailedReads { false };
     // Distinguishes a retained retry path from an instrument sfizz still holds.
     std::atomic<bool> runtimeLoaded { false };
     juce::String loadedFilePath;     // retained across failed loads
