@@ -6183,6 +6183,24 @@ void AudioEngine::accumulateStrip (int t, float* mL, float* mR,
                                              job.frozen);
 }
 
+void AudioEngine::routeBusMutes (std::int64_t blockStart, bool anyBusSolo) noexcept
+{
+    for (int b = 0; b < Session::kNumBuses; ++b)
+    {
+        const auto& params = session.bus (b).strip;
+        const int mode = params.automationMode.load (std::memory_order_acquire);
+        const auto& lane = params.automationLanes[(size_t) AutomationParam::Mute];
+        const bool readsLane = (mode == (int) AutomationMode::Read || mode == (int) AutomationMode::Touch)
+                             && ! lane.passOpen.load (std::memory_order_acquire);
+        const auto& pts = lane.pointsForRead();
+        const bool muted = (readsLane && ! pts.empty())
+            ? (evaluateLane (pts, blockStart, AutomationParam::Mute) >= 0.5f)
+            : params.mute.load (std::memory_order_relaxed);
+        params.liveMute.store (muted, std::memory_order_relaxed);
+        busPasses[(size_t) b] = ! muted && (! anyBusSolo || params.solo.load (std::memory_order_relaxed));
+    }
+}
+
 void AudioEngine::resolveBlockKeys() noexcept
 {
     int source[Session::kNumTracks];
@@ -6203,15 +6221,16 @@ void AudioEngine::resolveBlockKeys() noexcept
         freezing = freezing || strips[(size_t) t]->isFreezeCapturing();
     bool inMix[Session::kNumTracks];
     bool stripCompOn[Session::kNumTracks];
-    bool busCompOn[Session::kNumBuses];
+    bool busCompHeard[Session::kNumBuses];
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         inMix[t] = freezing ? strips[(size_t) t]->isFreezeCapturing() : trackJobs[(size_t) t].passes;
         stripCompOn[t] = session.track (t).strip.compEnabled.load (std::memory_order_relaxed);
     }
     for (int b = 0; b < Session::kNumBuses; ++b)
-        busCompOn[b] = ! freezing && session.bus (b).strip.compEnabled.load (std::memory_order_relaxed);
-    const auto keyHeard = keyrouting::keysHeard (blockKeys, inMix, stripCompOn, busCompOn);
+        busCompHeard[b] = ! freezing && busPasses[(size_t) b]
+                          && session.bus (b).strip.compEnabled.load (std::memory_order_relaxed);
+    const auto keyHeard = keyrouting::keysHeard (blockKeys, inMix, stripCompOn, busCompHeard);
 
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
@@ -9143,6 +9162,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     // willRunChain only steers the plan: every strip runs exactly once either
     // way, so a wrong guess costs time, not correctness. A strip whose
     // compressor is keyed from another runs after it, on its lane.
+    routeBusMutes (blockStartSamples, anyBusSolo);
     resolveBlockKeys();
     int poolLanes = 0;
     if (workerPool.isActive())
@@ -9342,10 +9362,10 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         const auto& params = session.bus (a).strip;
 
         // Bus automation routing - mirror of the per-track / per-aux blocks.
-        // Drive liveFaderDb / livePan / liveMute from the lane in Read or
+        // Drive liveFaderDb / livePan from the lane in Read or
         // (Touch && !touched) mode; pass the manual setpoint through
-        // otherwise. BusStrip::updateGainTargets reads liveFaderDb / livePan;
-        // the mute gate below reads liveMute. Solo isn't automated.
+        // otherwise. BusStrip::updateGainTargets reads both. routeBusMutes
+        // has done the mute, which the keys need before the strips run.
         {
             const int amode = params.automationMode.load (std::memory_order_acquire);
             {
@@ -9372,24 +9392,9 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                     : params.pan.load (std::memory_order_relaxed);
                 params.livePan.store (v, std::memory_order_relaxed);
             }
-            {
-                const auto& lane = params.automationLanes[(size_t) AutomationParam::Mute];
-                const bool readsLane = (amode == (int) AutomationMode::Read
-                                        || amode == (int) AutomationMode::Touch)
-                                     && ! lane.passOpen.load (std::memory_order_acquire);
-                const auto& pts = lane.pointsForRead();
-                const bool effective = (readsLane && ! pts.empty())
-                    ? (evaluateLane (pts, blockStartSamples, AutomationParam::Mute) >= 0.5f)
-                    : params.mute.load (std::memory_order_relaxed);
-                params.liveMute.store (effective, std::memory_order_relaxed);
-            }
         }
 
-        const bool muted   = params.liveMute.load (std::memory_order_relaxed);
-        const bool soloed  = params.solo.load (std::memory_order_relaxed);
-        const bool passes  = ! muted && (anyBusSolo ? soloed : true);
-
-        if (! passes)
+        if (! busPasses[(size_t) a])
         {
             busStrips[(size_t) a].discardPendingDrain();
             continue;

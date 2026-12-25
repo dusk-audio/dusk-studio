@@ -1466,8 +1466,11 @@ private:
     // The block's compressor keys (keyrouting::Routing): which strip keys
     // which, and the groups strips run in so a key is taken in the block it
     // keys. The audio thread resolves it from the session at the top of the
-    // strip pass and wires the strips to it.
+    // strip pass and wires the strips to it, after routeBusMutes has decided
+    // which buses are in the mix.
+    void routeBusMutes (std::int64_t blockStart, bool anyBusSolo) noexcept;
     void resolveBlockKeys() noexcept;
+    std::array<bool, Session::kNumBuses> busPasses {};
     keyrouting::Routing blockKeys;
 
     // The block's lane plan. The audio thread writes it before runBlock, whose

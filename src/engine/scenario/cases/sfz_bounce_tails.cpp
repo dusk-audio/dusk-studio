@@ -29,8 +29,10 @@ namespace
 constexpr double kRate = ScenarioContext::kSampleRate;
 constexpr int kTrack = 20;
 constexpr int kOtherTrack = 21;
+constexpr int kKeyedBus = 2;
 constexpr int kNotes = 8;
 constexpr int kFirstKey = 48;
+constexpr int kLostNote = kNotes / 2;
 // The instrument plays its samples four octaves up, which takes a voice past
 // the part sfizz keeps in memory within its first block.
 constexpr int kSpeed = 16;
@@ -128,6 +130,33 @@ void expectLostSample (ScenarioContext& ctx, const Run& run, const std::string& 
                 render + " with a missing sample ended with '" + run.error + "'");
 }
 
+// With the sample gone and its track muted, keying a bus: a bus out of the mix
+// does not need the key, and one in it does.
+void bounceKeyedBus (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::filesystem::path& out,
+                     std::function<void()> then)
+{
+    auto& session = ctx.session();
+    auto& bus = session.bus (kKeyedBus).strip;
+    if (! ctx.expect (session.setBusKeySource (kKeyedBus, kTrack), "the session refused the bus's key"))
+    { ctx.complete (ctx.verdict()); return; }
+    bus.compEnabled.store (true);
+    bus.mute.store (true);
+    session.track (kTrack).strip.mute.store (true);
+    bounceTo (ctx, run, out, [&ctx, &session, &bus, run, out, then = std::move (then)]
+    {
+        ctx.expect (run->ok, "a missing sample that keys a muted bus failed the bounce: " + run->error);
+        bus.mute.store (false);
+        bounceTo (ctx, run, out, [&ctx, &session, &bus, run, then]
+        {
+            expectLostSample (ctx, *run, "a bounce with a bus keyed from the track");
+            session.setBusKeySource (kKeyedBus, ChannelStripParams::kNoKeySource);
+            bus.compEnabled.store (false);
+            session.track (kTrack).strip.mute.store (false);
+            then();
+        });
+    });
+}
+
 // With the sample gone, renders the soundfont's track has no part in finish, and
 // one in which it is muted but keys another track's compressor does not, once
 // that compressor is on.
@@ -199,7 +228,13 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
     ctx.keep (track.mode);
     ctx.keep (track.strip.mute);
     ctx.keep (session.track (kOtherTrack).strip.compEnabled);
-    ctx.cleanup ([&session] { session.setTrackKeySource (kOtherTrack, ChannelStripParams::kNoKeySource); });
+    ctx.keep (session.bus (kKeyedBus).strip.compEnabled);
+    ctx.keep (session.bus (kKeyedBus).strip.mute);
+    ctx.cleanup ([&session]
+    {
+        session.setTrackKeySource (kOtherTrack, ChannelStripParams::kNoKeySource);
+        session.setBusKeySource (kKeyedBus, ChannelStripParams::kNoKeySource);
+    });
     ctx.cleanup ([&engine, &track]
     {
         track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>>());
@@ -239,7 +274,7 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
 
         ctx.cleanup ([run] { run->bounce.reset(); });
         const auto out = ctx.sessionDir() / "tails.wav";
-        const auto sample = ctx.tempDir() / (std::to_string (kNotes / 2) + ".wav");
+        const auto sample = ctx.tempDir() / (std::to_string (kLostNote) + ".wav");
         const auto away = ctx.tempDir() / "unplugged.wav";
         std::error_code moved;
         std::filesystem::rename (sample, away, moved);
@@ -252,7 +287,7 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
             expectLostSample (ctx, *run, "a bounce");
             ctx.expect (dusk::fs::loadFileAsString (out) == "the bounce before this one",
                         "the bounce with a missing sample replaced the file from before");
-            renderAroundLostSample (ctx, run, [&ctx, run, out, sample, away]
+            const auto putBack = [&ctx, run, out, sample, away]
             {
                 std::error_code returned;
                 std::filesystem::rename (away, sample, returned);
@@ -265,6 +300,10 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
                         checkBounce (ctx, out);
                     ctx.complete (ctx.verdict());
                 });
+            };
+            renderAroundLostSample (ctx, run, [&ctx, run, putBack]
+            {
+                bounceKeyedBus (ctx, run, ctx.sessionDir() / "without.wav", putBack);
             });
         });
     }, "the soundfont load did not finish");

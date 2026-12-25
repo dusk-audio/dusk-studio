@@ -73,11 +73,11 @@ void resolve (const int* stripSource, const bool* frozen, const int* busSource,
 }
 
 std::array<bool, kTracks> keysHeard (const Routing& routing, const bool* inMix,
-                                     const bool* stripCompOn, const bool* busCompOn) noexcept
+                                     const bool* stripCompOn, const bool* busCompHeard) noexcept
 {
     std::array<bool, kTracks> heard {};
     for (int b = 0; b < kBuses; ++b)
-        if (const int s = routing.busSource[(std::size_t) b]; s != kNone && busCompOn[b])
+        if (const int s = routing.busSource[(std::size_t) b]; s != kNone && busCompHeard[b])
             heard[(std::size_t) s] = true;
     // Each strip comes after its source, so from the end every strip a key
     // reaches is known before the key itself.
