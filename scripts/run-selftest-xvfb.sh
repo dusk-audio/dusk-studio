@@ -71,7 +71,9 @@ if [[ -z "${DUSKSTUDIO_MUSIC_DIR:-}" ]]; then
     export DUSKSTUDIO_MUSIC_DIR="$MUSIC_DIR"
 fi
 
-Xvfb -displayfd 3 -screen 0 1920x1200x24 -nolisten tcp \
+# Without -noreset the server restarts when its last client leaves, and a client
+# that connects at that moment is turned away.
+Xvfb -displayfd 3 -screen 0 1920x1200x24 -nolisten tcp -noreset \
     3>"$DISPLAY_FILE" 2>"$XVFB_LOG" &
 XVFB_PID=$!
 
