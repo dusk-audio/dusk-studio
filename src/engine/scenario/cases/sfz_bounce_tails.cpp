@@ -129,7 +129,8 @@ void expectLostSample (ScenarioContext& ctx, const Run& run, const std::string& 
 }
 
 // With the sample gone, renders the soundfont's track has no part in finish, and
-// one in which it is muted but keys another track's compressor does not.
+// one in which it is muted but keys another track's compressor does not, once
+// that compressor is on.
 void renderAroundLostSample (ScenarioContext& ctx, const std::shared_ptr<Run>& run, std::function<void()> then)
 {
     auto& session = ctx.session();
@@ -138,26 +139,35 @@ void renderAroundLostSample (ScenarioContext& ctx, const std::shared_ptr<Run>& r
     {
         return bounce.startFreeze (kOtherTrack, out, kNotes * kSpacing, kRate);
     };
-    renderTo (ctx, run, freeze, [&ctx, &session, run, out, freeze, then = std::move (then)]
+    const auto keyed = [&ctx, &session, run, out, freeze, then = std::move (then)]
     {
-        ctx.expect (run->ok, "a missing sample on another track failed a freeze: " + run->error);
-        session.track (kTrack).strip.mute.store (true);
-        bounceTo (ctx, run, out, [&ctx, &session, run, out, freeze, then]
+        session.track (kOtherTrack).strip.compEnabled.store (true);
+        bounceTo (ctx, run, out, [&ctx, &session, run, freeze, then]
         {
-            ctx.expect (run->ok, "a missing sample on a muted track failed the bounce: " + run->error);
-            if (! ctx.expect (session.setTrackKeySource (kOtherTrack, kTrack), "the session refused the key"))
-            { ctx.complete (ctx.verdict()); return; }
-            bounceTo (ctx, run, out, [&ctx, &session, run, freeze, then]
+            expectLostSample (ctx, *run, "a bounce keyed from the track");
+            renderTo (ctx, run, freeze, [&ctx, &session, run, then]
             {
-                expectLostSample (ctx, *run, "a bounce keyed from the track");
-                renderTo (ctx, run, freeze, [&ctx, &session, run, then]
-                {
-                    expectLostSample (ctx, *run, "a freeze keyed from the track");
-                    session.setTrackKeySource (kOtherTrack, ChannelStripParams::kNoKeySource);
-                    session.track (kTrack).strip.mute.store (false);
-                    then();
-                });
+                expectLostSample (ctx, *run, "a freeze keyed from the track");
+                session.setTrackKeySource (kOtherTrack, ChannelStripParams::kNoKeySource);
+                session.track (kOtherTrack).strip.compEnabled.store (false);
+                session.track (kTrack).strip.mute.store (false);
+                then();
             });
+        });
+    };
+    session.track (kOtherTrack).strip.compEnabled.store (false);
+    if (! ctx.expect (session.setTrackKeySource (kOtherTrack, kTrack), "the session refused the key"))
+    { ctx.complete (ctx.verdict()); return; }
+    renderTo (ctx, run, freeze, [&ctx, &session, run, out, keyed]
+    {
+        ctx.expect (run->ok, "a missing sample on a track that keys a compressor that is off failed a freeze: "
+                                 + run->error);
+        session.track (kTrack).strip.mute.store (true);
+        bounceTo (ctx, run, out, [&ctx, run, keyed]
+        {
+            ctx.expect (run->ok, "a missing sample on a muted track that keys a compressor that is off "
+                                 "failed the bounce: " + run->error);
+            keyed();
         });
     });
 }
@@ -188,6 +198,7 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
 
     ctx.keep (track.mode);
     ctx.keep (track.strip.mute);
+    ctx.keep (session.track (kOtherTrack).strip.compEnabled);
     ctx.cleanup ([&session] { session.setTrackKeySource (kOtherTrack, ChannelStripParams::kNoKeySource); });
     ctx.cleanup ([&engine, &track]
     {

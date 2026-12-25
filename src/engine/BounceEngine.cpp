@@ -355,27 +355,13 @@ bool BounceEngine::claimEngine()
 
 bool BounceEngine::soundfontCutShort()
 {
-    const auto cutShort = [this] (int t)
+    for (int t = 0; t < Session::kNumTracks; ++t)
     {
-        if (engine.getChannelStrip (t).soundfontReadFailures() == soundfontFailuresBefore[(std::size_t) t]) return false;
+        if (engine.getChannelStrip (t).soundfontReadFailures() == soundfontFailuresBefore[(std::size_t) t]) continue;
         setError ("A sample of the soundfont on track " + std::to_string (t + 1) + " could not be read. "
                   "Check that the drive holding its files is connected, then render again.");
         return true;
-    };
-    if (renderMode == Mode::FreezeTrack)
-    {
-        // The other tracks play along unprinted, but for those that key the
-        // track's compressor, directly or down a chain.
-        int t = freezeTrackIndex;
-        for (int hops = 0; hops < Session::kNumTracks && t >= 0 && t < Session::kNumTracks; ++hops)
-        {
-            if (cutShort (t)) return true;
-            t = session.track (t).strip.compKeySource.load (std::memory_order_relaxed);
-        }
-        return false;
     }
-    for (int t = 0; t < Session::kNumTracks; ++t)
-        if (cutShort (t)) return true;
     return false;
 }
 
@@ -1583,7 +1569,6 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::pat
     if (claimGuard.claims && ! claimEngine()) return false;
 
     renderMode       = Mode::FreezeTrack;
-    freezeTrackIndex = trackIndex;
     renderSampleRate = (sampleRate > 0.0) ? sampleRate : renderSampleRate;
     renderBlockSize  = std::max (16, blockSize);
     renderFormat     = Format::Wav;   // freeze is always WAV (sample-accurate re-import)

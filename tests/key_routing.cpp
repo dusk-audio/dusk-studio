@@ -163,6 +163,41 @@ TEST_CASE ("Key routing: bad sources, frozen strips and loops key themselves", "
     CHECK (at[3] < at[5]);
 }
 
+TEST_CASE ("Key routing: a key is heard only through compressors that are on", "[sidechain][key-routing]")
+{
+    // 7 keys 2, which keys 9; 7 keys bus 1 too; 4 keys 5.
+    Asked asked;
+    asked.strip[2] = 7;
+    asked.strip[9] = 2;
+    asked.strip[5] = 4;
+    asked.bus[1] = 7;
+    const auto r = asked.resolve();
+    std::array<bool, kTracks> inMix {}, stripOn {};
+    std::array<bool, kBuses> busOn {};
+    const auto heard = [&]
+    {
+        const auto keys = keyrouting::keysHeard (r, inMix.data(), stripOn.data(), busOn.data());
+        std::set<int> tracks;
+        for (int t = 0; t < kTracks; ++t)
+            if (keys[(std::size_t) t]) tracks.insert (t);
+        return tracks;
+    };
+
+    inMix[9] = inMix[5] = true;
+    CHECK (heard().empty());
+    stripOn[9] = true;
+    CHECK (heard() == std::set<int> { 2 });
+    stripOn[2] = true;
+    CHECK (heard() == std::set<int> { 2, 7 });
+    inMix[9] = false;
+    CHECK (heard().empty());
+    inMix[2] = true;
+    CHECK (heard() == std::set<int> { 7 });
+    inMix[2] = false;
+    busOn[1] = true;
+    CHECK (heard() == std::set<int> { 7 });
+}
+
 TEST_CASE ("Key routing: lanes run each group whole, every strip once", "[sidechain][key-routing]")
 {
     Asked asked;

@@ -269,8 +269,7 @@ public:
     bool nativeMultisampleReloadFailed() const noexcept { return multisampleReloadFailed.load (std::memory_order_relaxed); }
     void markNativeMultisampleRestoreFailed() noexcept { multisampleReloadFailed.store (true, std::memory_order_relaxed); }
     // How often a sample of the strip's soundfonts could not be read when a note
-    // needed it, while the strip was in the mix, keyed another or was printed.
-    // Any thread; only goes up.
+    // needed it, while the strip was heard (setHeard). Any thread; only goes up.
     std::uint32_t soundfontReadFailures() const noexcept { return multisampleReadFailures.load (std::memory_order_relaxed); }
     // Keeps a render from being blamed for a note played before it. Message thread.
     void forgetUncountedSoundfontFailures() noexcept
@@ -468,6 +467,7 @@ public:
     // it costs nothing on the live path. Message thread only, set while the
     // engine is detached for the offline render - never during live audio.
     void setFreezeCapture (float* l, float* r) noexcept { freezeCapL = l; freezeCapR = r; }
+    bool isFreezeCapturing() const noexcept { return freezeCapL != nullptr && freezeCapR != nullptr; }
 
     // setStemCapture points the strip at a stereo scratch the stems render
     // reads each block: the post-fader / post-pan output (the track's full
@@ -492,6 +492,9 @@ public:
     // before the block.
     void setKeySource (const ChannelStrip* source) noexcept { keySourceStrip = source; }
     void setKeyTapWanted (bool wanted) noexcept { keyTapWanted = wanted; }
+    // Says the strip is in the mix, is printed or keys a compressor that is
+    // heard this block. Engine, audio thread, before the block.
+    void setHeard (bool isHeard) noexcept { heard = isHeard; }
 
     // The delays keyrouting::delaysFor gives this strip: `compensation` joins
     // its delay compensation ahead of the EQ, `pre` is the part of it that
@@ -797,6 +800,7 @@ private:
     // the block; keyOut* what this block published (keyTapL).
     const ChannelStrip* keySourceStrip = nullptr;
     bool keyTapWanted = false;
+    bool heard = true;
     const float* keyOutL = nullptr;
     const float* keyOutR = nullptr;
     const float* busKeyOutL = nullptr;

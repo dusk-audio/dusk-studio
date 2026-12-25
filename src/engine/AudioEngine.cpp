@@ -6196,11 +6196,29 @@ void AudioEngine::resolveBlockKeys() noexcept
     for (int b = 0; b < Session::kNumBuses; ++b)
         busSource[b] = session.bus (b).strip.compKeySource.load (std::memory_order_relaxed);
     keyrouting::resolve (source, frozen, busSource, blockKeys);
+
+    // A freeze prints one strip and no bus.
+    bool freezing = false;
+    for (int t = 0; t < Session::kNumTracks; ++t)
+        freezing = freezing || strips[(size_t) t]->isFreezeCapturing();
+    bool inMix[Session::kNumTracks];
+    bool stripCompOn[Session::kNumTracks];
+    bool busCompOn[Session::kNumBuses];
+    for (int t = 0; t < Session::kNumTracks; ++t)
+    {
+        inMix[t] = freezing ? strips[(size_t) t]->isFreezeCapturing() : trackJobs[(size_t) t].passes;
+        stripCompOn[t] = session.track (t).strip.compEnabled.load (std::memory_order_relaxed);
+    }
+    for (int b = 0; b < Session::kNumBuses; ++b)
+        busCompOn[b] = ! freezing && session.bus (b).strip.compEnabled.load (std::memory_order_relaxed);
+    const auto keyHeard = keyrouting::keysHeard (blockKeys, inMix, stripCompOn, busCompOn);
+
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         const int from = blockKeys.source[(size_t) t];
         strips[(size_t) t]->setKeySource (from != keyrouting::kNone ? strips[(size_t) from] : nullptr);
         strips[(size_t) t]->setKeyTapWanted (blockKeys.keysStrip[(size_t) t] || blockKeys.keysBus[(size_t) t]);
+        strips[(size_t) t]->setHeard (inMix[t] || keyHeard[(size_t) t]);
     }
 }
 
