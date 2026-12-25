@@ -179,6 +179,40 @@ TEST_CASE ("An offline render plays a soundfont's samples to their end", "[multi
 
 // With the file of a sample gone, a note gets no further than the start sfizz
 // has in memory. The render that plays it has to hear about that.
+// The engine prepares every slot again before a render and after it.
+TEST_CASE ("A soundfont that is prepared again stops what it was playing", "[multisample][slot]")
+{
+    const ScopedPathCleanup cleanup { createUniqueTempDirectory() };
+    REQUIRE_FALSE (cleanup.path.empty());
+
+    static constexpr double sampleRate = 48000.0;
+    static constexpr int blockSize = 1024;
+    REQUIRE (writeLongSample (cleanup.path / "held.wav", sampleRate, blockSize * 64));
+    const auto soundfont = cleanup.path / "held.sfz";
+    {
+        std::ofstream file (soundfont);
+        file << "<region> key=60 sample=held.wav\n";
+        REQUIRE (file.good());
+    }
+    std::string error;
+    auto primed = duskstudio::NativeMultisampleSlot::prime (soundfont, sampleRate, blockSize, error);
+    INFO (error);
+    REQUIRE (primed);
+    duskstudio::NativeMultisampleSlot slot;
+    REQUIRE (slot.commit (primed, blockSize));
+    slot.setOfflineRender (true, nullptr);
+    REQUIRE (peakAfterNoteOn (slot, blockSize) > 1.0e-3f);
+
+    REQUIRE (slot.reactivate (sampleRate, blockSize, error));
+    std::vector<float> left ((std::size_t) blockSize), right ((std::size_t) blockSize);
+    slot.processStereo (left.data(), right.data(), left.data(), right.data(), blockSize, nullptr);
+    const auto isLoud = [] (float x) { return std::abs (x) > 0.0f; };
+    CHECK (std::none_of (left.begin(), left.end(), isLoud));
+    CHECK (std::none_of (right.begin(), right.end(), isLoud));
+
+    CHECK (peakAfterNoteOn (slot, blockSize) > 1.0e-3f);
+}
+
 TEST_CASE ("A sample that cannot be read in an offline render is counted", "[multisample][slot]")
 {
     const ScopedPathCleanup cleanup { createUniqueTempDirectory() };

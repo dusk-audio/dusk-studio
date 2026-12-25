@@ -394,6 +394,9 @@ canonical source.
 - **Clearing a soundfont could freeze the window.** With a sample still being
   read from a drive that had stopped answering, Clear and unload waited for
   it. They no longer do.
+- **Notes played live could be heard at the start of a render.** A soundfont
+  note that was still sounding when a bounce, freeze or stem render began
+  carried on in the file. It stops there now.
 - **The piano roll could show an empty grid after recording.** With a take
   recorded over the start of the region it showed, it could end up scrolled past
   the new take on Stop. It keeps its place on the timeline.

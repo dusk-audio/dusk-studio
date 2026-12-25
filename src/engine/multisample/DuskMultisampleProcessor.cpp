@@ -333,6 +333,9 @@ bool DuskMultisampleProcessor::activate (double sampleRate, int maxBlockFrames,
             return false;
         }
         currentSampleRate = sampleRate;
+        // A render starts without what was playing live, and playback after it without
+        // the last notes of the render.
+        sfizz_all_sound_off (impl->synth);
         sfizz_set_sample_rate (impl->synth, (float) sampleRate);
         sfizz_set_samples_per_block (impl->synth, maxBlockFrames);
         currentBlockSize.store (maxBlockFrames, std::memory_order_release);
