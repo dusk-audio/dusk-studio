@@ -186,6 +186,9 @@ public:
     // its own default). Read on the message thread by the editor.
     float getHDCC (int cc) const noexcept;
 
+    // Threads that may hang at once on freeing synths whose sample files do not answer.
+    static constexpr int kMaxSynthFreeingThreads = 4;
+
    #if defined(DUSKSTUDIO_TESTS)
     // Observes successful sfizz_send_hdcc dispatches at block top. Kept out
     // of production builds; tests use it to verify the coalescer without
@@ -200,6 +203,7 @@ public:
 
     // Cleared or destroyed instruments whose synths still wait for their reads.
     static int synthsBeingFreedForTest() noexcept;
+    static int synthFreeingThreadsForTest() noexcept;
     // Failed reads as the synth has them, counted by a block or not.
     unsigned synthFailedReadsForTest() const noexcept;
    #endif

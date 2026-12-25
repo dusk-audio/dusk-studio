@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <random>
 #include <string>
 #include <system_error>
@@ -376,5 +377,65 @@ TEST_CASE ("A read that hangs holds up neither a cancelled render nor the unload
     CHECK_FALSE (gaveUp.load());
     CHECK (pathAfterClear.empty());
     CHECK (duskstudio::DuskMultisampleProcessor::synthsBeingFreedForTest() == 0);
+}
+
+TEST_CASE ("Soundfonts whose reads hang are freed on only a few threads", "[multisample][slot][ipc]")
+{
+    using duskstudio::DuskMultisampleProcessor;
+    const ScopedPathCleanup cleanup { createUniqueTempDirectory() };
+    REQUIRE_FALSE (cleanup.path.empty());
+
+    static constexpr double sampleRate = 48000.0;
+    static constexpr int blockSize = 1024;
+    static constexpr int numSlots = DuskMultisampleProcessor::kMaxSynthFreeingThreads + 3;
+    const auto sample = cleanup.path / "stuck.wav";
+    REQUIRE (writeLongSample (sample, sampleRate, blockSize * 256));
+    const auto soundfont = cleanup.path / "stuck.sfz";
+    std::ofstream (soundfont) << "<region> key=60 loop_mode=one_shot sample=stuck.wav\n";
+
+    std::vector<std::unique_ptr<duskstudio::NativeMultisampleSlot>> slots;
+    for (int i = 0; i < numSlots; ++i)
+    {
+        std::string error;
+        auto primed = duskstudio::NativeMultisampleSlot::prime (soundfont, sampleRate, blockSize, error);
+        INFO (error);
+        REQUIRE (primed);
+        slots.push_back (std::make_unique<duskstudio::NativeMultisampleSlot>());
+        REQUIRE (slots.back()->commit (primed, blockSize));
+    }
+
+    std::filesystem::remove (sample);
+    REQUIRE (mkfifo (sample.c_str(), 0600) == 0);
+    const int pipe = open (sample.c_str(), O_RDWR);
+    REQUIRE (pipe >= 0);
+
+    // sfizz shares its reading threads between synths, and those that find none
+    // free wait just as long for the read they queued.
+    for (auto& slot : slots) peakAfterNoteOn (*slot, blockSize);
+    std::this_thread::sleep_for (std::chrono::milliseconds (100));
+    std::vector<std::chrono::steady_clock::duration> unloads;
+    for (auto& slot : slots)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        slot->unload();
+        unloads.push_back (std::chrono::steady_clock::now() - start);
+    }
+    const int held = DuskMultisampleProcessor::synthsBeingFreedForTest();
+    const int threads = DuskMultisampleProcessor::synthFreeingThreadsForTest();
+
+    std::filesystem::remove (sample);
+    close (pipe);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+    while ((DuskMultisampleProcessor::synthsBeingFreedForTest() > 0
+            || DuskMultisampleProcessor::synthFreeingThreadsForTest() > 0)
+           && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for (std::chrono::milliseconds (5));
+
+    CHECK (held > DuskMultisampleProcessor::kMaxSynthFreeingThreads);
+    CHECK (threads == DuskMultisampleProcessor::kMaxSynthFreeingThreads);
+    // Nobody waits for one that no thread takes. The quickest, for a slow machine.
+    CHECK (*std::min_element (unloads.end() - 2, unloads.end()) < std::chrono::milliseconds (200));
+    CHECK (DuskMultisampleProcessor::synthsBeingFreedForTest() == 0);
+    CHECK (DuskMultisampleProcessor::synthFreeingThreadsForTest() == 0);
 }
 #endif

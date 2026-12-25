@@ -12,8 +12,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -50,46 +52,96 @@ void deleteSampleFolder (const std::filesystem::path& folder)
     if (! folder.empty()) std::filesystem::remove_all (dusk::fs::nativeIOPath (folder), ignored);
 }
 
-std::atomic<int> synthsBeingFreed { 0 };
-
-// Frees a synth and then deletes the folder of samples made for it. sfizz waits,
-// for as long as it takes, for reads it has going, and one from a drive that
-// stopped answering may never end. That wait gets a thread of its own, which the
-// caller, usually the UI, gives up on after a moment.
-void retireSynth (sfizz_synth_t* synth, std::filesystem::path sampleFolder)
+// Frees synths, and then deletes the folders of samples made for them. sfizz waits,
+// for as long as it takes, for reads it has going, and one from a drive that stopped
+// answering may never end. That wait gets a thread of its own, which the caller,
+// usually the UI, gives up on after a moment. Only a few may hang like that at once;
+// what comes after them keeps its memory until one of them is done.
+class SynthRetirer
 {
-    if (synth == nullptr && sampleFolder.empty()) return;
-    const auto release = [synth, sampleFolder = std::move (sampleFolder)]
+public:
+    void retire (sfizz_synth_t* synth, std::filesystem::path sampleFolder)
     {
-        if (synth != nullptr) sfizz_free (synth);
-        deleteSampleFolder (sampleFolder);
-        synthsBeingFreed.fetch_sub (1, std::memory_order_release);
-    };
-    synthsBeingFreed.fetch_add (1, std::memory_order_relaxed);
-    const auto released = std::make_shared<std::atomic<bool>> (false);
-    try
-    {
-        std::thread ([release, released]
+        if (synth == nullptr && sampleFolder.empty()) return;
+        const auto released = std::make_shared<std::atomic<bool>> (false);
         {
-            release();
-            released->store (true, std::memory_order_release);
-        }).detach();
+            const std::lock_guard<std::mutex> lock (mutex);
+            waiting.push_back ({ synth, std::move (sampleFolder), released });
+            ++held;
+            if (threads == DuskMultisampleProcessor::kMaxSynthFreeingThreads) return;
+            try
+            {
+                std::thread ([this] { work(); }).detach();
+                ++threads;
+            }
+            catch (const std::system_error&)
+            {
+                // Freeing it here could hang the caller. A running thread or the
+                // next one started takes it.
+                return;
+            }
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (250);
+        while (! released->load (std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
     }
-    catch (const std::system_error&)
+
+    int numHeld() const    { const std::lock_guard<std::mutex> lock (mutex); return held; }
+    int numThreads() const { const std::lock_guard<std::mutex> lock (mutex); return threads; }
+
+private:
+    struct Retired
     {
-        release();
-        return;
+        sfizz_synth_t* synth;
+        std::filesystem::path sampleFolder;
+        std::shared_ptr<std::atomic<bool>> released;
+    };
+
+    void work()
+    {
+        for (;;)
+        {
+            Retired next;
+            {
+                const std::lock_guard<std::mutex> lock (mutex);
+                if (waiting.empty())
+                {
+                    --threads;
+                    return;
+                }
+                next = std::move (waiting.front());
+                waiting.pop_front();
+            }
+            if (next.synth != nullptr) sfizz_free (next.synth);
+            deleteSampleFolder (next.sampleFolder);
+            next.released->store (true, std::memory_order_release);
+            const std::lock_guard<std::mutex> lock (mutex);
+            --held;
+        }
     }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (250);
-    while (! released->load (std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for (std::chrono::milliseconds (1));
+
+    mutable std::mutex mutex;
+    std::deque<Retired> waiting;
+    int held = 0, threads = 0;
+};
+
+// Never destroyed: a thread that hangs outlives every static object.
+SynthRetirer& synthRetirer()
+{
+    static auto& retirer = *new SynthRetirer;
+    return retirer;
 }
 }
 
 #if defined(DUSKSTUDIO_TESTS)
 int DuskMultisampleProcessor::synthsBeingFreedForTest() noexcept
 {
-    return synthsBeingFreed.load (std::memory_order_acquire);
+    return synthRetirer().numHeld();
+}
+
+int DuskMultisampleProcessor::synthFreeingThreadsForTest() noexcept
+{
+    return synthRetirer().numThreads();
 }
 #endif
 
@@ -200,7 +252,7 @@ DuskMultisampleProcessor::~DuskMultisampleProcessor()
     // the load jobs dereference impl->synth.
     loadPool.removeAllJobs (false, -1);
     if (impl != nullptr)
-        retireSynth (impl->synth, impl->sf2TempDir);
+        synthRetirer().retire (impl->synth, impl->sf2TempDir);
 }
 
 void DuskMultisampleProcessor::publishLoadedState (const juce::String& path,
@@ -358,7 +410,7 @@ void DuskMultisampleProcessor::clearRuntimeState (bool preservePresetMetadata)
                 std::swap (impl->synth, replaced);
             }
         }
-        retireSynth (replaced, std::exchange (impl->sf2TempDir, {}));
+        synthRetirer().retire (replaced, std::exchange (impl->sf2TempDir, {}));
     }
     if (! preservePresetMetadata)
     {
