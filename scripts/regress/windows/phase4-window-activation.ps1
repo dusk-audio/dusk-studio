@@ -870,12 +870,12 @@ try {
         if (-not (Wait-WaForeground $rgP.Id 5)) { throw 'a click on the title bar did not bring Dusk Studio to the front' }
         [RegressActivation.Api]::Chord([uint16[]]@(0x4D))
         $rgUntil = (Get-Date).AddSeconds(5)
-        do { Start-Sleep -Milliseconds 300 } while (-not ([RegressActivation.Api]::FindLast([IntPtr]$rgMain.Hwnd, 'Rename', 20)) -and (Get-Date) -lt $rgUntil)
-        if (-not ([RegressActivation.Api]::FindLast([IntPtr]$rgMain.Hwnd, 'Rename', 20))) { throw 'M dropped no marker (no naming prompt)' }
+        do { Start-Sleep -Milliseconds 300 } while (-not ([RegressActivation.Api]::FindLast([IntPtr]$rgMain.Hwnd, 'Name marker', 20)) -and (Get-Date) -lt $rgUntil)
+        if (-not ([RegressActivation.Api]::FindLast([IntPtr]$rgMain.Hwnd, 'Name marker', 20))) { throw 'M dropped no marker (no naming prompt)' }
         # Escape keeps the marker's default name.
         [RegressActivation.Api]::Chord([uint16[]]@(0x1B))
         Start-Sleep -Seconds 1
-        if ([RegressActivation.Api]::FindLast([IntPtr]$rgMain.Hwnd, 'Rename', 20)) { throw 'the marker naming prompt did not close' }
+        if ([RegressActivation.Api]::FindLast([IntPtr]$rgMain.Hwnd, 'Name marker', 20)) { throw 'the marker naming prompt did not close' }
         # In front and over part of the window, clear of the middle where the
         # prompt opens: refused the foreground, the window stays under Notepad,
         # and the prompt is visible only where Notepad leaves it uncovered.
