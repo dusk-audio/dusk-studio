@@ -275,8 +275,10 @@ class Part:
         that is not on the list: some skip when the machine stalled too long to
         judge what they measure."""
         listed = read_skips(self.args.skips) if self.args.skips else None
+        absent = absent_reason(self.args.skips) if self.args.skips else None
         failed = [n for n, row in results.items() if row["verdict"] == "FAIL"
-                  or (row["verdict"] == "SKIP" and listed is not None and row["detail"] != listed.get(n))]
+                  or (row["verdict"] == "SKIP" and listed is not None
+                      and not may_skip(n, row["detail"], listed, absent))]
         if not failed or len(failed) > RERUN_LIMIT:
             return
         for name in failed:
@@ -353,6 +355,19 @@ def read_skips(system):
     return skips
 
 
+def absent_reason(system):
+    """What every case may skip for on a system that lacks a whole plug-in format or
+    audio server, or None."""
+    if not system.startswith("windows"):
+        return None
+    text = WINDOWS_LIB.read_text(encoding="utf-8")
+    return re.compile(re.search(r"function Get-RegressWindowsAbsentReason \{ return '([^']*)' \}", text)[1])
+
+
+def may_skip(name, reason, skips, absent):
+    return skips.get(name) == reason or bool(absent and absent.match(reason))
+
+
 def catalog_count():
     text = WINDOWS_LIB.read_text(encoding="utf-8")
     return int(re.search(r"function Get-RegressWindowsGuiCatalogCount \{ return (\d+) \}", text)[1])
@@ -361,6 +376,7 @@ def catalog_count():
 def check(reports, system, skips, expected_count):
     """Every reason the parts together are not one whole, passing suite. Only the
     window suite has an expected_count."""
+    absent = absent_reason(system)
     faults = []
     if not reports:
         return ["no part left a result"]
@@ -394,10 +410,9 @@ def check(reports, system, skips, expected_count):
         elif row["verdict"] == "FAIL":
             second = f"; on its own: {row['second']}" if row.get("second") else ""
             faults.append(f"{name} failed: {row['detail']}{second}")
-        elif row["verdict"] == "SKIP" and name not in skips:
-            faults.append(f"{name} skipped, which {system} must not: {row['detail']}")
-        elif row["verdict"] == "SKIP" and row["detail"] != skips[name]:
-            faults.append(f"{name} skipped for another reason than the listed one: {row['detail']}")
+        elif row["verdict"] == "SKIP" and not may_skip(name, row["detail"], skips, absent):
+            faults.append(f"{name} skipped for another reason than the listed one: {row['detail']}" if name in skips
+                          else f"{name} skipped, which {system} must not: {row['detail']}")
         elif row["verdict"] == "PASS" and name in skips:
             faults.append(f"{name} passed, so its skip has to leave the list for {system}")
     faults += [f"the skip list names {name}, which the build does not have"

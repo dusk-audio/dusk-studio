@@ -98,7 +98,7 @@ try {
             "The snapshot passed over a folder it could not list: $refused"
     }
     $allowed = Get-RegressWindowsGuiSkips
-    Assert-Snapshot ($allowed.Count -eq 54) 'The Windows skip policy must name exactly 54 unsupported paths'
+    Assert-Snapshot ($allowed.Count -eq 50) 'The Windows skip policy must name exactly 50 unsupported paths'
     $skips = $allowed.Count
     $supported = (Get-RegressWindowsGuiCatalogCount) - $skips
     function Format-SuiteFooter([int]$pass, [int]$fail, [int]$skip) { return "=== scenarios: $pass pass, $fail fail, $skip skip ===" }
@@ -110,6 +110,10 @@ try {
     $footer = Format-SuiteFooter $supported 0 $skips
     $fullText = ($fullRows + $footer) -join "`n"
     Assert-RegressScenarioResults $fullText 0 $fullNames $allowed
+    foreach ($absent in @('missing fixture: any_case.lv2', 'built without the native LV2 host', 'built without the native PipeWire backend')) {
+        $absentRows = @($fullRows); $absentRows[0] = '[SKIP] ' + $fullNames[0] + ': ' + $absent
+        Assert-RegressScenarioResults (($absentRows + (Format-SuiteFooter ($supported - 1) 0 ($skips + 1))) -join "`n") 0 $fullNames $allowed
+    }
     & {
         $rgRoot = Join-Path $snapshotRoot 'scenario-launch'
         [void][IO.Directory]::CreateDirectory($rgRoot)

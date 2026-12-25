@@ -666,6 +666,9 @@ A case GitHub's machines cannot run is a row in `tools/gui-case-skips.tsv`: the
 system, the case and the reason the app prints. A new skip fails the check until
 it has its row, and so does a row whose case ran. When the parts drift apart, take
 new times from a run's results with `python3 scripts/regress/gui_parts.py times`.
+Windows has no LV2 host and no PipeWire, so a case that skips there for want of one
+needs no row; `Get-RegressWindowsAbsentReason` in `scripts/regress/windows/lib.ps1`
+holds the reasons this covers.
 The headless scenarios go through the same script (`--suite engine`) and the same
 table, as the systems `linux-engine`, `mac-engine` and `windows-engine`.
 `hands-on linux` runs what the two Linux lists skip for the ALSA sequencer or for

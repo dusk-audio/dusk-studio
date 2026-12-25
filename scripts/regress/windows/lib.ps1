@@ -302,6 +302,11 @@ function Get-RegressGuiCatalog([string]$text, $exitCode) {
 # with the registry on every source run with GUI scenarios.
 function Get-RegressWindowsGuiCatalogCount { return 445 }
 
+# Windows has no LV2 host and no PipeWire. A scenario that says it skips for want of
+# one may, whatever its name, so a new one needs no place on a skip list.
+# gui_parts.py reads the pattern from here.
+function Get-RegressWindowsAbsentReason { return '^(missing fixture: [A-Za-z0-9_]+\.lv2|built without the native (LV2 host|PipeWire backend))$' }
+
 function Get-RegressWindowsGuiSkips {
     return [ordered]@{
         'gui.a11y_console' = 'runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR'
@@ -327,9 +332,6 @@ function Get-RegressWindowsGuiSkips {
         'gui.fresh_sandbox_crash_saves_clean' = 'needs sandboxed plug-ins and a child that can be killed by pid'
         'gui.freeze_real_picks' = 'requires a driver sending real pointer input'
         'gui.hardware_insert_real_picks' = 'requires a driver sending real pointer input'
-        'gui.lv2_backups_open_with_their_files' = 'missing fixture: file_state.lv2'
-        'gui.lv2_editor_reflects_state' = 'missing fixture: file_state.lv2'
-        'gui.lv2_midi_learn' = 'missing fixture: file_state.lv2'
         'gui.marker_real_rename' = 'requires a driver sending real pointer input'
         'gui.mastering_comp_panel_painted' = 'reads the window back through the X server'
         'gui.mastering_panels_filled' = 'reads the window back through the X server'
@@ -352,7 +354,6 @@ function Get-RegressWindowsGuiSkips {
         'gui.piano_roll_keeps_its_region' = 'reads the window back through the X server'
         'gui.piano_roll_shows_each_take' = 'reads the window back through the X server'
         'gui.plugin_editor_tab_left_alone' = 'needs the Linux CLAP fixture'
-        'gui.plugin_edits_prompt_lv2' = 'missing fixture: state_probe.lv2'
         'gui.plugin_picker_real_picks' = 'requires a driver sending real pointer input'
         'gui.settings_rescan_devices' = 'requires native settings and ALSA sequencer'
         'gui.slot_health_labels' = 'the sandbox stub children are driven on POSIX only'
@@ -385,8 +386,10 @@ function Assert-RegressScenarioResults([string]$text, $exitCode, [string[]]$expe
             if (-not $seen.Add($name)) { throw "Duplicate scenario result: $name" }
             if ($status -ceq 'FAIL') { throw "Scenario failed: $line" }
             if ($status -ceq 'SKIP') {
-                if (-not $allowedSkips.Contains($name)) { throw "Supported scenario skipped: $name" }
-                if ($detail -cne (': ' + $allowedSkips[$name])) { throw "Unexpected skip reason: $line" }
+                if (($detail -creplace '^: ', '') -cnotmatch (Get-RegressWindowsAbsentReason)) {
+                    if (-not $allowedSkips.Contains($name)) { throw "Supported scenario skipped: $name" }
+                    if ($detail -cne (': ' + $allowedSkips[$name])) { throw "Unexpected skip reason: $line" }
+                }
                 $skipped++
             } else {
                 if ($allowedSkips.Contains($name)) { throw "Unsupported scenario reported a pass: $name" }
