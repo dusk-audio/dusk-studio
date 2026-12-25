@@ -266,6 +266,8 @@ TEST_CASE ("A read that failed before a render is not counted by it", "[multisam
     }
     SECTION ("after a render's claim the next block leaves it out")
     {
+        // Counted by a block and left with the instrument, as a muted track does
+        slot.processStereo (left.data(), right.data(), left.data(), right.data(), blockSize, nullptr);
         slot.getInstance()->forgetUncountedFailedReads();
         CHECK (play (nullptr) == 0);
         CHECK (play (&noteOn) == 1);

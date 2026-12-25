@@ -28,6 +28,7 @@ namespace
 {
 constexpr double kRate = ScenarioContext::kSampleRate;
 constexpr int kTrack = 20;
+constexpr int kOtherTrack = 21;
 constexpr int kNotes = 8;
 constexpr int kFirstKey = 48;
 // The instrument plays its samples four octaves up, which takes a voice past
@@ -92,8 +93,8 @@ void checkBounce (ScenarioContext& ctx, const std::filesystem::path& path)
                                + " samples did not sound to their end in the bounce");
 }
 
-void bounceTo (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::filesystem::path& out,
-               std::function<void()> then)
+void renderTo (ScenarioContext& ctx, const std::shared_ptr<Run>& run,
+               const std::function<bool (BounceEngine&)>& start, std::function<void()> then)
 {
     run->finished.store (false, std::memory_order_relaxed);
     run->bounce = std::make_unique<BounceEngine> (ctx.engine(), ctx.session());
@@ -103,12 +104,62 @@ void bounceTo (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std:
         raw->error = std::move (error);
         raw->finished.store (true, std::memory_order_release);
     };
-    if (! ctx.expect (run->bounce->start (out, kRate, 1024, 0.2,
-                                          BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav),
-                      "the bounce refused to start: " + run->bounce->getLastError()))
+    if (! ctx.expect (start (*run->bounce), "the render refused to start: " + run->bounce->getLastError()))
     { ctx.complete (ctx.verdict()); return; }
     ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
-                   90000, std::move (then), "the bounce never finished");
+                   90000, std::move (then), "the render never finished");
+}
+
+void bounceTo (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::filesystem::path& out,
+               std::function<void()> then)
+{
+    renderTo (ctx, run, [out] (BounceEngine& bounce)
+    {
+        return bounce.start (out, kRate, 1024, 0.2, BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav);
+    }, std::move (then));
+}
+
+void expectLostSample (ScenarioContext& ctx, const Run& run, const std::string& render)
+{
+    ctx.expect (! run.ok, render + " with a missing sample finished as if it were whole");
+    ctx.expect (run.error == "A sample of the soundfont on track " + std::to_string (kTrack + 1)
+                                 + " could not be read. Check that the drive holding its files is connected, "
+                                   "then render again.",
+                render + " with a missing sample ended with '" + run.error + "'");
+}
+
+// With the sample gone, renders the soundfont's track has no part in finish, and
+// one in which it is muted but keys another track's compressor does not.
+void renderAroundLostSample (ScenarioContext& ctx, const std::shared_ptr<Run>& run, std::function<void()> then)
+{
+    auto& session = ctx.session();
+    const auto out = ctx.sessionDir() / "without.wav";
+    const auto freeze = [out] (BounceEngine& bounce)
+    {
+        return bounce.startFreeze (kOtherTrack, out, kNotes * kSpacing, kRate);
+    };
+    renderTo (ctx, run, freeze, [&ctx, &session, run, out, freeze, then = std::move (then)]
+    {
+        ctx.expect (run->ok, "a missing sample on another track failed a freeze: " + run->error);
+        session.track (kTrack).strip.mute.store (true);
+        bounceTo (ctx, run, out, [&ctx, &session, run, out, freeze, then]
+        {
+            ctx.expect (run->ok, "a missing sample on a muted track failed the bounce: " + run->error);
+            if (! ctx.expect (session.setTrackKeySource (kOtherTrack, kTrack), "the session refused the key"))
+            { ctx.complete (ctx.verdict()); return; }
+            bounceTo (ctx, run, out, [&ctx, &session, run, freeze, then]
+            {
+                expectLostSample (ctx, *run, "a bounce keyed from the track");
+                renderTo (ctx, run, freeze, [&ctx, &session, run, then]
+                {
+                    expectLostSample (ctx, *run, "a freeze keyed from the track");
+                    session.setTrackKeySource (kOtherTrack, ChannelStripParams::kNoKeySource);
+                    session.track (kTrack).strip.mute.store (false);
+                    then();
+                });
+            });
+        });
+    });
 }
 
 // An offline bounce outruns the disk. The sampler has to be told, or every
@@ -136,6 +187,8 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
         return ctx.verdict();
 
     ctx.keep (track.mode);
+    ctx.keep (track.strip.mute);
+    ctx.cleanup ([&session] { session.setTrackKeySource (kOtherTrack, ChannelStripParams::kNoKeySource); });
     ctx.cleanup ([&engine, &track]
     {
         track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>>());
@@ -185,23 +238,22 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
 
         bounceTo (ctx, run, out, [&ctx, run, out, sample, away]
         {
-            ctx.expect (! run->ok, "a bounce with a missing sample finished as if it were whole");
-            ctx.expect (run->error == "A sample of the soundfont on track " + std::to_string (kTrack + 1)
-                                          + " could not be read. Check that the drive holding its files is connected, "
-                                            "then render again.",
-                        "the bounce with a missing sample ended with '" + run->error + "'");
+            expectLostSample (ctx, *run, "a bounce");
             ctx.expect (dusk::fs::loadFileAsString (out) == "the bounce before this one",
                         "the bounce with a missing sample replaced the file from before");
-            std::error_code returned;
-            std::filesystem::rename (away, sample, returned);
-            if (! ctx.expect (! returned, "could not put the sample back"))
-            { ctx.complete (ctx.verdict()); return; }
-
-            bounceTo (ctx, run, out, [&ctx, run, out]
+            renderAroundLostSample (ctx, run, [&ctx, run, out, sample, away]
             {
-                if (ctx.expect (run->ok, "the bounce failed: " + run->error))
-                    checkBounce (ctx, out);
-                ctx.complete (ctx.verdict());
+                std::error_code returned;
+                std::filesystem::rename (away, sample, returned);
+                if (! ctx.expect (! returned, "could not put the sample back"))
+                { ctx.complete (ctx.verdict()); return; }
+
+                bounceTo (ctx, run, out, [&ctx, run, out]
+                {
+                    if (ctx.expect (run->ok, "the bounce failed: " + run->error))
+                        checkBounce (ctx, out);
+                    ctx.complete (ctx.verdict());
+                });
             });
         });
     }, "the soundfont load did not finish");

@@ -106,8 +106,9 @@ public:
     {
         return failedSampleReads.exchange (0, std::memory_order_relaxed);
     }
-    // A read can fail after the last block that would have counted it. The next
-    // block leaves out what failed before it. Any thread.
+    // A read can fail after the last block that would have counted it, and a count
+    // can wait for a muted track to be heard. The next block leaves out what failed
+    // before it. Any thread.
     void forgetUncountedFailedReads() noexcept { forgetFailedReads.store (true, std::memory_order_release); }
 
     // Reload the retained soundfont path from disk. No-op when no path is

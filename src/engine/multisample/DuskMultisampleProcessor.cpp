@@ -777,7 +777,10 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
     if (numSamples > currentBlockSize.load (std::memory_order_acquire)) return;
 
     if (forgetFailedReads.exchange (false, std::memory_order_acquire))
+    {
         synthFailedReads = sfizz_get_num_failed_sample_loads (impl->synth);
+        failedSampleReads.store (0, std::memory_order_relaxed);
+    }
 
     // Apply RT-safe override drift before MIDI dispatch. Each
     // setter is a no-op when the cached "last applied" equals the

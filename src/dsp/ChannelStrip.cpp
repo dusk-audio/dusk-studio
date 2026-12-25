@@ -2144,7 +2144,10 @@ void ChannelStrip::processAndAccumulate (const float* inL,
             if (nativeMultisampleSlot.isLoaded())
             {
                 nativeMultisampleSlot.processStereo (L, R, L, R, numSamples, &nativeMidiScratch, transport);
-                if (auto* instrument = nativeMultisampleSlot.getInstance())
+                // A failure nobody hears stays with the instrument: its note may
+                // still sound when the strip is heard again.
+                const bool heard = passByGate || keyTapWanted || (freezeCapL != nullptr && freezeCapR != nullptr);
+                if (auto* instrument = nativeMultisampleSlot.getInstance(); heard && instrument != nullptr)
                     multisampleReadFailures.fetch_add (instrument->takeFailedSampleReads(), std::memory_order_relaxed);
             }
             else

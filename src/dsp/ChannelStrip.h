@@ -269,7 +269,8 @@ public:
     bool nativeMultisampleReloadFailed() const noexcept { return multisampleReloadFailed.load (std::memory_order_relaxed); }
     void markNativeMultisampleRestoreFailed() noexcept { multisampleReloadFailed.store (true, std::memory_order_relaxed); }
     // How often a sample of the strip's soundfonts could not be read when a note
-    // needed it. Any thread; only goes up.
+    // needed it, while the strip was in the mix, keyed another or was printed.
+    // Any thread; only goes up.
     std::uint32_t soundfontReadFailures() const noexcept { return multisampleReadFailures.load (std::memory_order_relaxed); }
     // Keeps a render from being blamed for a note played before it. Message thread.
     void forgetUncountedSoundfontFailures() noexcept
