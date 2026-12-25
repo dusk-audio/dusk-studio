@@ -469,8 +469,12 @@ TEST_CASE ("Soundfonts whose reads hang are freed on only a few threads", "[mult
 
     CHECK (held > DuskMultisampleProcessor::kMaxSynthFreeingThreads);
     CHECK (threads == DuskMultisampleProcessor::kMaxSynthFreeingThreads);
-    // Nobody waits for one that no thread takes. The quickest, for a slow machine.
-    CHECK (*std::min_element (unloads.end() - 2, unloads.end()) < std::chrono::milliseconds (200));
+    // An unload waits 250 ms for its thread, and not at all without one.
+    for (std::size_t i = DuskMultisampleProcessor::kMaxSynthFreeingThreads; i < unloads.size(); ++i)
+    {
+        CAPTURE (i);
+        CHECK (unloads[i] < std::chrono::milliseconds (250));
+    }
     CHECK (DuskMultisampleProcessor::synthsBeingFreedForTest() == 0);
     CHECK (DuskMultisampleProcessor::synthFreeingThreadsForTest() == 0);
 }
