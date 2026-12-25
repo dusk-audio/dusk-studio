@@ -503,6 +503,12 @@ public:
     // Says the strip is in the mix, is printed or keys a compressor that is
     // heard this block. Engine, audio thread, before the block.
     void setHeard (bool isHeard) noexcept { heard = isHeard; }
+    // Whether what the strip puts out can sound in the mix or in a stem of its
+    // own, given the buses and aux returns that are in the mix. Only routes and
+    // mutes count: a fader that is down is a level. Audio thread, once the
+    // block's sends are routed.
+    bool outputReachesMix (const std::array<bool, kNumBuses>& busIn,
+                           const std::array<bool, kNumAuxSends>& auxIn) const noexcept;
 
     // The delays keyrouting::delaysFor gives this strip: `compensation` joins
     // its delay compensation ahead of the EQ, `pre` is the part of it that

@@ -6184,11 +6184,10 @@ void AudioEngine::accumulateStrip (int t, float* mL, float* mR,
                                              job.frozen);
 }
 
-void AudioEngine::routeBusMutes (std::int64_t blockStart, bool anyBusSolo) noexcept
+void AudioEngine::routeReturnMutes (std::int64_t blockStart, bool anyBusSolo) noexcept
 {
-    for (int b = 0; b < Session::kNumBuses; ++b)
+    const auto routeMute = [blockStart] (const auto& params) noexcept
     {
-        const auto& params = session.bus (b).strip;
         const int mode = params.automationMode.load (std::memory_order_acquire);
         const auto& lane = params.automationLanes[(size_t) AutomationParam::Mute];
         const bool readsLane = (mode == (int) AutomationMode::Read || mode == (int) AutomationMode::Touch)
@@ -6198,8 +6197,16 @@ void AudioEngine::routeBusMutes (std::int64_t blockStart, bool anyBusSolo) noexc
             ? (evaluateLane (pts, blockStart, AutomationParam::Mute) >= 0.5f)
             : params.mute.load (std::memory_order_relaxed);
         params.liveMute.store (muted, std::memory_order_relaxed);
-        busPasses[(size_t) b] = ! muted && (! anyBusSolo || params.solo.load (std::memory_order_relaxed));
+        return muted;
+    };
+    for (int b = 0; b < Session::kNumBuses; ++b)
+    {
+        const auto& params = session.bus (b).strip;
+        busPasses[(size_t) b] = ! routeMute (params)
+                             && (! anyBusSolo || params.solo.load (std::memory_order_relaxed));
     }
+    for (int a = 0; a < Session::kNumAuxLanes; ++a)
+        auxPasses[(size_t) a] = ! routeMute (session.auxLane (a).params);
 }
 
 void AudioEngine::resolveBlockKeys() noexcept
@@ -6225,7 +6232,8 @@ void AudioEngine::resolveBlockKeys() noexcept
     bool busCompHeard[Session::kNumBuses];
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
-        inMix[t] = freezing ? strips[(size_t) t]->isFreezeCapturing() : trackJobs[(size_t) t].passes;
+        inMix[t] = freezing ? strips[(size_t) t]->isFreezeCapturing()
+                            : trackJobs[(size_t) t].passes && strips[(size_t) t]->outputReachesMix (busPasses, auxPasses);
         stripCompOn[t] = session.track (t).strip.compEnabled.load (std::memory_order_relaxed);
     }
     for (int b = 0; b < Session::kNumBuses; ++b)
@@ -9163,7 +9171,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     // willRunChain only steers the plan: every strip runs exactly once either
     // way, so a wrong guess costs time, not correctness. A strip whose
     // compressor is keyed from another runs after it, on its lane.
-    routeBusMutes (blockStartSamples, anyBusSolo);
+    routeReturnMutes (blockStartSamples, anyBusSolo);
     resolveBlockKeys();
     // A sample missed up to here was for live playing. The first block that
     // rolls with the sinks armed is the first one they print.
@@ -9373,7 +9381,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         // Bus automation routing - mirror of the per-track / per-aux blocks.
         // Drive liveFaderDb / livePan from the lane in Read or
         // (Touch && !touched) mode; pass the manual setpoint through
-        // otherwise. BusStrip::updateGainTargets reads both. routeBusMutes
+        // otherwise. BusStrip::updateGainTargets reads both. routeReturnMutes
         // has done the mute, which the keys need before the strips run.
         {
             const int amode = params.automationMode.load (std::memory_order_acquire);
@@ -9513,41 +9521,25 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     }
 
     // AUX automation routing. Mirror of the per-track per-block block
-    // up at the top: for each aux lane, drive liveReturnLevelDb /
-    // liveMute from the lane in Read or (Touch && !touched) mode,
-    // and pass the manual setpoint through otherwise. AuxLaneStrip
-    // reads the live atoms - see updateGainTarget / the mute check
-    // in AuxLaneStrip::processStereoBlock.
+    // up at the top: for each aux lane, drive liveReturnLevelDb from the
+    // lane in Read or (Touch && !touched) mode, and pass the manual
+    // setpoint through otherwise. AuxLaneStrip reads the live atom - see
+    // updateGainTarget. routeReturnMutes has done the mute.
     for (int a = 0; a < Session::kNumAuxLanes; ++a)
     {
         auto& aparams = session.auxLane (a).params;
         const int amode = aparams.automationMode.load (std::memory_order_acquire);
 
-        // FaderDb (continuous).
-        {
-            const auto& lane = aparams.automationLanes[(size_t) AutomationParam::FaderDb];
-            const bool touched = aparams.faderTouched.load (std::memory_order_acquire);
-            const bool readsLane = (amode == (int) AutomationMode::Read
-                                    || (amode == (int) AutomationMode::Touch && ! touched))
-                                 && ! lane.passOpen.load (std::memory_order_acquire);
-            const auto& pts = lane.pointsForRead();
-            const float v = (readsLane && ! pts.empty())
-                ? evaluateLane (pts, blockStartSamples, AutomationParam::FaderDb)
-                : aparams.returnLevelDb.load (std::memory_order_relaxed);
-            aparams.liveReturnLevelDb.store (v, std::memory_order_relaxed);
-        }
-        // Mute (discrete).
-        {
-            const auto& lane = aparams.automationLanes[(size_t) AutomationParam::Mute];
-            const bool readsLane = (amode == (int) AutomationMode::Read
-                                    || amode == (int) AutomationMode::Touch)
-                                 && ! lane.passOpen.load (std::memory_order_acquire);
-            const auto& pts = lane.pointsForRead();
-            const bool effective = (readsLane && ! pts.empty())
-                ? (evaluateLane (pts, blockStartSamples, AutomationParam::Mute) >= 0.5f)
-                : aparams.mute.load (std::memory_order_relaxed);
-            aparams.liveMute.store (effective, std::memory_order_relaxed);
-        }
+        const auto& lane = aparams.automationLanes[(size_t) AutomationParam::FaderDb];
+        const bool touched = aparams.faderTouched.load (std::memory_order_acquire);
+        const bool readsLane = (amode == (int) AutomationMode::Read
+                                || (amode == (int) AutomationMode::Touch && ! touched))
+                             && ! lane.passOpen.load (std::memory_order_acquire);
+        const auto& pts = lane.pointsForRead();
+        const float v = (readsLane && ! pts.empty())
+            ? evaluateLane (pts, blockStartSamples, AutomationParam::FaderDb)
+            : aparams.returnLevelDb.load (std::memory_order_relaxed);
+        aparams.liveReturnLevelDb.store (v, std::memory_order_relaxed);
     }
 
     // Master automation routing - single FaderDb lane.

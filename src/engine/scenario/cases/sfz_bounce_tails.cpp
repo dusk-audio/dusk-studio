@@ -32,6 +32,7 @@ constexpr double kRate = ScenarioContext::kSampleRate;
 constexpr int kTrack = 20;
 constexpr int kOtherTrack = 21;
 constexpr int kKeyedBus = 2;
+constexpr int kAux = 1;
 constexpr int kNotes = 8;
 constexpr int kFirstKey = 48;
 constexpr int kLostNote = kNotes / 2;
@@ -120,12 +121,13 @@ void renderTo (ScenarioContext& ctx, const std::shared_ptr<Run>& run,
 }
 
 void bounceTo (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::filesystem::path& out,
-               std::function<void()> then)
+               std::function<void()> then, BounceEngine::Mode mode = BounceEngine::Mode::MasterMix,
+               bool realtime = false)
 {
-    renderTo (ctx, run, [out] (BounceEngine& bounce)
+    renderTo (ctx, run, [out, mode, realtime] (BounceEngine& bounce)
     {
-        return bounce.start (out, kRate, 1024, 0.2, BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav);
-    }, std::move (then));
+        return bounce.start (out, kRate, 1024, 0.2, mode, BounceEngine::Format::Wav, 320, 24, realtime);
+    }, std::move (then), realtime);
 }
 
 void expectLostSample (ScenarioContext& ctx, const Run& run, const std::string& render)
@@ -175,6 +177,65 @@ std::unique_ptr<std::vector<MidiRegion>> songOfOne (const std::vector<MidiRegion
     region.lengthInSamples /= kNotes;
     region.lengthInTicks /= kNotes;
     return one;
+}
+
+struct Leg
+{
+    std::string render;
+    std::function<void()> prepare;
+    bool needsSample = false;
+    BounceEngine::Mode mode = BounceEngine::Mode::MasterMix;
+    bool realtime = false;
+};
+
+void bounceLegs (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::filesystem::path& out,
+                 const std::shared_ptr<const std::vector<Leg>>& legs, std::size_t index, std::function<void()> then)
+{
+    if (index == legs->size()) { then(); return; }
+    const auto& leg = (*legs)[index];
+    leg.prepare();
+    bounceTo (ctx, run, out, [&ctx, run, out, legs, index, then = std::move (then)]
+    {
+        const auto& done = (*legs)[index];
+        if (done.needsSample) expectLostSample (ctx, *run, done.render);
+        else                  ctx.expect (run->ok, done.render + " failed over a missing sample: " + run->error);
+        bounceLegs (ctx, run, out, legs, index + 1, then);
+    }, leg.mode, leg.realtime);
+}
+
+// With the sample gone, a track that plays needs it only where its sound gets
+// into the file: not through a muted bus or a muted aux return, but through an
+// open one, and in the stem it has of its own.
+void bounceRoutedTrack (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::filesystem::path& out,
+                        std::function<void()> then)
+{
+    auto& regions = ctx.session().track (kTrack).midiRegions;
+    const auto song = regions.current();
+    regions.publish (songOfOne (song, kLostNote));
+    auto& strip = ctx.session().track (kTrack).strip;
+    auto& busMute = ctx.session().bus (kKeyedBus).strip.mute;
+    auto& auxMute = ctx.session().auxLane (kAux).params.mute;
+    auto& send = strip.auxSendDb[(std::size_t) kAux];
+    auto& assigned = strip.busAssign[(std::size_t) kKeyedBus];
+    const auto legs = std::make_shared<const std::vector<Leg>> (std::vector<Leg> {
+        { "a bounce with the track on a muted bus", [&] { assigned.store (true); busMute.store (true); } },
+        { "a stem of a track on a muted bus", [] {}, true, BounceEngine::Mode::Stems },
+        { "a bounce with the track on a muted bus and sent to a muted aux",
+          [&] { send.store (0.0f); auxMute.store (true); } },
+        { "a bounce with the track on a muted bus and sent to an aux", [&] { auxMute.store (false); }, true },
+        { "a bounce with the track on a bus",
+          [&] { send.store (ChannelStripParams::kAuxSendOffDb); busMute.store (false); }, true },
+        { "a realtime bounce with the track on a bus", [] {}, true, BounceEngine::Mode::MasterMix, true },
+        { "a realtime bounce with the track on a muted bus", [&] { busMute.store (true); }, false,
+          BounceEngine::Mode::MasterMix, true },
+    });
+    bounceLegs (ctx, run, out, legs, 0, [&assigned, &busMute, &regions, song, then = std::move (then)]
+    {
+        regions.publish (std::make_unique<std::vector<MidiRegion>> (song));
+        assigned.store (false);
+        busMute.store (false);
+        then();
+    });
 }
 
 // With the sample gone, a note of it played live after the render was accepted,
@@ -287,6 +348,9 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
     ctx.keep (session.track (kOtherTrack).strip.compEnabled);
     ctx.keep (session.bus (kKeyedBus).strip.compEnabled);
     ctx.keep (session.bus (kKeyedBus).strip.mute);
+    ctx.keep (session.auxLane (kAux).params.mute);
+    ctx.keep (track.strip.busAssign[(std::size_t) kKeyedBus]);
+    ctx.keep (track.strip.auxSendDb[(std::size_t) kAux]);
     ctx.cleanup ([&session]
     {
         session.setTrackKeySource (kOtherTrack, ChannelStripParams::kNoKeySource);
@@ -368,7 +432,10 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
             };
             renderAroundLostSample (ctx, run, [&ctx, run, without, liveLoss]
             {
-                bounceKeyedBus (ctx, run, without, liveLoss);
+                bounceKeyedBus (ctx, run, without, [&ctx, run, without, liveLoss]
+                {
+                    bounceRoutedTrack (ctx, run, without, liveLoss);
+                });
             });
         });
     }, "the soundfont load did not finish");
