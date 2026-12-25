@@ -2182,7 +2182,13 @@ std::optional<ScenarioResult> runPianoNativeShortcuts (GuiHost& host, ScenarioCo
             }
         }
         ctx.expect (host.inputVirtualKeyboard ("K"), "the native keyboard did not receive its close key");
-    } });
+    },
+    // The roll passes the key on, so it sounds in the keyboard's next frame, not in the roll's.
+    [&track, original]
+    {
+        const auto& regions = track.midiRegions.current();
+        return ! regions.empty() && regions.front().notes.size() != original.size();
+    }, "the covering keyboard did not record Cmd/Ctrl+Z as a note" });
     steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.pianoNativeWindowOpen(), "closing the keyboard destroyed the piano child");
