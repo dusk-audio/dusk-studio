@@ -644,7 +644,7 @@ elif args[:1]==['config']:
 elif args[:1]==['rev-parse']:
     if '--abbrev-ref' in args: print('HEAD')
     elif cwd==os.environ['REGRESS_TEST_DAF_ROOT']: print(os.environ['REGRESS_TEST_DAF_HEAD'])
-    elif cwd.endswith('/_deps/dusk-plugins'): print('0'*40)
+    elif cwd.endswith('/_deps/dusk-plugins'): print(('3' if cwd==os.environ.get('REGRESS_TEST_OLD_DONOR') else '0')*40)
     else: print('1'*40)
 '''
     for name, contents in {
@@ -1100,6 +1100,16 @@ claim_unlock() {
     assert result.returncode == 0 and "regress mac: OK" in result.stdout, (result.stdout, result.stderr)
     run, = feeds()
     assert sorted(screen.read_text().splitlines()) == ["awake", f"board {run}", "unlock"], screen.read_text()
+
+    # It leaves the test tree as the last source run built it, on whatever donor
+    # that was. A source run builds that tree and has to refuse it.
+    old_donor = {"REGRESS_TEST_OLD_DONOR": str(test_build / "_deps/dusk-plugins")}
+    result, calls = configured_run(old_donor, "--hands-on")
+    assert result.returncode == 0 and "regress mac: OK" in result.stdout, (result.stdout, result.stderr)
+    result, calls = configured_run(old_donor)
+    assert result.returncode != 0 and re.search(r"\[FAIL\] donor-check", result.stdout), (result.stdout, result.stderr)
+    result, calls = configured_run({"REGRESS_TEST_OLD_DONOR": str(app_build / "_deps/dusk-plugins")}, "--hands-on")
+    assert result.returncode != 0 and re.search(r"\[FAIL\] donor-check", result.stdout), (result.stdout, result.stderr)
 
     # A node that stops reading while the build prints more than the pipes hold.
     mac_source = (runners / "mac.sh").read_text()
