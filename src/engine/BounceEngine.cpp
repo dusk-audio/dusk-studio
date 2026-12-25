@@ -355,25 +355,17 @@ bool BounceEngine::takeEngineOffline()
         engine.settleStripSettings();
         engine.setRenderOversamplingOverride (renderOversamplingFactor);
         engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
-        forgetEarlierSoundfontFailures();
+        // What live playing could not read is not the render's.
+        for (int t = 0; t < Session::kNumTracks; ++t)
+            engine.getChannelStrip (t).markSoundfontFailures();
     });
-}
-
-void BounceEngine::forgetEarlierSoundfontFailures()
-{
-    for (int t = 0; t < Session::kNumTracks; ++t)
-    {
-        auto& strip = engine.getChannelStrip (t);
-        strip.forgetUncountedSoundfontFailures();
-        soundfontFailuresBefore[(std::size_t) t] = strip.soundfontReadFailures();
-    }
 }
 
 bool BounceEngine::soundfontCutShort()
 {
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
-        if (engine.getChannelStrip (t).soundfontReadFailures() == soundfontFailuresBefore[(std::size_t) t]) continue;
+        if (engine.getChannelStrip (t).soundfontFailuresSinceMark() == 0) continue;
         setError ("A sample of the soundfont on track " + std::to_string (t + 1) + " could not be read. "
                   "Check that the drive holding its files is connected, then render again.");
         return true;
@@ -1378,7 +1370,6 @@ bool BounceEngine::runRealtimeMode()
                 }
                 transport.setLoopEnabled (false);
                 transport.setPlayhead (0);
-                forgetEarlierSoundfontFailures();
                 engine.play (PlaybackEngine::Audition::Ignore);
             }))
         {
@@ -1420,7 +1411,7 @@ bool BounceEngine::runRealtimeMode()
                     succeeded = false;
                     break;
                 }
-                if (soundfontCutShort())
+                if (engine.hasRealtimeBounceRolled() && soundfontCutShort())
                 {
                     succeeded = false;
                     break;

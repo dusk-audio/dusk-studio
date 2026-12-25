@@ -397,10 +397,9 @@ private:
     // through runOnMessageThread, whose result it returns.
     bool takeEngineOffline();
 
-    // What live playing could not read before the render is not the render's.
-    void forgetEarlierSoundfontFailures();
-    // Whether a soundfont was cut short since then by a sample file that could
-    // not be read. Sets the error, naming the track.
+    // Whether a soundfont was cut short, since the strips' failures were marked
+    // as the render began, by a sample file that could not be read. Sets the
+    // error, naming the track.
     bool soundfontCutShort();
 
     // Last step of run(): the claim goes first, so that whoever sees
@@ -465,7 +464,6 @@ private:
     std::int64_t  freezeLenSamples = 0;
     std::int64_t  playedUpTo       = 0;   // transport position after the last block
     std::uint64_t playerRevision   = 0;
-    std::array<std::uint32_t, Session::kNumTracks> soundfontFailuresBefore {};
 
     std::atomic<bool>  rendering        { false };
     std::atomic<bool>  cancelRequested  { false };

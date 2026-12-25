@@ -271,17 +271,25 @@ public:
     // How often a sample of the strip's soundfonts could not be read when a note
     // needed it, while the strip was heard (setHeard). Any thread; only goes up.
     std::uint32_t soundfontReadFailures() const noexcept { return multisampleReadFailures.load (std::memory_order_relaxed); }
-    // Keeps a render from being blamed for a note played before it. Message thread.
-    void forgetUncountedSoundfontFailures() noexcept
+    // Starts the count of soundfontFailuresSinceMark over, so that a render is
+    // not blamed for a note played before it. On the audio thread between
+    // blocks, or with the engine detached from it.
+    void markSoundfontFailures() noexcept
     {
         if (auto* instrument = nativeMultisampleSlot.getInstance()) instrument->forgetUncountedFailedReads();
+        multisampleFailuresMark.store (soundfontReadFailures(), std::memory_order_relaxed);
+    }
+    std::uint32_t soundfontFailuresSinceMark() const noexcept
+    {
+        return soundfontReadFailures() - multisampleFailuresMark.load (std::memory_order_relaxed);
     }
 #else
     bool isNativeMultisampleLoaded() const noexcept { return false; }
     void unloadNativeMultisample() noexcept {}
     bool nativeMultisampleReloadFailed() const noexcept { return false; }
     std::uint32_t soundfontReadFailures() const noexcept { return 0; }
-    void forgetUncountedSoundfontFailures() noexcept {}
+    void markSoundfontFailures() noexcept {}
+    std::uint32_t soundfontFailuresSinceMark() const noexcept { return 0; }
 #endif
 
     // Built-in unit rung - same contract as the CLAP block above, with a
@@ -604,6 +612,7 @@ private:
     NativeMultisampleSlot nativeMultisampleSlot;
     std::atomic<bool>     multisampleReloadFailed { false };
     std::atomic<std::uint32_t> multisampleReadFailures { 0 };
+    std::atomic<std::uint32_t> multisampleFailuresMark { 0 };
 #endif
     builtin::NativeBuiltinSlot builtinSlot;
     std::atomic<bool>          builtinRestoreFailed { false };

@@ -97,8 +97,10 @@ void checkBounce (ScenarioContext& ctx, const std::filesystem::path& path)
                                + " samples did not sound to their end in the bounce");
 }
 
+// A realtime render is clocked by the blocks pumped here.
 void renderTo (ScenarioContext& ctx, const std::shared_ptr<Run>& run,
-               const std::function<bool (BounceEngine&)>& start, std::function<void()> then)
+               const std::function<bool (BounceEngine&)>& start, std::function<void()> then,
+               bool realtime = false)
 {
     run->finished.store (false, std::memory_order_relaxed);
     run->bounce = std::make_unique<BounceEngine> (ctx.engine(), ctx.session());
@@ -110,8 +112,11 @@ void renderTo (ScenarioContext& ctx, const std::shared_ptr<Run>& run,
     };
     if (! ctx.expect (start (*run->bounce), "the render refused to start: " + run->bounce->getLastError()))
     { ctx.complete (ctx.verdict()); return; }
-    ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
-                   90000, std::move (then), "the render never finished");
+    ctx.waitUntil ([&ctx, run, realtime]
+    {
+        if (realtime) ctx.pump (8);
+        return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering();
+    }, 90000, std::move (then), "the render never finished");
 }
 
 void bounceTo (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::filesystem::path& out,
@@ -159,19 +164,29 @@ void bounceKeyedBus (ScenarioContext& ctx, const std::shared_ptr<Run>& run, cons
     });
 }
 
+// The song with nothing but this note, at its start.
+std::unique_ptr<std::vector<MidiRegion>> songOfOne (const std::vector<MidiRegion>& song, int note)
+{
+    auto one = std::make_unique<std::vector<MidiRegion>> (1, song.front());
+    auto& region = one->front();
+    auto only = region.notes[(std::size_t) note];
+    only.startTick = 0;
+    region.notes.assign (1, only);
+    region.lengthInSamples /= kNotes;
+    region.lengthInTicks /= kNotes;
+    return one;
+}
+
 // With the sample gone, a note of it played live after the render was accepted,
 // while the engine still plays live, is not the render's.
 void bounceAfterLiveLoss (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::filesystem::path& out,
-                          std::function<void()> then)
+                          bool realtime, std::function<void()> then)
 {
     auto& regions = ctx.session().track (kTrack).midiRegions;
-    const auto all = regions.current();
-    auto without = all;
-    auto& notes = without.front().notes;
-    notes.erase (notes.begin() + kLostNote);
-    regions.publish (std::make_unique<std::vector<MidiRegion>> (std::move (without)));
+    const auto song = regions.current();
+    regions.publish (songOfOne (song, 0));
 
-    renderTo (ctx, run, [&ctx, out] (BounceEngine& bounce)
+    renderTo (ctx, run, [&ctx, out, realtime] (BounceEngine& bounce)
     {
         bounce.onAccepted = [&ctx]
         {
@@ -188,13 +203,15 @@ void bounceAfterLiveLoss (ScenarioContext& ctx, const std::shared_ptr<Run>& run,
             ctx.expect (strip.soundfontReadFailures() != before, "the live note did not miss its sample");
             engine.auditionNoteOff (kTrack, 1, kFirstKey + kLostNote);
         };
-        return bounce.start (out, kRate, 1024, 0.2, BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav);
-    }, [&ctx, &regions, run, all, then = std::move (then)]
+        return bounce.start (out, kRate, 1024, 0.2, BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav,
+                             320, 24, realtime);
+    }, [&ctx, &regions, run, song, realtime, then = std::move (then)]
     {
-        ctx.expect (run->ok, "a sample missed by a live note before the render failed the bounce: " + run->error);
-        regions.publish (std::make_unique<std::vector<MidiRegion>> (all));
+        ctx.expect (run->ok, std::string ("a sample missed by a live note before the render failed the ")
+                                 + (realtime ? "realtime " : "") + "bounce: " + run->error);
+        regions.publish (std::make_unique<std::vector<MidiRegion>> (song));
         then();
-    });
+    }, realtime);
 }
 
 // With the sample gone, renders the soundfont's track has no part in finish, and
@@ -341,12 +358,17 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
                     ctx.complete (ctx.verdict());
                 });
             };
-            renderAroundLostSample (ctx, run, [&ctx, run, putBack]
+            const auto without = ctx.sessionDir() / "without.wav";
+            const auto liveLoss = [&ctx, run, without, putBack]
             {
-                bounceKeyedBus (ctx, run, ctx.sessionDir() / "without.wav", [&ctx, run, putBack]
+                bounceAfterLiveLoss (ctx, run, without, false, [&ctx, run, without, putBack]
                 {
-                    bounceAfterLiveLoss (ctx, run, ctx.sessionDir() / "without.wav", putBack);
+                    bounceAfterLiveLoss (ctx, run, without, true, putBack);
                 });
+            };
+            renderAroundLostSample (ctx, run, [&ctx, run, without, liveLoss]
+            {
+                bounceKeyedBus (ctx, run, without, liveLoss);
             });
         });
     }, "the soundfont load did not finish");

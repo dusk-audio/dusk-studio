@@ -717,6 +717,7 @@ public:
     void armRealtimeBounce (RtBounceSink* sinks, int count) noexcept
     {
         rtBounceAborted.store (false, std::memory_order_relaxed);
+        rtBounceRolled.store (false, std::memory_order_relaxed);
         rtBounceSinks.store (sinks, std::memory_order_relaxed);
         rtBounceSinkCount.store (count, std::memory_order_release);
     }
@@ -727,6 +728,12 @@ public:
     bool wasRealtimeBounceAborted() const noexcept
     {
         return rtBounceAborted.load (std::memory_order_acquire);
+    }
+    // True once the armed sinks have a block to print. The strips' soundfont
+    // failures are marked (ChannelStrip::markSoundfontFailures) just before it.
+    bool hasRealtimeBounceRolled() const noexcept
+    {
+        return rtBounceRolled.load (std::memory_order_acquire);
     }
     void disarmRealtimeBounce() noexcept
     {
@@ -1364,6 +1371,7 @@ private:
     std::atomic<AudioEngine::RtBounceSink*> rtBounceSinks { nullptr };
     std::atomic<int> rtBounceSinkCount { 0 };
     std::atomic<bool> rtBounceAborted { false };
+    std::atomic<bool> rtBounceRolled { false };
 
     std::array<ChannelStrip, Session::kNumTracks> stripStorage;
     // The strip each track slot runs, by slot. The strips stay where they are

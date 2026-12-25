@@ -9165,6 +9165,14 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     // compressor is keyed from another runs after it, on its lane.
     routeBusMutes (blockStartSamples, anyBusSolo);
     resolveBlockKeys();
+    // A sample missed up to here was for live playing. The first block that
+    // rolls with the sinks armed is the first one they print.
+    if (isPlaying && rtBounceSinkCount.load (std::memory_order_acquire) > 0
+        && ! rtBounceRolled.load (std::memory_order_relaxed))
+    {
+        for (auto* strip : strips) strip->markSoundfontFailures();
+        rtBounceRolled.store (true, std::memory_order_release);
+    }
     int poolLanes = 0;
     if (workerPool.isActive())
     {
