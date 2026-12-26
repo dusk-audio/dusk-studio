@@ -620,7 +620,7 @@ TEST_CASE ("Channel insert LED uses zero delay for a slot that dry-passes a busy
     reference.strip.getPluginSlot().setBypassed (true);
     actual.signal (90); reference.signal (90);
     {
-        const juce::SpinLock::ScopedLockType guard (actual.strip.getPluginSlot().getProcessLock());
+        const std::lock_guard<dusk::SpinLock> guard (actual.strip.getPluginSlot().getProcessLock());
         actual.run();
     }
     reference.run();

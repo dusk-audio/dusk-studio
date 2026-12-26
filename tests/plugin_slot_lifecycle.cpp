@@ -482,7 +482,7 @@ TEST_CASE ("PluginSlot does not capture state while an audio block is still runn
     // for the block never overlaps it.
     std::thread audioThread ([&]
     {
-        const juce::SpinLock::ScopedLockType processGuard (slot.getProcessLock());
+        const std::lock_guard<dusk::SpinLock> processGuard (slot.getProcessLock());
         blockInFlight.store (true, std::memory_order_release);
         const auto parkDeadline = std::chrono::steady_clock::now() + 10s;
         while (slot.getInstance() != nullptr && std::chrono::steady_clock::now() < parkDeadline)
@@ -1169,7 +1169,7 @@ TEST_CASE ("PluginSlot rotates the remote ring under the process lock", "[plugin
 
     std::thread audioThread ([&]
     {
-        const juce::SpinLock::ScopedLockType processGuard (slot.getProcessLock());
+        const std::lock_guard<dusk::SpinLock> processGuard (slot.getProcessLock());
         holdingLock.store (true, std::memory_order_release);
         std::this_thread::sleep_for (150ms);
         holdComplete.store (true, std::memory_order_release);

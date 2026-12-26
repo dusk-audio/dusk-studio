@@ -242,7 +242,7 @@ TEST_CASE ("a latency re-read under a process lock its own thread holds stays pe
     {
         const HangWatchdog watchdog (std::chrono::seconds (10),
                                      "refreshLatencyIfChanged under a held process lock");
-        const juce::SpinLock::ScopedLockType heldByThisThread (h.slot.getProcessLock());
+        const std::lock_guard<dusk::SpinLock> heldByThisThread (h.slot.getProcessLock());
         CHECK_FALSE (h.slot.refreshLatencyIfChanged());
         CHECK_FALSE (h.slot.refreshLatencyIfChanged());
         CHECK (h.slot.getLatencySamples() == 64);

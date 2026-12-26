@@ -4,6 +4,7 @@
 
 #include "MultisampleBundle.h"
 #include "../hosting/INativeInstance.h"
+#include "../../foundation/SpinLock.h"
 
 #include <array>
 #include <atomic>
@@ -292,7 +293,7 @@ private:
     // Serialises sfizz mutations (load/unload/voice-count) against
     // processBlock: the audio thread TRY-locks and passes one silent block
     // when a mutator holds it (PluginSlot's prepare<->process pattern).
-    juce::SpinLock sfizzLock;
+    mutable dusk::SpinLock sfizzLock;
 
     // sfizz handle owned via pimpl so the public header doesn't drag
     // in sfizz.h (keeps compile time + ABI surface clean). The .cpp

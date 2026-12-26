@@ -19,8 +19,8 @@ src/engine/FileImporter.h	4
 src/engine/JuceCompat.h	8
 src/engine/PluginManager.cpp	97
 src/engine/PluginManager.h	27
-src/engine/PluginSlot.cpp	67
-src/engine/PluginSlot.h	38
+src/engine/PluginSlot.cpp	52
+src/engine/PluginSlot.h	36
 src/engine/RecordManager.cpp	3
 src/engine/RecordManager.h	2
 src/engine/device/DeviceManager.h	3
@@ -30,8 +30,8 @@ src/engine/ipc/IpcSelfTest.cpp	4
 src/engine/ipc/PluginHostMain.cpp	43
 src/engine/midi/JuceMidiBackend.cpp	13
 src/engine/midi/JuceMidiBackend.h	2
-src/engine/multisample/DuskMultisampleProcessor.cpp	36
-src/engine/multisample/DuskMultisampleProcessor.h	12
+src/engine/multisample/DuskMultisampleProcessor.cpp	29
+src/engine/multisample/DuskMultisampleProcessor.h	11
 src/engine/multisample/Sf2ToSfz.cpp	7
 src/engine/multisample/Sf2ToSfz.h	4
 src/engine/scenario/cases/sidechain_key.cpp	1
@@ -45,13 +45,13 @@ src/session/Session.cpp	6
 src/session/Session.h	41
 src/session/SessionSerializer.cpp	63
 src/session/SessionSerializer.h	12
-src/ui/AuxLaneComponent.cpp	72
+src/ui/AuxLaneComponent.cpp	71
 src/ui/AuxLaneComponent.h	22
 src/ui/AuxView.cpp	60
 src/ui/AuxView.h	5
 src/ui/BounceDialog.cpp	43
 src/ui/BounceDialog.h	10
-src/ui/ChannelStripComponent.cpp	44
+src/ui/ChannelStripComponent.cpp	43
 src/ui/ChannelStripComponent.h	15
 src/ui/ClapPluginEditorComponent.cpp	18
 src/ui/ClapPluginEditorComponent.h	8

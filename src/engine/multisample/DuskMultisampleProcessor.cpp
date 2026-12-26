@@ -220,7 +220,7 @@ std::filesystem::path DuskMultisampleProcessor::getControlImagePath() const
         // sfizz documents send_message as an RT-thread call; serialise it
         // against sfizz_render_block (which dry-passes on this lock) instead
         // of racing the audio thread from here on the message thread.
-        const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
         sfizz_send_message (impl->synth, client, 0, "/image", "", nullptr);
     }
     sfizz_delete_client (client);
@@ -326,7 +326,7 @@ bool DuskMultisampleProcessor::activate (double sampleRate, int maxBlockFrames,
         // so processBlock dry-passes instead of racing them. The block-size
         // publish lives in here too: the audio thread reads it under the same
         // lock, so it can never see a size sfizz has not been resized to yet.
-        const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
         if (impl == nullptr || impl->synth == nullptr)
         {
             errorOut = "sfizz synth not initialised";
@@ -394,7 +394,7 @@ void DuskMultisampleProcessor::clearRuntimeState (bool preservePresetMetadata)
         // takes its place, set up as the old one was.
         auto* replaced = createSynth();
         {
-            const juce::SpinLock::ScopedLockType lock (sfizzLock);
+            const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
             if (replaced == nullptr)
             {
                 if (impl->synth != nullptr) sfizz_load_string (impl->synth, "", "");
@@ -629,7 +629,7 @@ bool DuskMultisampleProcessor::applySf2Preset (const juce::File& sf2,
     int regions = 0;
     const bool preservePresetMetadata = publishState;
     {
-        const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
         loaded = sfizz_load_string (impl->synth, pathStr.c_str(), body.c_str());
         if (loaded)
             regions = sfizz_get_num_regions (impl->synth);
@@ -687,7 +687,7 @@ void DuskMultisampleProcessor::setPolyphony (int newPolyphony)
         // sfizz_set_num_voices is marked OFF (not callable while RT
         // functions run) - hold the render lock so processBlock dry-passes
         // for the duration instead of racing it.
-        const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
         if (impl->synth == nullptr) return;
         sfizz_set_num_voices (impl->synth, clamped);
         lastAppliedPolyphony = clamped;
@@ -715,7 +715,7 @@ bool DuskMultisampleProcessor::loadSfzFile (const juce::File& sfz,
     bool ok = false;
     int regions = 0;
     {
-        const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
         ok = sfizz_load_file (impl->synth, path.c_str());
         if (ok) regions = sfizz_get_num_regions (impl->synth);
     }
@@ -772,8 +772,8 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
     // Loads mutate the sfizz synth from the loader thread; TRY-lock and pass
     // one silent block instead of racing them (PluginSlot's prepare<->process
     // pattern). The message-thread mutators take this lock blocking.
-    const juce::SpinLock::ScopedTryLockType renderLock (sfizzLock);
-    if (! renderLock.isLocked() || impl->synth == nullptr) return;
+    const std::unique_lock<dusk::SpinLock> renderLock (sfizzLock, std::try_to_lock);
+    if (! renderLock || impl->synth == nullptr) return;
 
     // Under the render lock: sfizz is sized for the activate() block size and a
     // longer block would run past its scratch.

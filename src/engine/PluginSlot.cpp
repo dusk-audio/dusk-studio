@@ -302,7 +302,7 @@ void PluginSlot::publishRemoteConnection (
     remoteReleased = false;
     {
         // Same drain-then-reset-and-publish as loadFromFile.
-        const juce::SpinLock::ScopedLockType processGuard (processLock);
+        const std::lock_guard<dusk::SpinLock> processGuard (processLock);
         remoteNumIn .store (numIn,  std::memory_order_relaxed);
         remoteNumOut.store (numOut, std::memory_order_relaxed);
         remoteIsInstrument.store (isInstrument, std::memory_order_relaxed);
@@ -499,7 +499,7 @@ void PluginSlot::retireRemoteConnection()
 
     std::unique_ptr<duskstudio::ipc::RemotePluginConnection> retired;
     {
-        const juce::SpinLock::ScopedLockType processGuard (processLock);
+        const std::lock_guard<dusk::SpinLock> processGuard (processLock);
         currentRemote.store (nullptr, std::memory_order_release);
         // The child's latency leaves the signal path with it.
         cachedLatencySamples.store (0, std::memory_order_relaxed);
@@ -548,7 +548,7 @@ void PluginSlot::clearAutoBypass() noexcept
     if (autoBypassed.load (std::memory_order_relaxed))
         if (auto* p = currentInstance.load (std::memory_order_acquire))
         {
-            const juce::SpinLock::ScopedLockType processGuard (processLock);
+            const std::lock_guard<dusk::SpinLock> processGuard (processLock);
             cachedLatencySamples.store (p->getLatencySamples(), std::memory_order_relaxed);
         }
     // Release pairs with the acquire in getLatencySamples, so a reader that
@@ -572,8 +572,8 @@ bool PluginSlot::refreshLatencyIfChanged() noexcept
     // out a long block. A held lock puts the flag back for the next tick, with
     // release like the listener's store, so that tick's acquire still orders
     // the read after the plug-in's write.
-    const juce::SpinLock::ScopedTryLockType processGuard (processLock);
-    if (! processGuard.isLocked())
+    const std::unique_lock<dusk::SpinLock> processGuard (processLock, std::try_to_lock);
+    if (! processGuard)
     {
         latencyChangePending.store (true, std::memory_order_release);
         return false;
@@ -601,7 +601,7 @@ void PluginSlot::detachInstanceListeners()
     {
         // Held so no block of this slot is inside the plug-in while JUCE edits
         // its listener lists: a plug-in can notify them from processBlock.
-        const juce::SpinLock::ScopedLockType processGuard (processLock);
+        const std::lock_guard<dusk::SpinLock> processGuard (processLock);
         ownedInstance->removeListener (&processorListener);
         if (lastTouchedListener != nullptr)
             for (auto* p : ownedInstance->getParameters())
@@ -701,7 +701,7 @@ void PluginSlot::prepareToPlay (double sampleRate, int blockSize)
     // try-lock and pass dry). Defense in depth under the engine's process
     // gate: holds even on a reconfigure path that reaches us with a live
     // callback still running somewhere.
-    const juce::SpinLock::ScopedLockType processGuard (processLock);
+    const std::lock_guard<dusk::SpinLock> processGuard (processLock);
 
     preparedSampleRate = sampleRate;
     preparedBlockSize  = std::max (1, blockSize);
@@ -797,7 +797,7 @@ void PluginSlot::prepareToPlay (double sampleRate, int blockSize)
 void PluginSlot::releaseResources()
 {
     {
-        const juce::SpinLock::ScopedLockType processGuard (processLock);
+        const std::lock_guard<dusk::SpinLock> processGuard (processLock);
 
         currentInstance.store (nullptr, std::memory_order_release);
         if (ownedInstance != nullptr)
@@ -1024,7 +1024,7 @@ bool PluginSlot::loadFromFile (const juce::File& pluginFile, juce::String& error
         // watchdog reset + publish - its overrun accounting could otherwise
         // land after the clear and re-bypass the fresh instance. Held through
         // the publish; the audio side only try-locks, so it dry-passes.
-        const juce::SpinLock::ScopedLockType processGuard (processLock);
+        const std::lock_guard<dusk::SpinLock> processGuard (processLock);
         blocksSinceLoad     = 0;
         consecutiveOverruns = 0;
         autoBypassed.store (false, std::memory_order_relaxed);
@@ -1214,7 +1214,7 @@ bool PluginSlot::installInProcessInstance (PluginInstancePtr fresh,
     ownedInstance = std::move (fresh);
     {
         // Same drain-then-reset-and-publish as loadFromFile above.
-        const juce::SpinLock::ScopedLockType processGuard (processLock);
+        const std::lock_guard<dusk::SpinLock> processGuard (processLock);
         blocksSinceLoad     = 0;
         consecutiveOverruns = 0;
         autoBypassed.store (false, std::memory_order_relaxed);
@@ -1497,7 +1497,7 @@ juce::String PluginSlot::getStateBase64ForSave (int parkSleepMs, std::string* er
             // The child is not re-prepared, but its worker sat parked through
             // the read, so the first round trips back get the watchdog's
             // warm-up grace, as after a load.
-            const juce::SpinLock::ScopedLockType processGuard (processLock);
+            const std::lock_guard<dusk::SpinLock> processGuard (processLock);
             blocksSinceLoad     = 0;
             consecutiveOverruns = 0;
         }
@@ -1569,7 +1569,7 @@ juce::String PluginSlot::getStateBase64ForSave (int parkSleepMs, std::string* er
             // The park only stops new blocks; one that loaded the pointer just
             // before it may still be inside the plug-in, and holds this lock
             // until it leaves.
-            const juce::SpinLock::ScopedLockType processGuard (processLock);
+            const std::lock_guard<dusk::SpinLock> processGuard (processLock);
             const bool defers = loadedDescriptor.has_value()
                 && juce_compat::defersParameterChangesToProcess (loadedDescriptor->formatName);
             // An unprepared plug-in is inactive and takes no block.
@@ -1702,7 +1702,7 @@ bool PluginSlot::restoreFromSavedState (
                 }
                 else if (ownedInstance != nullptr)
                 {
-                    const juce::SpinLock::ScopedLockType processGuard (processLock);
+                    const std::lock_guard<dusk::SpinLock> processGuard (processLock);
                     currentInstance.store (nullptr, std::memory_order_release);
                     ownedInstance->releaseResources();
                     ownedInstance->setStateInformation (decodedState.bytes.data(),
@@ -1768,7 +1768,7 @@ bool PluginSlot::restoreFromSavedState (
         // audio block still running against the parked instance drains
         // first; its overrun accounting could otherwise land after the
         // clear and re-bypass the freshly restored plugin.
-        const juce::SpinLock::ScopedLockType processGuard (processLock);
+        const std::lock_guard<dusk::SpinLock> processGuard (processLock);
         blocksSinceLoad     = 0;
         consecutiveOverruns = 0;
         autoBypassed.store (false, std::memory_order_relaxed);
@@ -1807,8 +1807,8 @@ std::optional<dusk::ProcessedBlock> PluginSlot::processMonoBlock (float* monoDat
         return std::nullopt;
 
     // Dry-pass if prepareToPlay / releaseResources holds the lock (see header).
-    const juce::SpinLock::ScopedTryLockType processGuard (processLock);
-    if (! processGuard.isLocked())
+    const std::unique_lock<dusk::SpinLock> processGuard (processLock, std::try_to_lock);
+    if (! processGuard)
         return std::nullopt;
     const int blockLatency = cachedLatencySamples.load (std::memory_order_relaxed);
 
@@ -1999,8 +1999,8 @@ std::optional<dusk::ProcessedBlock> PluginSlot::processStereoBlock (float* L, fl
         return std::nullopt;
 
     // Dry-pass if prepareToPlay / releaseResources holds the lock (see header).
-    const juce::SpinLock::ScopedTryLockType processGuard (processLock);
-    if (! processGuard.isLocked())
+    const std::unique_lock<dusk::SpinLock> processGuard (processLock, std::try_to_lock);
+    if (! processGuard)
         return std::nullopt;
     const int blockLatency = cachedLatencySamples.load (std::memory_order_relaxed);
 

@@ -7,6 +7,7 @@
 #include "hosting/StandardVst3Midi.h"
 #include "../foundation/MessageThread.h"
 #include "../foundation/ProcessedBlock.h"
+#include "../foundation/SpinLock.h"
 #include "../foundation/TransportPosition.h"
 #include "../foundation/SpscIndexFifo.h"
 
@@ -142,7 +143,7 @@ public:
     // An editor can run a nested message loop from its constructor, in which
     // the slot's timer still fires, so nothing that timer reaches may block on
     // this lock.
-    juce::SpinLock& getProcessLock() noexcept { return processLock; }
+    dusk::SpinLock& getProcessLock() noexcept { return processLock; }
 
     bool wasAutoBypassed() const noexcept { return autoBypassed.load (std::memory_order_relaxed); }
     void clearAutoBypass() noexcept;
@@ -387,7 +388,7 @@ private:
     // block passes dry, one inaudible skip. The message-thread mutators take
     // it blocking, so a plugin can never be re-prepared mid-processBlock even
     // on a reconfigure path the engine-level gate didn't anticipate.
-    juce::SpinLock processLock;
+    dusk::SpinLock processLock;
     hosting::StandardVst3Midi standardMidi;
     bool standardVst3 = false;
 
