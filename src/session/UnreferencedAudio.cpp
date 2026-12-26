@@ -180,17 +180,11 @@ bool collectSavedCopies (const std::filesystem::path& sessionDir, std::set<std::
                          std::filesystem::path& unreadable)
 {
     std::error_code error;
-    auto copies = sessionbackups::all (sessionDir, error);
+    const auto copies = sessionbackups::savedCopies (sessionDir, error);
     if (error)
     {
         unreadable = sessionDir / "backups";
         return false;
-    }
-    for (const char* name : { "session.json", "session.json.autosave" })
-    {
-        const auto copy = sessionDir / name;
-        if (std::filesystem::status (dusk::fs::nativeIOPath (copy), error).type() != std::filesystem::file_type::not_found)
-            copies.push_back (copy);
     }
     for (const auto& copy : copies)
     {

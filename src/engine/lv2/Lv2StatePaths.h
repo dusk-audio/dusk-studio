@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../../foundation/FolderRoute.h"
+#include "../../session/SessionBackups.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -86,50 +89,68 @@ inline std::filesystem::path normalizeStateDirectory (
     return ec ? stateDir.lexically_normal() : canonical;
 }
 
-// Puts what the first link in a path leads to in its place. False without one.
-inline bool followFirstLink (std::filesystem::path& path)
+// The links directly in a folder, by their own names.
+inline std::vector<std::filesystem::path> linksIn (const std::filesystem::path& folder)
 {
-    std::filesystem::path before;
-    for (auto part = path.begin(); part != path.end(); ++part)
+    std::vector<std::filesystem::path> links;
+    std::error_code ec;
+    std::filesystem::directory_iterator it (folder, ec);
+    const std::filesystem::directory_iterator end;
+    for (; ! ec && it != end; it.increment (ec))
     {
-        std::error_code ec;
-        const auto target = std::filesystem::read_symlink (before / *part, ec);
-        if (ec)
-        {
-            before /= *part;
-            continue;
-        }
-        auto followed = target.is_absolute() ? target : before / target;
-        while (++part != path.end()) followed /= *part;
-        path = followed.lexically_normal();
-        // A target written with a slash behind it ends in an empty name.
-        if (! path.has_filename()) path = path.parent_path();
-        return true;
+        std::error_code notALink;
+        if (! std::filesystem::read_symlink (it->path(), notALink).empty()) links.push_back (it->path());
     }
-    return false;
+    return links;
 }
 
-// The session whose state folder a link makes this one use for a slot, whose
-// folder is <session>/state/lv2/<slot>. Empty when that folder is the session's
-// own; one that a link leads to and no session holds, such as one on a larger
-// drive, is its own too. The other session can have its folder there as well, so
-// each link on the way counts and not only where the last one ends.
+// The session whose folders a link makes this one use for a slot, whose own is
+// <session>/state/lv2/<slot>, or for a generation or store in it. Empty when the links in
+// the session's folder come through no other session, or go on to where that one keeps no
+// slots: a folder of its own on a larger drive is still its own. The other session can
+// have links to its folders too, so what counts is where both end. A folder that two
+// sessions both link to, outside either, does not tell of the other one.
 inline std::filesystem::path otherSessionHolding (const std::filesystem::path& slotDir)
 {
-    if (slotDir.empty()) return {};
-    const auto session = slotDir.parent_path().parent_path().parent_path();
+    const auto given = slotDir.parent_path().parent_path().parent_path();
     std::error_code ec;
-    auto at = std::filesystem::absolute (slotDir, ec).lexically_normal();
-    for (int links = 0; ! ec && links < 40; ++links)
+    const auto session = std::filesystem::canonical (given, ec);
+    if (ec) return {};
+
+    bool linked = false;
+    std::vector<std::filesystem::path> used, passed;
+    const auto use = [&] (const std::filesystem::path& folder)
     {
-        const auto slots = at.parent_path();
-        const auto owner = slots.parent_path().parent_path();
-        std::error_code unknown;
-        if (slots.filename() == "lv2" && slots.parent_path().filename() == "state"
-            && ! std::filesystem::equivalent (owner, session, unknown))
-            for (const auto* name : { "session.json", "session.json.autosave" })
-                if (std::filesystem::exists (owner / name, unknown)) return owner;
-        if (! followFirstLink (at)) break;
+        const auto route = dusk::fs::routeOf (folder);
+        used.push_back (route.end);
+        passed.insert (passed.end(), route.passed.begin(), route.passed.end());
+        linked = linked || route.linked;
+    };
+    use (session / slotDir.lexically_relative (given));
+    for (const auto& link : linksIn (used.front())) use (link);
+    if (! linked) return {};
+
+    const auto isIn = [&used] (const std::filesystem::path& folder)
+    {
+        return std::any_of (used.begin(), used.end(), [place = dusk::fs::routeOf (folder).end] (auto at)
+        {
+            for (; at.has_relative_path(); at = at.parent_path())
+                if (dusk::fs::isSamePlace (at, place)) return true;
+            return false;
+        });
+    };
+    for (const auto& folder : passed)
+    {
+        if (! sessionbackups::holdsAnotherSession (folder, session)) continue;
+        const auto slots = folder / "state" / "lv2";
+        if (isIn (slots.parent_path()) || isIn (slots)) return folder;
+        std::filesystem::directory_iterator other (slots, ec);
+        const std::filesystem::directory_iterator end;
+        for (; ! ec && other != end; other.increment (ec))
+        {
+            const auto links = linksIn (other->path());
+            if (isIn (other->path()) || std::any_of (links.begin(), links.end(), isIn)) return folder;
+        }
     }
     return {};
 }
@@ -448,6 +469,21 @@ inline std::filesystem::path slotsFolder (const std::filesystem::path& stateDir)
     return parent.filename() == "lv2" ? parent : stateDir;
 }
 
+// An absolute path without "." and "..", with the links in it by their own names, but for
+// one that a ".." comes right behind.
+inline std::filesystem::path withoutDots (const std::filesystem::path& path)
+{
+    auto plain = path.root_path();
+    for (const auto& name : path.relative_path())
+    {
+        if (name.empty() || name == ".") continue;
+        std::error_code unknown;
+        if (name != "..") plain /= name;
+        else plain = (std::filesystem::is_symlink (plain, unknown) ? dusk::fs::routeOf (plain).end : plain).parent_path();
+    }
+    return plain;
+}
+
 // The file each link names in turn, from the one a link itself does to the last.
 inline std::vector<std::filesystem::path> linkTargets (const std::filesystem::path& link)
 {
@@ -457,7 +493,7 @@ inline std::vector<std::filesystem::path> linkTargets (const std::filesystem::pa
         std::error_code ec;
         const auto target = std::filesystem::read_symlink (file, ec);
         if (ec) break;
-        file = (target.is_absolute() ? target : file.parent_path() / target).lexically_normal();
+        file = withoutDots (file.parent_path() / target);
     }
     return targets;
 }

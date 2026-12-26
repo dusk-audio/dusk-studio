@@ -84,6 +84,16 @@ std::vector<std::string> namesToRemove (std::vector<std::string> names,
 // not be read to its end, so some may be missing from the list.
 std::vector<std::filesystem::path> all (const std::filesystem::path& sessionDir, std::error_code& error);
 
+// Everything the session can be opened from that is there: its backups, its session.json
+// and its autosave, readable or not. An error means what it does for all.
+std::vector<std::filesystem::path> savedCopies (const std::filesystem::path& sessionDir, std::error_code& error);
+
+// Whether a folder has something another session than this one can be opened from. One
+// that cannot be read counts as having it. This session can keep its own backups there,
+// with a link to them in its folder. A session.json or autosave there is another's even
+// when this session's is a link to it, as a save puts a file of its own in the link's place.
+bool holdsAnotherSession (const std::filesystem::path& folder, const std::filesystem::path& sessionDir);
+
 // The newest backup of the session, or, when before is a backup in its
 // backups folder, the newest one older than that.
 std::optional<std::filesystem::path> newest (const std::filesystem::path& sessionDir,

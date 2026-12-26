@@ -239,8 +239,9 @@ bool moveStateToAnotherSession (ScenarioContext& ctx, const SavedPlugins& plugin
 }
 
 // A link can make one session's state folder another's. The save asks, as for any
-// state it cannot capture, and changes nothing there; a folder that no session
-// holds is the session's own, wherever the link leads.
+// state it cannot capture, and changes nothing there: not when ".." behind a second
+// link leads to that folder, nor when a backup is all the other session has left. A
+// folder that no session holds is the session's own, wherever the link leads.
 ScenarioResult runStateFolderOfAnotherSession (ScenarioContext& ctx)
 {
     SavedPlugins plugins (ctx);
@@ -279,7 +280,24 @@ ScenarioResult runStateFolderOfAnotherSession (ScenarioContext& ctx)
     ctx.expect (engine.pluginStateChangedSince (baseline), "the changes count as saved");
     ctx.expect (engine.preparePluginStateForSave (kept, why), "a save into a new folder asked: " + why);
 
-    fs::remove (other / "session.json", error);
+    const auto expectAsked = [&] (const std::string& when)
+    {
+        ctx.expect (! error, "could not lay out " + when + ": " + error.message());
+        ctx.expect (! engine.preparePluginStateForSave (refused, why, nullptr, ctx.sessionDir()), "the save did not ask " + when);
+        ctx.expect (contentsOf (other / "state") == theirs, "the save changed the other session's files " + when);
+    };
+    const auto shelf = ctx.tempDir() / "shelf";
+    const auto backup = other / "backups" / "20261224-120000Z_session.json";
+    fs::remove (plugins.stateFolder(), error);
+    fs::create_directories (shelf, error);
+    if (! error) fs::create_directory_symlink (other / "state", shelf / "theirs", error);
+    if (! error) fs::create_directory_symlink (shelf / "theirs" / ".." / "state", plugins.stateFolder(), error);
+    expectAsked ("behind a second link");
+    fs::create_directories (backup.parent_path(), error);
+    if (! error) fs::rename (other / "session.json", backup, error);
+    expectAsked ("with a backup alone in the other session");
+
+    fs::remove (backup, error);
     plugins.save();
     ctx.expect (contentsOf (other / "state") != theirs, "a folder no session holds was not saved into");
     plugins.open (plugins.sessionFile());

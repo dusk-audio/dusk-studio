@@ -2,6 +2,7 @@
 
 #include "RecoveryStamp.h"
 #include "../foundation/AtomicFile.h"
+#include "../foundation/FolderRoute.h"
 #include "../foundation/Fs.h"
 
 #include <algorithm>
@@ -354,6 +355,31 @@ std::vector<std::filesystem::path> all (const std::filesystem::path& sessionDir,
     });
     if (! listing.failures.empty()) error = listing.failures.front().error;
     return backups;
+}
+
+std::vector<std::filesystem::path> savedCopies (const std::filesystem::path& sessionDir, std::error_code& error)
+{
+    auto copies = all (sessionDir, error);
+    for (const auto* name : { "session.json", "session.json.autosave" })
+    {
+        const auto copy = sessionDir / name;
+        std::error_code unknown;
+        if (stdfs::symlink_status (dusk::fs::nativeIOPath (copy), unknown).type() != stdfs::file_type::not_found)
+            copies.push_back (copy);
+    }
+    return copies;
+}
+
+bool holdsAnotherSession (const std::filesystem::path& folder, const std::filesystem::path& sessionDir)
+{
+    if (dusk::fs::isSamePlace (folder, sessionDir)) return false;
+    std::error_code unread;
+    const auto copies = savedCopies (folder, unread);
+    return unread || std::any_of (copies.begin(), copies.end(), [&] (const auto& copy)
+    {
+        const auto name = copy.lexically_relative (folder);
+        return ! name.has_parent_path() || ! dusk::fs::isSamePlace (copy, sessionDir / name);
+    });
 }
 
 std::optional<std::filesystem::path> newest (const std::filesystem::path& sessionDir,

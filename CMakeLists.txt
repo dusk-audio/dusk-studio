@@ -965,6 +965,7 @@ target_sources(DuskStudio PRIVATE
     src/Main.cpp
     src/DuskStudioApp.cpp
     src/foundation/Fft.cpp
+    src/foundation/FolderRoute.cpp
     src/foundation/MessageThread.cpp
     src/foundation/RtWakeEvent.cpp
     src/foundation/ThreadName.cpp
