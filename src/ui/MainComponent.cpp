@@ -3074,26 +3074,39 @@ void MainComponent::syncStageUi (AudioEngine::Stage s)
     masteringStageBtn.setToggleState (s == AudioEngine::Stage::Mastering, juce::dontSendNotification);
 }
 
-void MainComponent::askBeforeBounce (std::function<void (bool realtime)> launch)
+bool MainComponent::BounceAnswers::mayReplace (const RenderDestination& destination) const
 {
-    askAboutMissingSoundfontFiles (engine, session, std::nullopt, loadedSession, [this, launch]
+    return ! destination.replaces
+        || std::any_of (replacing.begin(), replacing.end(), [&destination] (const RenderDestination& agreed)
+                        { return agreed.file == destination.file && agreed.replaces == destination.replaces; });
+}
+
+bool MainComponent::askBeforeBounce (const BounceAnswers& answers, std::function<void (const BounceAnswers&)> again)
+{
+    if (askAboutMissingSoundfontFiles (engine, session, std::nullopt, loadedSession, answers.withoutSoundfont,
+                                       [answers, again] (std::vector<int> agreed)
+                                       {
+                                           auto next = answers;
+                                           next.withoutSoundfont = std::move (agreed);
+                                           again (next);
+                                       }))
+        return true;
+    if (answers.realtime || ! BounceEngine::anyHardwareInsertActive (session)) return false;
+
+    const auto answer = [answers, again, asked = std::weak_ptr<char> (loadedSession)] (bool realtime)
     {
-        if (! BounceEngine::anyHardwareInsertActive (session))
-        {
-            launch (false);
-            return;
-        }
-        const auto answer = [launch, asked = std::weak_ptr<char> (loadedSession)] (bool realtime)
-        {
-            if (! asked.expired()) launch (realtime);
-        };
-        showDuskConfirm (*this, "Hardware inserts in session",
-                         "An offline bounce cannot run external gear, so hardware "
-                         "inserts print dry. A realtime bounce plays the session "
-                         "once through the interface and prints them.",
-                         "Realtime", [answer] { answer (true); },
-                         "Offline",  [answer] { answer (false); });
-    });
+        if (asked.expired()) return;
+        auto next = answers;
+        next.realtime = realtime;
+        again (next);
+    };
+    alerts::confirm ("Hardware inserts in session",
+                     "An offline bounce cannot run external gear, so hardware "
+                     "inserts print dry. A realtime bounce plays the session "
+                     "once through the interface and prints them.",
+                     "Realtime", [answer] { answer (true); },
+                     "Offline",  [answer] { answer (false); });
+    return true;
 }
 
 // Mixdown, Bounce and Bounce stems replace their files when they finish. A
@@ -3120,52 +3133,51 @@ void MainComponent::reloadMasteringMixAfterRender (const std::filesystem::path& 
     if (masteringView != nullptr) masteringView->followSource();
 }
 
-void MainComponent::doMixdown()
+void MainComponent::doMixdown (const BounceAnswers& answers)
 {
-    if (refusedWhileRendering ("Mixdown not started")) return;
+    if (refusedWhileRendering ("Mixdown not started")
+        || askBeforeBounce (answers, [this] (const BounceAnswers& next) { doMixdown (next); }))
+        return;
 
     // One-shot bounce of the master mix to <sessionDir>/mixdown.wav, then
     // auto-switch to Mastering with that file loaded. No file dialog -
     // overwrites mixdown.wav each time. The "Bounce..." button retains
     // the explicit dialog flow for ad-hoc renders.
-    askBeforeBounce ([this] (bool realtime)
-    {
-        // Save As works while a question is up and moves the session.
-        const auto targetPath = toPath (session.getSessionDirectory().getChildFile ("mixdown.wav"));
-        auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                       targetPath,
-                                                       BounceEngine::Mode::MasterMix,
-                                                       BounceEngine::Format::Wav, 320, 0.0, 24,
-                                                       realtime,
-                                                       [this, targetPath] { releaseMasteringMixFor (targetPath); });
-        panel->setSize (520, 200);
+    // Save As works while a question is up and moves the session.
+    const auto targetPath = toPath (session.getSessionDirectory().getChildFile ("mixdown.wav"));
+    auto panel = std::make_unique<BounceDialog> (engine, session,
+                                                   targetPath,
+                                                   BounceEngine::Mode::MasterMix,
+                                                   BounceEngine::Format::Wav, 320, 0.0, 24,
+                                                   answers.realtime.value_or (false),
+                                                   [this, targetPath] { releaseMasteringMixFor (targetPath); });
+    panel->setSize (520, 200);
 
-        // Close the modal, then hand off to Mastering once the bounce finishes
-        // successfully. The handoff is deferred so the heavy stage swap does not
-        // run re-entrantly from inside the dialog's close-button callback.
-        juce::Component::SafePointer<MainComponent> safeThis (this);
-        panel->onRequestClose = [safeThis, targetPath]
+    // Close the modal, then hand off to Mastering once the bounce finishes
+    // successfully. The handoff is deferred so the heavy stage swap does not
+    // run re-entrantly from inside the dialog's close-button callback.
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    panel->onRequestClose = [safeThis, targetPath]
+    {
+        if (safeThis == nullptr) return;
+        safeThis->mixdownModal.close();
+        safeThis->reloadMasteringMixAfterRender (targetPath);
+    };
+    panel->onSuccessfulFinish = [safeThis] (juce::File rendered)
+    {
+        dusk::callAsync ([safeThis, rendered]
         {
             if (safeThis == nullptr) return;
-            safeThis->mixdownModal.close();
-            safeThis->reloadMasteringMixAfterRender (targetPath);
-        };
-        panel->onSuccessfulFinish = [safeThis] (juce::File rendered)
-        {
-            dusk::callAsync ([safeThis, rendered]
-            {
-                if (safeThis == nullptr) return;
-                safeThis->switchToStage (AudioEngine::Stage::Mastering);
-                if (safeThis->masteringView != nullptr
-                    && safeThis->engine.getMasteringPlayer().getLoadedFile() != toPath (rendered))
-                    safeThis->masteringView->loadFile (toPath (rendered));
-            });
-        };
+            safeThis->switchToStage (AudioEngine::Stage::Mastering);
+            if (safeThis->masteringView != nullptr
+                && safeThis->engine.getMasteringPlayer().getLoadedFile() != toPath (rendered))
+                safeThis->masteringView->loadFile (toPath (rendered));
+        });
+    };
 
-        // A render in progress must not be dismissed by a stray click / Escape -
-        // only the dialog's own Cancel / Close buttons drive teardown.
-        mixdownModal.show (*this, std::move (panel), {}, false, false);
-    });
+    // A render in progress must not be dismissed by a stray click / Escape -
+    // only the dialog's own Cancel / Close buttons drive teardown.
+    mixdownModal.show (*this, std::move (panel), {}, false, false);
 }
 
 #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -5554,52 +5566,54 @@ void MainComponent::openBounceDialog()
        #endif
         if (! mp3 && ! outFile.hasFileExtension ("wav"))
             outFile = outFile.withFileExtension ("wav");
-        const auto fmt = mp3 ? BounceEngine::Format::Mp3 : BounceEngine::Format::Wav;
-
-        askBeforeBounce ([this, outFile, fmt] (bool realtime)
-        {
-            // A realtime capture is always WAV (BounceEngine forces the
-            // format), so a typed .mp3 name must follow - otherwise the file
-            // is WAV data under an .mp3 extension.
-            const auto target = realtime ? outFile.withFileExtension ("wav") : outFile;
-            const auto format = realtime ? BounceEngine::Format::Wav : fmt;
-
-            const RenderDestination destination (toPath (target));
-            auto launchBounce = [this, destination, format, realtime]
-            {
-                auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                               destination,
-                                                               BounceEngine::Mode::MasterMix, format,
-                                                               320, 0.0, 24, realtime,
-                                                               [this, destination] { releaseMasteringMixFor (destination.file); });
-                panel->setSize (520, 200);
-                juce::Component::SafePointer<MainComponent> safeThis (this);
-                panel->onRequestClose = [safeThis, destination]
-                {
-                    if (safeThis == nullptr) return;
-                    safeThis->bounceModal.close();
-                    safeThis->reloadMasteringMixAfterRender (destination.file);
-                };
-                bounceModal.show (*this, std::move (panel), {}, false, false);
-            };
-
-            if (destination.replaces)
-            {
-                showDuskConfirm (*this, savecheck::kReplaceFileTitle,
-                                 savecheck::replaceFileMessage (
-                                     target.getFileName().toStdString(),
-                                     target != outFile ? "Realtime bounces are always written as WAV." : ""),
-                                 savecheck::kReplaceFileButton,
-                                 [launchBounce, asked = std::weak_ptr<char> (loadedSession)]
-                                 {
-                                     if (! asked.expired()) launchBounce();
-                                 },
-                                 "Cancel", {}, /*destructive*/ true);
-                return;
-            }
-            launchBounce();
-        });
+        bounceMix (toPath (outFile), mp3 ? BounceEngine::Format::Mp3 : BounceEngine::Format::Wav);
     });
+}
+
+void MainComponent::bounceMix (const std::filesystem::path& named, BounceEngine::Format format,
+                               const BounceAnswers& answers)
+{
+    const auto again = [this, named, format] (const BounceAnswers& next) { bounceMix (named, format, next); };
+    if (refusedWhileRendering ("Bounce not started") || askBeforeBounce (answers, again)) return;
+
+    // A realtime capture is always WAV (BounceEngine forces the format), so a
+    // typed .mp3 name must follow - otherwise the file is WAV data under an
+    // .mp3 extension.
+    const bool realtime = answers.realtime.value_or (false);
+    auto target = named;
+    if (realtime && format != BounceEngine::Format::Wav) target.replace_extension ("wav");
+    const RenderDestination destination (target);
+    if (! answers.mayReplace (destination))
+    {
+        auto next = answers;
+        next.replacing = { destination };
+        alerts::confirm (savecheck::kReplaceFileTitle,
+                         savecheck::replaceFileMessage (
+                             target.filename().u8string(),
+                             target != named ? "Realtime bounces are always written as WAV." : ""),
+                         savecheck::kReplaceFileButton,
+                         [again, next, asked = std::weak_ptr<char> (loadedSession)]
+                         {
+                             if (! asked.expired()) again (next);
+                         },
+                         "Cancel", {}, /*destructive*/ true);
+        return;
+    }
+
+    auto panel = std::make_unique<BounceDialog> (engine, session, destination,
+                                                   BounceEngine::Mode::MasterMix,
+                                                   realtime ? BounceEngine::Format::Wav : format,
+                                                   320, 0.0, 24, realtime,
+                                                   [this, target] { releaseMasteringMixFor (target); });
+    panel->setSize (520, 200);
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    panel->onRequestClose = [safeThis, target]
+    {
+        if (safeThis == nullptr) return;
+        safeThis->bounceModal.close();
+        safeThis->reloadMasteringMixAfterRender (target);
+    };
+    bounceModal.show (*this, std::move (panel), {}, false, false);
 }
 
 void MainComponent::openBounceStemsDialog()
@@ -5635,20 +5649,17 @@ void MainComponent::openBounceStemsDialog()
         if (! outFile.hasFileExtension ("wav"))
             outFile = outFile.withFileExtension ("wav");
 
-        bounceStems (toPath (outFile), {}, std::nullopt);
+        bounceStems (toPath (outFile));
     });
 }
 
 // The base WAV is never written for stems: the files are the ones BounceEngine
-// derives from it. A control surface can arm or rename a track while either
-// question is up and so change which files those are, and another program can
-// change the files, so the set is read again after each answer, and a file the
-// user has not agreed to replace is asked about. The render gets the set that
-// was checked.
-void MainComponent::bounceStems (const std::filesystem::path& base,
-                                 std::vector<RenderDestination> agreed,
-                                 std::optional<bool> realtime)
+// derives from it. A control surface can arm or rename a track while a question
+// is up and so change which files those are. The render gets the set that was
+// checked last.
+void MainComponent::bounceStems (const std::filesystem::path& base, const BounceAnswers& answers)
 {
+    if (refusedWhileRendering ("Stem bounce not started")) return;
     const auto stems = BounceEngine::collectStemTargets (session, base);
     std::vector<RenderDestination> existing;
     std::string names;
@@ -5659,33 +5670,27 @@ void MainComponent::bounceStems (const std::filesystem::path& base,
         names += stem.file.filename().u8string() + "\n";
     }
 
-    const auto isAgreed = [&agreed] (const RenderDestination& stem)
+    if (! std::all_of (existing.begin(), existing.end(),
+                       [&answers] (const RenderDestination& stem) { return answers.mayReplace (stem); }))
     {
-        return std::any_of (agreed.begin(), agreed.end(), [&stem] (const RenderDestination& known)
-                            { return known.file == stem.file && known.replaces == stem.replaces; });
-    };
-    if (! std::all_of (existing.begin(), existing.end(), isAgreed))
-    {
+        auto next = answers;
+        next.replacing = std::move (existing);
         alerts::confirm ("Overwrite stems?",
                          "These stem files already exist and will be overwritten:\n\n" + names + "\nContinue?",
                          "Overwrite",
-                         [this, asked = std::weak_ptr<char> (loadedSession), base, existing, realtime]
+                         [this, asked = std::weak_ptr<char> (loadedSession), base, next]
                          {
-                             if (! asked.expired()) bounceStems (base, existing, realtime);
+                             if (! asked.expired()) bounceStems (base, next);
                          },
                          "Cancel", {}, /*destructive*/ true);
         return;
     }
-    if (! realtime)
-    {
-        askBeforeBounce ([this, base, agreed] (bool chosen) { bounceStems (base, agreed, chosen); });
-        return;
-    }
+    if (askBeforeBounce (answers, [this, base] (const BounceAnswers& next) { bounceStems (base, next); })) return;
 
     auto panel = std::make_unique<BounceDialog> (engine, session, base,
                                                    BounceEngine::Mode::Stems,
                                                    BounceEngine::Format::Wav,
-                                                   320, 0.0, 24, *realtime,
+                                                   320, 0.0, 24, answers.realtime.value_or (false),
                                                    [this, stems]
                                                    {
                                                        for (const auto& stem : stems)

@@ -471,14 +471,15 @@ bool ConsoleView::insertOpensUnit (int track) const
         && ! strip.isNativeMultisampleLoaded();
 }
 
-void ConsoleView::pressPrint (int track)
+void ConsoleView::pressPrint (int track, const std::vector<int>& withoutSoundfont)
 {
-    if (! freeze.pressPrint (track)) return;
-    askAboutMissingSoundfontFiles (engineRef, sessionRef, track, alive, [this, track]
-    {
-        // The transport can have started while the question was up.
-        if (freeze.pressPrint (track)) editors.open ({ console::EditorKind::channelFreeze, track });
-    });
+    // Both look again after an answer: the transport can have started while the
+    // question was up, and another soundfont can have gone offline.
+    if (! freeze.pressPrint (track)
+        || askAboutMissingSoundfontFiles (engineRef, sessionRef, track, alive, withoutSoundfont,
+                                          [this, track] (std::vector<int> agreed) { pressPrint (track, agreed); }))
+        return;
+    editors.open ({ console::EditorKind::channelFreeze, track });
 }
 
 console::EditorBackend ConsoleView::makeEditorBackend()

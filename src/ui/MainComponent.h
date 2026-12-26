@@ -16,6 +16,7 @@
 #include "MultiImportTargetPicker.h"
 #include "AppConfig.h"
 #include "../engine/AudioEngine.h"
+#include "../engine/BounceEngine.h"
 #include "../foundation/MessageThread.h"
 #include "../session/Session.h"
 #include "../session/SessionSerializer.h"
@@ -25,7 +26,6 @@ namespace duskstudio
 {
 namespace dp { struct SongScan; }
 class NativeNotepadWindow;
-struct RenderDestination;
 
 namespace imgui
 {
@@ -147,19 +147,31 @@ private:
     // Screenshot-harness only: open the panel and ask it to read its own steady frame
     // back into `capturePath`. False when the panel did not open to take the request.
     bool openAudioSettingsForCapture (const std::string& capturePath);
+    // What the user has answered to the questions before a bounce of the session.
+    // What each is about can change while another is up: a soundfont finishes loading
+    // or a device drops one, a control surface unmutes a track or switches an insert
+    // on, another program writes a file. So every answer starts the bounce over with
+    // the ones so far, and it renders in the turn that finds nothing left to ask.
+    struct BounceAnswers
+    {
+        std::vector<int> withoutSoundfont;          // tracks to leave silent, their soundfont offline
+        std::optional<bool> realtime;
+        std::vector<RenderDestination> replacing;   // the files to replace, as they were then
+
+        bool mayReplace (const RenderDestination& destination) const;
+    };
     void openBounceDialog();
+    // Renders the master mix to `named`, or to a .wav of that name in realtime.
+    void bounceMix (const std::filesystem::path& named, BounceEngine::Format format, const BounceAnswers& answers = {});
     void openBounceStemsDialog();
-    // Renders the stems named after `base` once every existing file it would
-    // replace is in `agreed` as it now stands and realtime is chosen, asking for
-    // whichever is missing.
-    void bounceStems (const std::filesystem::path& base, std::vector<RenderDestination> agreed,
-                      std::optional<bool> realtime);
+    // Renders the stems named after `base`.
+    void bounceStems (const std::filesystem::path& base, const BounceAnswers& answers = {});
     bool toggleFullScreen();
-    // What every bounce of the session asks before it starts. Soundfonts can miss
-    // files (askAboutMissingSoundfontFiles). Hardware inserts print dry offline;
-    // when the session has any, ask whether to bounce in realtime instead. launch
-    // receives the choice.
-    void askBeforeBounce (std::function<void (bool realtime)> launch);
+    // Asks what every bounce asks and `answers` leaves open, and returns true, or false
+    // when nothing is. Soundfonts can miss files (askAboutMissingSoundfontFiles).
+    // Hardware inserts print dry offline; when the session has any, ask whether to
+    // bounce in realtime instead. `again` gets the answers with the new one.
+    bool askBeforeBounce (const BounceAnswers& answers, std::function<void (const BounceAnswers&)> again);
     void cleanOutUnreferencedFiles();
     // Alerts and answers true when Clean out must not run now.
     bool refuseCleanOut();
@@ -179,7 +191,7 @@ private:
     // the live view. syncStageUi shows it; the post-load pre-warm leaves it hidden so
     // a session with aux inserts builds the plugin editors off the first-switch path.
     class AuxView* ensureAuxView();
-    void doMixdown();
+    void doMixdown (const BounceAnswers& answers = {});
     void releaseMasteringMixFor (const std::filesystem::path& target);
     void reloadMasteringMixAfterRender (const std::filesystem::path& target);
 

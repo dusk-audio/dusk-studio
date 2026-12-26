@@ -253,7 +253,8 @@ private:
     // A click on the insert slot opens the built-in unit's editor, not the hosted
     // plug-in's.
     bool insertOpensUnit (int track) const;
-    void pressPrint (int track);
+    // withoutSoundfont: the tracks the user has let go without their soundfont.
+    void pressPrint (int track, const std::vector<int>& withoutSoundfont = {});
    #if DUSKSTUDIO_HAS_DUSK_DSP
     void* channelCompressor (int track);
    #endif

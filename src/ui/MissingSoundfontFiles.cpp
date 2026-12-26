@@ -106,25 +106,22 @@ std::string questionAbout (const Session& session, const std::vector<Missing>& m
     }
     return text;
 }
+} // namespace
 
-// `agreed`: the tracks the user has let go without their whole soundfont. There is no
-// instrument on them to keep that answer, so it holds for this render alone.
-void ask (AudioEngine& engine, const Session& session, std::optional<int> track, std::weak_ptr<char> alive,
-          std::vector<int> agreed, std::function<void()> render)
+bool askAboutMissingSoundfontFiles (AudioEngine& engine, const Session& session, std::optional<int> track,
+                                    std::weak_ptr<char> alive, const std::vector<int>& agreed,
+                                    std::function<void (std::vector<int> agreed)> again)
 {
     const auto missing = findMissing (engine, session, track);
     if (std::all_of (missing.begin(), missing.end(), [&agreed] (const Missing& soundfont)
                      { return soundfont.files.empty() && std::find (agreed.begin(), agreed.end(), soundfont.track) != agreed.end(); }))
-    {
-        render();
-        return;
-    }
+        return false;
     alerts::confirm ("Soundfont files missing", questionAbout (session, missing), "Render without them",
-                     [&engine, &session, track, alive, missing, render]
+                     [&engine, alive = std::move (alive), missing, again = std::move (again)]
                      {
                          if (alive.expired()) return;
                          // Another soundfont can have been loaded while the question was up,
-                         // so the answer is for the files it named, and it looks again.
+                         // so the answer is for the files it named.
                          std::vector<int> offline;
                          for (const auto& named : missing)
                              if (named.files.empty())
@@ -132,22 +129,16 @@ void ask (AudioEngine& engine, const Session& session, std::optional<int> track,
                              else if (auto* soundfont = soundfontOn (engine, named.track);
                                       soundfont != nullptr && soundfont->getMissingFiles() == named.files)
                                  soundfont->playWithoutMissingFiles();
-                         ask (engine, session, track, alive, offline, render);
+                         again (std::move (offline));
                      },
                      "Cancel", {});
-}
-} // namespace
-
-void askAboutMissingSoundfontFiles (AudioEngine& engine, const Session& session, std::optional<int> track,
-                                    std::weak_ptr<char> alive, std::function<void()> render)
-{
-    ask (engine, session, track, std::move (alive), {}, std::move (render));
+    return true;
 }
 #else
-void askAboutMissingSoundfontFiles (AudioEngine&, const Session&, std::optional<int>, std::weak_ptr<char>,
-                                    std::function<void()> render)
+bool askAboutMissingSoundfontFiles (AudioEngine&, const Session&, std::optional<int>, std::weak_ptr<char>,
+                                    const std::vector<int>&, std::function<void (std::vector<int>)>)
 {
-    render();
+    return false;
 }
 #endif
 } // namespace duskstudio
