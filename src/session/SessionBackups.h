@@ -58,7 +58,7 @@ struct Failure
 
 struct Result
 {
-    bool unkept = false;   // no backup holds the bytes there were to keep
+    bool unkept = false;   // could not establish that a backup holds the bytes to keep
     std::vector<std::filesystem::path> written;
     std::vector<std::filesystem::path> removed;
     std::vector<Failure>               failures;
@@ -68,8 +68,8 @@ std::string fileName (std::chrono::system_clock::time_point savedAt, int copy = 
 bool isBackupName (std::string_view name) noexcept;
 
 // Before a save replaces session.json: keeps a copy of it named keptAt, the
-// save's own time, unless the newest backup already holds its bytes. Nothing
-// when there is no session.json, or none that can be read.
+// save's own time, unless the newest backup already holds its bytes. A missing
+// session.json needs no copy. A failed inspection or read sets unkept.
 Result keepCurrent (const std::filesystem::path& sessionDir, std::chrono::system_clock::time_point keptAt) noexcept;
 
 // After a save wrote bytes to session.json: keeps a copy named savedAt, unless

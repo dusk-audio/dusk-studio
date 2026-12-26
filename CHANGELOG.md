@@ -72,7 +72,8 @@ canonical source.
   `session.json` changed outside a save is kept there before a save replaces
   it. Dusk Studio keeps the 20 newest and the newest of each of the last 30
   days. Opening a backup with **File > Open...** saves it as `session.json` at
-  once. Save As takes `backups/` and `midi/` along.
+  once, unless no copy of the file it replaces can be kept. Save As takes
+  `backups/` and `midi/` along.
 - **Session won't open.** A session whose `session.json` is missing, cannot
   be read, is damaged or cannot be brought up to date raises an alert that
   says why, offers the session's autosave and newest backup, and names its

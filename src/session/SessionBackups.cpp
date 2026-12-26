@@ -41,8 +41,10 @@ std::string nameFor (const std::string& stamp, int copy)
 
 bool readAll (const stdfs::path& file, std::string& content, std::error_code& error)
 {
-    error.clear();
-    std::ifstream in (dusk::fs::nativeIOPath (file), std::ios::binary);
+    const auto path = dusk::fs::nativeIOPath (file);
+    const auto size = stdfs::file_size (path, error);
+    if (error) return false;
+    std::ifstream in (path, std::ios::binary);
     if (! in)
     {
         error = std::make_error_code (std::errc::permission_denied);
@@ -57,7 +59,8 @@ bool readAll (const stdfs::path& file, std::string& content, std::error_code& er
         error = std::make_error_code (std::errc::io_error);
         return false;
     }
-    if (in.bad())
+    // A stream buffer can report an I/O error as an early end of file.
+    if (in.bad() || content.size() != size)
     {
         error = std::make_error_code (std::errc::io_error);
         return false;
@@ -312,13 +315,21 @@ Result keepCurrent (const std::filesystem::path& sessionDir, std::chrono::system
 {
     return guarded (sessionDir, [&] (Result& result)
     {
+        // A recovery save may still rename over a file it cannot read.
+        result.unkept = true;
         const auto current = sessionDir / "session.json";
+        const auto path = dusk::fs::nativeIOPath (current);
         std::error_code error;
-        const auto status = stdfs::status (dusk::fs::nativeIOPath (current), error);
-        if (status.type() == stdfs::file_type::not_found) return;
+        auto status = stdfs::symlink_status (path, error);
+        if (status.type() == stdfs::file_type::not_found && (! error || error == std::errc::no_such_file_or_directory))
+        {
+            result.unkept = false;
+            return;
+        }
+        if (stdfs::is_symlink (status)) status = stdfs::status (path, error);
         if (error || status.type() != stdfs::file_type::regular)
         {
-            if (error) result.failures.push_back ({ current, error });
+            result.failures.push_back ({ current, error ? error : std::make_error_code (std::errc::invalid_argument) });
             return;
         }
 

@@ -200,6 +200,54 @@ TEST_CASE ("A session.json about to be replaced is kept when no backup holds it"
         CHECK_FALSE (stdfs::exists (folder));
     }
 
+    SECTION ("a folder at session.json is not a missing file")
+    {
+        REQUIRE (stdfs::create_directory (current));
+        const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
+        CHECK (result.unkept);
+        REQUIRE (result.failures.size() == 1);
+        CHECK (result.failures.front().path == current);
+        CHECK_FALSE (stdfs::exists (folder));
+    }
+
+   #if ! defined(_WIN32)
+    SECTION ("an unreadable file cannot be replaced during recovery")
+    {
+        write (current, "the only copy");
+        stdfs::permissions (current, stdfs::perms::none);
+        const bool readable = std::ifstream (current).is_open();
+        const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
+        stdfs::permissions (current, stdfs::perms::owner_read | stdfs::perms::owner_write);
+        if (readable) SKIP ("file permissions do not stop this process reading");
+        CHECK (result.unkept);
+        REQUIRE (result.failures.size() == 1);
+        CHECK (result.failures.front().path == current);
+        CHECK_FALSE (stdfs::exists (folder));
+        CHECK (read (current) == "the only copy");
+    }
+
+    SECTION ("a link whose target cannot be inspected is still there")
+    {
+        SECTION ("a loop") { stdfs::create_symlink (current, current); }
+        SECTION ("a missing target") { stdfs::create_symlink (dir / "offline", current); }
+        const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
+        CHECK (result.unkept);
+        REQUIRE (result.failures.size() == 1);
+        CHECK (result.failures.front().path == current);
+        CHECK_FALSE (stdfs::exists (folder));
+    }
+
+    SECTION ("a link to a readable session is backed up normally")
+    {
+        write (dir / "original", "the linked session");
+        stdfs::create_symlink ("original", current);
+        const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
+        CHECK_FALSE (result.unkept);
+        REQUIRE (result.written.size() == 1);
+        CHECK (read (result.written.front()) == "the linked session");
+    }
+   #endif
+
     SECTION ("a session.json that cannot be kept is reported")
     {
         write (current, "{}");

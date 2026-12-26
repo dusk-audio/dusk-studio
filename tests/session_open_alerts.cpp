@@ -119,9 +119,10 @@ TEST_CASE ("The alert for an opened autosave or backup that could not be saved s
 {
     CHECK (openalert::notSavedYetMessage ("/music/Song/backups")
            == "The autosave or backup you opened is not saved as session.json yet. A copy of the session.json it would "
-              "replace has to be kept first, and could not be written to:\n\n    /music/Song/backups\n\n"
-              "Check that the disk has space, that you can write in that folder and that it is not a link to "
-              "another session's, then save again. Or use Save As to keep this version in another folder.");
+              "replace has to be kept first, and none could be made in:\n\n    /music/Song/backups\n\n"
+              "Check that you can read session.json, that the disk has space, that you can write in that folder and "
+              "that it is not a link to another session's, then save again. Or use Save As to keep this version in "
+              "another folder.");
 }
 
 TEST_CASE ("A time in an alert reads as the local date and minute", "[session][alerts]")

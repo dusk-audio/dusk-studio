@@ -383,6 +383,7 @@ std::optional<ScenarioResult> runUnreadableSessionAlert (GuiHost& host, Scenario
     const auto backup = folder / "backups" / "20261101-090000Z_session.json";
     if (! saveFixture (folder, sessionJson, -6.0f) || ! saveFixture (folder, backup, -9.0f))
         return ScenarioResult::fail ("could not write the session and its backup");
+    const auto original = fileBytes (sessionJson);
     std::error_code error;
     fs::permissions (sessionJson, fs::perms::none, error);
     ctx.cleanup ([sessionJson]
@@ -481,11 +482,49 @@ std::optional<ScenarioResult> runUnreadableSessionAlert (GuiHost& host, Scenario
     },
     [&host] { return host.modalText().rfind (openalert::kWontOpenTitle, 0) == 0; },
     "the folder holding only MIDI, handed over, raised no alert" });
-    steps->push_back ({ 300, [&host, &ctx, &session, backupsOnly]
+    steps->push_back ({ 300, [&host, &ctx, &session, backupsOnly, backup]
     {
         ctx.expect (host.modalStackEmpty(), "OK left '" + host.modalText() + "' up");
         ctx.expect (currentSessionDirectory (session) == backupsOnly, "OK switched the session");
+        ctx.expect (host.openSession (backup), "the backup did not open directly");
     } });
+
+    const auto expectUnsaved = [&host, &ctx, &session, folder, sessionJson, backupsBefore] (const std::string& bytes)
+    {
+        ctx.expect (host.modalText() == alertText (openalert::kNotSavedYetTitle,
+                                                   openalert::notSavedYetMessage ((folder / "backups").u8string())),
+                    "opening the backup raised '" + host.modalText() + "'");
+        ctx.expect (host.clickModalButton ("OK"), "the failed recovery save has no OK");
+        ctx.expect (host.sessionDirty() && std::abs (session.track (0).strip.faderDb.load() + 9.0f) < 1.0e-4f,
+                    "the backup did not stay open and unsaved");
+        std::error_code restored;
+        fs::permissions (sessionJson, fs::perms::owner_read | fs::perms::owner_write, restored);
+        ctx.expect (! restored && fileBytes (sessionJson) == bytes && backupsIn (folder) == backupsBefore,
+                    "the recovery save changed the unreadable file or its backups");
+    };
+    const auto saveFailed = [&host] { return host.modalText().rfind ("Save failed\n", 0) == 0; };
+    steps->push_back ({ 0, [expectUnsaved, original] { expectUnsaved (original); },
+                        saveFailed, "directly opening the backup raised no Save failed alert" });
+
+    const auto copy = ctx.tempDir() / "Recovered";
+    pushSaveAsSteps (host, ctx, *steps, copy);
+    const std::string damaged = "{ damaged";
+    steps->push_back ({ 300, [&host, &ctx, sessionJson, original, copy, damaged]
+    {
+        ctx.expect (faderIs (copy / "session.json", -9.0f) && ! host.sessionDirty() && fileBytes (sessionJson) == original,
+                    "Save As did not save the recovery separately");
+        if (! ctx.expect (writeText (sessionJson, damaged) && ! host.openSession (sessionJson)
+                             && host.modalText().find ("kept in backups/") != std::string::npos,
+                          "opening the damaged file did not offer to keep it"))
+            return;
+        // Permission can change between the offer and the answer.
+        std::error_code denied;
+        fs::permissions (sessionJson, fs::perms::none, denied);
+        ctx.expect (! denied && host.clickModalButton (openalert::kOpenNewestBackup),
+                    "could not recover the backup after losing read access");
+    } });
+    steps->push_back ({ 0, [expectUnsaved, damaged] { expectUnsaved (damaged); },
+                        saveFailed, "Open Newest Backup raised no Save failed alert" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif
