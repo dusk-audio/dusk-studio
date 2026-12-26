@@ -19,6 +19,7 @@
 #if ! defined (_WIN32)
  #include <csignal>
  #include <sys/types.h>
+ #include <sys/wait.h>
 #endif
 
 using namespace duskstudio;
@@ -1063,7 +1064,11 @@ TEST_CASE ("PluginSlot waits for a late sandbox child in an offline render", "[p
     const auto child = (pid_t) slot.getRemoteChildPid();
     const auto playsHeldUpBlock = [&] (std::function<void()> meanwhile)
     {
-        const bool stopped = ::kill (child, SIGSTOP) == 0;
+        // The signal is on its way when kill returns, and until it lands the child
+        // can still play the block.
+        siginfo_t info {};
+        const bool stopped = ::kill (child, SIGSTOP) == 0
+            && ::waitid (P_PID, (id_t) child, &info, WSTOPPED | WNOWAIT) == 0;
         std::thread other (std::move (meanwhile));
         float left[64] {}, right[64] {};
         juce::MidiBuffer midi;
