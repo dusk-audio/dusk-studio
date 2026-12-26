@@ -3,7 +3,9 @@
 #include "../../../dsp/AuxLaneStrip.h"
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../engine/builtin/BuiltinRegistry.h"
+#include "../../../foundation/Fs.h"
 #include "../../../session/FreezeFiles.h"
+#include "../../../session/SessionSerializer.h"
 #include "../../PluginPickerModel.h"
 
 #include <chrono>
@@ -549,11 +551,12 @@ std::optional<ScenarioResult> beginFreezeCase (GuiHost& host, ScenarioContext& c
             std::error_code kept;
             std::filesystem::remove (folder, kept);
         });
-    ctx.cleanup ([&engine, &track, strip, mode = track.mode.load(), regions = track.midiRegions.current()]
+    ctx.cleanup ([&host, &engine, &track, mode = track.mode.load(), regions = track.midiRegions.current()]
     {
         if (track.frozen.load()) engine.unfreezeTrack (0);
         track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (regions));
-        strip->restoreTrackMode (mode);
+        // A session opened by the case has built the strips anew.
+        if (auto* restored = host.strip (0)) restored->restoreTrackMode (mode);
     });
     drainThenAwaitStoppedFreeze (host, ctx);
     strip->restoreTrackMode ((int) Track::Mode::Midi);
@@ -662,6 +665,207 @@ std::optional<ScenarioResult> runFreezeRefusedWhileRolling (GuiHost& host, Scena
     steps->push_back ({ 0, [&ctx, &track]
     { ctx.expect (! track.frozen.load(), "the track froze after the transport stopped"); },
        [&transport] { return transport.isStopped(); }, "the transport did not stop", {}, kFreezeBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+// PRINT and Mixdown over a track whose soundfont was loaded without one of its samples
+// ask before they render, naming the track and the file, and Cancel starts nothing. So
+// does PRINT on a track whose compressor that one keys, while the compressor is on.
+// Render without them goes on with what was asked for and is not asked again, by either
+// of them, until the soundfont is loaded again. A soundfont that is offline as a whole
+// is asked about for each render, and none on a muted track. A mixdown goes to the folder
+// the session is in when the answer comes, and not at all once another session is open.
+std::optional<ScenarioResult> runMissingSoundfontFiles (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI || ! DUSKSTUDIO_HAS_MULTISAMPLE
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI and the soundfont player");
+   #else
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    auto& player = engine.getMasteringPlayer();
+    if (! host.modalStackEmpty() || ! engine.getTransport().isStopped())
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    const auto originalDir = currentSessionDirectory (session);
+    const auto restore = ctx.tempDir() / "restore.json";
+    if (! SessionSerializer::save (session, restore)) return ScenarioResult::fail ("could not save session");
+    keepStage (host, ctx);
+    ctx.cleanup ([&host, &session, originalDir, restore]
+    {
+        reopenSavedSession (host, restore);
+        applySessionDirectory (session, originalDir);
+    });
+    const auto folder = ctx.tempDir() / "session";
+    std::error_code made;
+    if (! std::filesystem::create_directories (folder / "audio", made)) return ScenarioResult::fail ("could not make the session folder");
+    applySessionDirectory (session, folder);
+    if (auto early = beginFreezeCase (host, ctx, 0.2)) return early;
+    drainThenAwaitStoppedFreeze (host, ctx);
+    host.switchToStage (GuiHost::Stage::Mixing);
+    auto& track = session.track (0);
+
+    track.name = "Keys";
+    auto song = track.midiRegions.current();
+    song.front().notes.push_back ({ 1, 62, 100, 0, 96 });
+    track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (song));
+    const auto soundfont = ctx.tempDir() / "partial.sfz";
+    if (! dusk::fs::writeStringToFile (soundfont, "<region> key=60 sample=*sine\n<region> key=62 sample=gone.wav\n"))
+        return ScenarioResult::fail ("could not write the soundfont");
+
+    static constexpr const char* kOffline = "the whole soundfont (offline)";
+    const auto question = [] (const std::string& missing)
+    {
+        return std::vector<std::string> {
+            "Soundfont files missing",
+            "Notes that need these files will be silent. To hear them, cancel and put the files back. Then choose Reload "
+            "in the soundfont's editor, or open the session again for a soundfont that is offline.\n\nTrack 1 (Keys): "
+                + missing
+        };
+    };
+    ctx.keep (track.strip.mute);
+    auto& keyed = session.track (1);
+    auto* keyedStrip = host.strip (1);
+    if (keyedStrip == nullptr) return ScenarioResult::fail ("the second strip is unavailable");
+    ctx.keep (keyed.strip.compEnabled);
+    ctx.cleanup ([&host, &engine, &session, &keyed, mode = keyed.mode.load(), regions = keyed.midiRegions.current()]
+    {
+        if (keyed.frozen.load()) engine.unfreezeTrack (1);
+        session.setTrackKeySource (1, ChannelStripParams::kNoKeySource);
+        keyed.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (regions));
+        if (auto* restored = host.strip (1)) restored->restoreTrackMode (mode);
+    });
+    keyedStrip->restoreTrackMode ((int) Track::Mode::Midi);
+    keyed.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (song));
+    keyed.strip.compEnabled.store (true);
+    if (! session.setTrackKeySource (1, 0)) return ScenarioResult::fail ("could not key the second track from the first");
+
+    const auto mixdown = folder / "mixdown.wav";
+    const console::EditorRef panel { console::EditorKind::channelFreeze, 0 };
+    const auto print = [&host] { host.pressStripPrint (0); };
+    const auto printKeyed = [&host] { host.pressStripPrint (1); };
+    const auto mix = [&host] { host.startMixdown(); };
+    const auto steps = std::make_shared<std::vector<Step>>();
+    const auto load = [&ctx, &engine, steps, soundfont]
+    {
+        const auto loaded = std::make_shared<std::optional<std::string>>();
+        steps->push_back ({ 100, [&ctx, &engine, soundfont, loaded]
+        {
+            ctx.expect (engine.requestNativeMultisampleLoad (0, soundfont, {}, [loaded] (bool ok, std::string error)
+                                                             { *loaded = ok ? "" : "failed: " + error; }),
+                        "the soundfont load was refused");
+        } });
+        steps->push_back ({ 0, [&ctx, loaded] { ctx.expect (loaded->value().empty(), "the soundfont load " + loaded->value()); },
+                            [&engine, loaded]
+        {
+            engine.serviceMultisampleLoads();
+            return loaded->has_value() && ! engine.hasPendingMultisampleLoads();
+        }, "the soundfont did not load" });
+    };
+    const auto answer = [&host, &ctx, steps, question] (const std::string& what, const std::function<void()>& start,
+                                                        const std::string& button, const std::string& missing = "gone.wav",
+                                                        const std::function<void()>& meanwhile = [] {})
+    {
+        steps->push_back ({ 100, start });
+        steps->push_back ({ 0, [&host, &ctx, what, button, asked = question (missing), meanwhile]
+        {
+            ctx.expect (host.confirmationText() == asked, what + " showed '" + host.modalText() + "', not the question");
+            ctx.expect (host.hostedRenderCount() == 0 && ! host.renderRunning(), what + " rendered before the answer");
+            meanwhile();
+            ctx.expect (host.clickModalButton (button), what + "'s question has no " + button + " button");
+        }, [&host] { return ! host.modalStackEmpty(); }, what + " did not ask", {}, kFreezeBoundMs });
+    };
+    const auto nothingStarted = [&host, &ctx, &track, &keyed, steps, panel, mixdown] (const std::string& what)
+    {
+        steps->push_back ({ 300, [&host, &ctx, &track, &keyed, panel, mixdown, what]
+        {
+            std::error_code ignored;
+            ctx.expect (host.modalStackEmpty() && ! host.consoleEditorOpen (panel) && host.hostedRenderCount() == 0
+                            && ! host.renderRunning(), what + " went on after Cancel");
+            ctx.expect (! track.frozen.load() && ! keyed.frozen.load() && ! std::filesystem::exists (mixdown, ignored),
+                        what + " rendered after Cancel");
+        } });
+    };
+    const auto frozen = [&host, &ctx, &engine, &session, steps] (const std::string& what, int index = 0)
+    {
+        steps->push_back ({ 0, [&host, &ctx, &engine, what, index]
+        {
+            host.closeTopModal();
+            ctx.expect (! host.consoleEditorOpen ({ console::EditorKind::channelFreeze, index }),
+                        what + ": the freeze panel stayed up");
+            engine.unfreezeTrack (index);
+        }, [&host, &session, index] { return session.track (index).frozen.load() && ! host.renderRunning(); },
+           what + " did not freeze the track", {}, kFreezeBoundMs });
+    };
+
+    load();
+    answer ("PRINT", print, "Cancel");
+    nothingStarted ("PRINT");
+    answer ("Mixdown", mix, "Cancel");
+    nothingStarted ("Mixdown");
+    answer ("PRINT of a track it keys", printKeyed, "Cancel");
+    nothingStarted ("PRINT of a track it keys");
+    steps->push_back ({ 300, [&keyed, printKeyed] { keyed.strip.compEnabled.store (false); printKeyed(); } });
+    frozen ("PRINT of that track with its compressor off", 1);
+    answer ("PRINT, asked again,", print, "Render without them");
+    frozen ("PRINT with the user's agreement");
+    steps->push_back ({ 300, print });
+    frozen ("the next PRINT, which has nothing left to ask,");
+    const auto moved = ctx.tempDir() / "saved as";
+    const auto movedMixdown = moved / "mixdown.wav";
+    const auto mixed = [&host, &ctx, &player, steps, movedMixdown] (const std::string& what)
+    {
+        steps->push_back ({ 0, [&ctx, movedMixdown, what]
+        {
+            std::error_code ignored;
+            ctx.expect (std::filesystem::exists (movedMixdown, ignored), what + " wrote no file into the session's folder");
+        }, [&host] { return host.clickModalButton ("Close"); }, what + " did not finish with a Close button", {}, kFreezeBoundMs });
+        steps->push_back ({ 0, [&host, &player, movedMixdown]
+        {
+            player.unloadFile();
+            std::error_code ignored;
+            std::filesystem::remove (movedMixdown, ignored);
+            host.switchToStage (GuiHost::Stage::Mixing);
+        }, [&host, &player] { return host.stageViewMatches (GuiHost::Stage::Mastering) && player.isLoaded(); },
+           what + " did not open Mastering" });
+    };
+    load();
+    answer ("Mixdown over the soundfont loaded again", mix, "Render without them", "gone.wav", [&ctx, &session, moved]
+    {
+        std::error_code failed;
+        std::filesystem::create_directories (moved / "audio", failed);
+        ctx.expect (! failed, "could not make the folder the session moves to");
+        applySessionDirectory (session, moved);
+    });
+    mixed ("Mixdown with the user's agreement");
+    steps->push_back ({ 0, [&ctx, mixdown]
+    {
+        std::error_code ignored;
+        ctx.expect (! std::filesystem::exists (mixdown, ignored), "Mixdown wrote into the folder the session had left");
+    } });
+
+    load();
+    steps->push_back ({ 100, [&track, mix] { track.strip.mute.store (true); mix(); } });
+    mixed ("Mixdown with the soundfont's track muted");
+    steps->push_back ({ 0, [&track, strip = &engine.getChannelStrip (0)]
+    {
+        track.strip.mute.store (false);
+        strip->unloadNativeMultisample();
+        strip->markNativeMultisampleRestoreFailed();
+    } });
+    answer ("Mixdown over an offline soundfont", mix, "Render without them", kOffline);
+    mixed ("Mixdown without the offline soundfont");
+    answer ("the next Mixdown over it", mix, "Render without them", kOffline, [&host, restore] { reopenSavedSession (host, restore); });
+    steps->push_back ({ 300, [&host, &ctx, movedMixdown]
+    {
+        std::error_code ignored;
+        ctx.expect (host.modalStackEmpty() && host.hostedRenderCount() == 0 && ! host.renderRunning()
+                        && ! std::filesystem::exists (movedMixdown, ignored)
+                        && ! std::filesystem::exists (ctx.tempDir() / "mixdown.wav", ignored),
+                    "an answer given after another session opened started '" + host.modalText() + "'");
+    } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif
@@ -979,6 +1183,12 @@ const ScenarioRegistrar freezeRefusedWhileRolling { Scenario {
     "gui.freeze_refused_while_rolling", { "gui", "mixer", "freeze", "transport" }, Needs::Engine | Needs::Gui,
     {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runFreezeRefusedWhileRolling (host, ctx); }
+} };
+
+const ScenarioRegistrar missingSoundfontFiles { Scenario {
+    "gui.missing_soundfont_files", { "gui", "mixer", "freeze", "bounce", "sfz", "messages" }, Needs::Engine | Needs::Gui,
+    {}, {}, 90000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runMissingSoundfontFiles (host, ctx); }
 } };
 
 const ScenarioRegistrar hardwareInsertCloseStopsFollowing { Scenario {

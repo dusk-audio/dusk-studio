@@ -401,14 +401,25 @@ canonical source.
   sample that could no longer be read, on an unplugged drive for one, or whose
   file had become shorter, cut its notes short without a word. So did a read
   that failed only once. A sample that failed to open while its instrument
-  loaded played wrong, or closed Dusk Studio on the first note. The render now
-  stops and names the track.
+  loaded played wrong, or closed Dusk Studio on the first note, and one that
+  was missing when it loaded left its notes out. The render now stops and names
+  the track. The soundfont editor names files that are missing, those a damaged
+  `.sf2` does not hold among them, and a bounce, mixdown, stem bounce or freeze
+  asks before it goes on without them or without a soundfont that is offline.
 - **Clearing a soundfont could freeze the window.** With a sample still being
   read from a drive that had stopped answering, Clear and unload waited for
   it. They no longer do.
-- **Notes played live could be heard at the start of a render.** A soundfont
-  note that was still sounding when a bounce, freeze or stem render began
-  carried on in the file. It stops there now.
+- **Notes played live could get into a render.** A soundfont note that was
+  still sounding when a bounce, freeze or stem render began carried on in the
+  file. A key held then, on a keyboard or in the piano roll, silenced every
+  note of an instrument that plays only the first of overlapping notes, and a
+  pedal held or a wheel moved after **Stop** went into the file. A render starts
+  with nothing sounding and every controller at rest now.
+- **Stop put a soundfont's own knobs back to where its file has them.** They
+  went on showing your settings. Now they keep them.
+- **Stop could drop out with a large soundfont loaded.** The reset it sends took
+  longer than an audio block for an instrument of a thousand regions. It takes a
+  fraction of a millisecond now.
 - **The piano roll could show an empty grid after recording.** With a take
   recorded over the start of the region it showed, it could end up scrolled past
   the new take on Stop. It keeps its place on the timeline.

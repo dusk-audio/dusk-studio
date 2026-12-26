@@ -4,6 +4,7 @@
 #include "engine/multisample/NativeMultisampleSlot.h"
 #include "engine/audiofile/FileWriter.h"
 #include "foundation/Fs.h"
+#include "TestTempDirectory.h"
 
 #include <juce_data_structures/juce_data_structures.h>
 
@@ -130,15 +131,41 @@ TEST_CASE ("DuskMultisampleProcessor rejects an SFZ with no resolvable samples",
         ~ScopedFileCleanup() { file.deleteFile(); }
     } cleanup { sfz };
 
-    // sfizz parses this, reports success, and then drops the region because the
-    // sample is not on disk. Without the region check that reads as a soundfont
-    // that loaded fine and plays nothing.
+    // sfizz parses this and reports success, with a region that has no sample to
+    // play. Without the region check that reads as a soundfont that loaded fine.
     REQUIRE (sfz.replaceWithText ("<region> key=60 sample=not-here.wav\n"));
 
     duskstudio::DuskMultisampleProcessor processor;
     std::string error;
     REQUIRE_FALSE (processor.loadSfzFile (sfz, error));
     REQUIRE (error.find ("No playable regions") != std::string::npos);
+}
+
+TEST_CASE ("A soundfont restored without some of its files names the first of them", "[multisample][sfz]")
+{
+    const duskstudio::test::TempDirectory folder ("dusk-multisample-names");
+    const auto sfz = folder.path() / "partial.sfz";
+    std::string text = "<region> key=60 sample=*sine\n";
+    for (const char* name : { "a", "b", "c", "d", "e" })
+        text += std::string ("<region> key=61 sample=") + name + ".wav\n";
+    REQUIRE (dusk::fs::writeStringToFile (sfz, text));
+
+    duskstudio::MultisampleBundle bundle;
+    duskstudio::DuskMultisampleProcessor saved, restored;
+    std::string error;
+    REQUIRE (bundle.load (sfz.u8string(), error));
+    REQUIRE (saved.create (bundle, {}, error));
+    const std::string missing = "5 files could not be loaded: a.wav, b.wav, c.wav and 2 more";
+    CHECK (saved.getLastLoadError() == missing);
+
+    std::vector<std::uint8_t> state;
+    REQUIRE (saved.saveState (state));
+    REQUIRE (restored.loadState (state));
+    CHECK (restored.hasLoadedRuntime());
+    CHECK (restored.getLastLoadError() == missing);
+    CHECK (restored.getMissingFiles().size() == 5);
+    restored.clearLoadedFile();
+    CHECK (restored.getMissingFiles().empty());
 }
 
 TEST_CASE ("DuskMultisampleProcessor preserves its persisted path after a failed load",
@@ -181,7 +208,7 @@ TEST_CASE ("DuskMultisampleProcessor preserves its persisted path after a failed
         REQUIRE (processor.getLastLoadError().empty());
     }
 
-    SECTION ("sfizz drops regions whose samples cannot be resolved")
+    SECTION ("sfizz can resolve no region's sample")
     {
         REQUIRE_FALSE (processor.loadSfzFile (missingSample, error));
         REQUIRE (error.find ("No playable regions") != std::string::npos);
@@ -240,7 +267,8 @@ void sf2Chunk (Sf2Buf& out, const char* cid, const std::vector<std::uint8_t>& bo
 }
 
 std::vector<std::uint8_t> testSf2 (bool secondPresetPlayable = true,
-                                   bool includeSecondPreset = true)
+                                   bool includeSecondPreset = true,
+                                   bool withDamagedSample = false)
 {
     Sf2Buf phdr;
     phdr.name ("pre0"); phdr.u16 (0); phdr.u16 (0); phdr.u16 (0); phdr.u32 (0); phdr.u32 (0); phdr.u32 (0);
@@ -260,16 +288,23 @@ std::vector<std::uint8_t> testSf2 (bool secondPresetPlayable = true,
 
     Sf2Buf inst;
     inst.name ("inst0"); inst.u16 (0);
-    inst.name ("EOI");   inst.u16 (1);
+    inst.name ("EOI");   inst.u16 (withDamagedSample ? 2 : 1);
 
     Sf2Buf ibag; ibag.u16 (0); ibag.u16 (0); ibag.u16 (2); ibag.u16 (0);
+    if (withDamagedSample) { ibag.u16 (4); ibag.u16 (0); }
     Sf2Buf igen;
     igen.u16 (43); igen.u16 (0x7F00);   // keyRange 0..127
     igen.u16 (53); igen.u16 (0);         // sampleID 0
+    if (withDamagedSample) { igen.u16 (43); igen.u16 (0x7F00); igen.u16 (53); igen.u16 (1); }
 
     Sf2Buf shdr;
     shdr.name ("samp0"); shdr.u32 (0); shdr.u32 (100); shdr.u32 (0); shdr.u32 (100);
     shdr.u32 (44100); shdr.u8 (60); shdr.u8 (0); shdr.u16 (0); shdr.u16 (1);
+    if (withDamagedSample)
+    {
+        shdr.name ("samp1"); shdr.u32 (0); shdr.u32 (1000); shdr.u32 (0); shdr.u32 (1000);
+        shdr.u32 (44100); shdr.u8 (60); shdr.u8 (0); shdr.u16 (0); shdr.u16 (1);
+    }
     shdr.name ("EOS");  shdr.u32 (0); shdr.u32 (0);   shdr.u32 (0); shdr.u32 (0);
     shdr.u32 (0);     shdr.u8 (0);  shdr.u8 (0); shdr.u16 (0); shdr.u16 (0);
 
@@ -530,6 +565,26 @@ TEST_CASE ("DuskMultisampleProcessor legacy blob with a missing file fails soft"
     REQUIRE_FALSE (p.getLastLoadError().empty());
     REQUIRE_THAT (p.getOverrides().masterVolDb.load (std::memory_order_relaxed),
                   WithinAbs (-9.0f, 1e-4f));
+}
+
+TEST_CASE ("An SF2 with a sample whose data is not in the file names it as missing", "[multisample][sf2]")
+{
+    const duskstudio::test::TempDirectory folder ("dusk-multisample-damaged");
+    const auto sf2 = folder.path() / "damaged.sf2";
+    {
+        const auto bytes = testSf2 (true, false, true);
+        std::ofstream out (sf2, std::ios::binary);
+        out.write (reinterpret_cast<const char*> (bytes.data()), static_cast<std::streamsize> (bytes.size()));
+        REQUIRE (out.good());
+    }
+    duskstudio::MultisampleBundle bundle;
+    duskstudio::DuskMultisampleProcessor soundfont;
+    std::string error;
+    REQUIRE (bundle.load (sf2.u8string(), error));
+    REQUIRE (soundfont.create (bundle, {}, error));
+    CHECK (soundfont.getNumRegions() == 1);
+    CHECK (soundfont.getMissingFiles() == std::vector<std::string> { "samp1" });
+    CHECK (soundfont.getLastLoadError() == "1 file could not be loaded: samp1");
 }
 
 // Regression: an SF2 is already loaded, then a session restore references a

@@ -1868,6 +1868,7 @@ bool AudioEngine::moveTracks (const TrackMovePlan& requested, const TrackSlotMas
     const auto timelineSoundingWas = std::make_unique<decltype (midiTimelineSounding)> (midiTimelineSounding);
     const auto timelineControlsWas = std::make_unique<decltype (midiTimelineControls)> (midiTimelineControls);
     const auto liveMidiHeldWas = std::make_unique<decltype (liveMidiHeld)> (liveMidiHeld);
+    const auto instrumentPlayedWas = instrumentPlayed;
     const auto auditionGatesWere = auditionGates;
     auditionQueue.renumberTracks ([&plan] (int was) { return plan.oldToNew[(size_t) was]; });
     for (int t = 0; t < Session::kNumTracks; ++t)
@@ -1886,6 +1887,7 @@ bool AudioEngine::moveTracks (const TrackMovePlan& requested, const TrackSlotMas
         midiTimelineSounding[(size_t) t] = (*timelineSoundingWas)[from];
         midiTimelineControls[(size_t) t] = (*timelineControlsWas)[from];
         liveMidiHeld[(size_t) t] = (*liveMidiHeldWas)[from];
+        instrumentPlayed[(size_t) t] = instrumentPlayedWas[from];
         strip->bind (session.track (t).strip);
         strip->bindHardwareInsert (session.track (t).hardwareInsert);
     }
@@ -7876,6 +7878,11 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                               && lastBlockEndSample != 0
                               && blockStartSamples != lastBlockEndSample;
     const bool flushHangingMidi = transportJustStopped || playheadJumped;
+    // The sinks are armed while stopped, so the first block that rolls with them
+    // is the first one they print.
+    const bool rtBounceStarts = isPlaying && rtBounceSinkCount.load (std::memory_order_acquire) > 0
+                             && ! rtBounceRolled.load (std::memory_order_relaxed);
+    const bool renderStarts = rtBounceStarts || (startsOver && offlineRender);
     wasRolling = isRolling;
     const bool recordingJustStarted = isRecording && ! wasRecording;
     wasRecording = isRecording;
@@ -8390,6 +8397,10 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         //   - the strip's insert is fed MIDI again after a stretch it was not
         //     (the track was frozen, or in an audio mode where the insert never
         //     ran): the note-offs of that stretch never reached it.
+        //   - a render starts and the instrument has had MIDI since the last
+        //     full reset: a key the player or the piano roll's keyboard holds,
+        //     a note that still rings, a controller moved. A render prints the
+        //     timeline alone, so it gets Stop's full reset.
         //
         // The audible route excludes capture-only input: changing that input
         // must not reset the instrument's timeline voices. A MIDI track
@@ -8474,9 +8485,14 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         }
         const bool insertFedAgain = midiTrack && ! isFrozen
                                  && strips[(size_t) t]->owesMidiReset();
+        const bool renderNeedsRest = renderStarts && instrumentPlayed[(size_t) t];
+        const bool fullReset = transportJustStopped || renderNeedsRest;
+        // The room the full reset leaves in the buffer. The same room at the end
+        // of the block says that nothing followed it.
+        std::optional<std::size_t> roomAtRest;
         const bool perTrackFlush = flushHangingMidi || liveRouteNarrowed || latencyLocate
-                                || midiChaseAfterDrop[(size_t) t] || insertFedAgain;
-        const bool blanketFlush = transportJustStopped || liveRouteNarrowed
+                                || midiChaseAfterDrop[(size_t) t] || insertFedAgain || renderNeedsRest;
+        const bool blanketFlush = fullReset || liveRouteNarrowed
                                || midiChaseAfterDrop[(size_t) t] || insertFedAgain;
         midiChaseAfterDrop[(size_t) t] = false;
         const bool midiWindowContinues = schedulesTimelineMidi && scheduledAhead >= 0
@@ -8505,7 +8521,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         if (midiTrack && perTrackFlush)
         {
             const bool reserved = generatedMidiBudget.reserveStructural (
-                transportJustStopped ? kTransportStopResetBytes : kHangingResetBytes);
+                fullReset ? kTransportStopResetBytes : kHangingResetBytes);
             jassert (reserved);
             (void) reserved;
             // Nothing is scheduled once stopped, so no seam needs the room.
@@ -8585,6 +8601,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                 liftPedals (sampleOffset, channel, (std::uint16_t) (1u << midischedule::HeldControls::Pedal64));
             timelineSounding.clear();
             liveHeld = {};
+            if (transportStop) roomAtRest = perTrackMidi[(size_t) t].remainingBytes();
             return true;
         };
         auto addNoteOffsAt = [&] (midischedule::NoteCount& notes, int sampleOffset) noexcept
@@ -8677,7 +8694,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             return addNoteOffsAt (heldNotes, 0);
         };
         if (midiTrack && perTrackFlush
-            && ! (blanketFlush ? emitStopRelease() && emitMidiReset (0, transportJustStopped)
+            && ! (blanketFlush ? emitStopRelease() && emitMidiReset (0, fullReset)
                                : emitTimelineRelease (0)))
             midiEventsDropped = true;
 
@@ -9060,11 +9077,12 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         {
             deferredPedals = {};
             perTrackMidi[(size_t) t].clear();
-            const bool reset = transportJustStopped
+            const bool reset = fullReset
                 ? midi::emitTransportStopReset (perTrackMidi[(size_t) t], 0)
                 : midi::emitHangingReset (perTrackMidi[(size_t) t], 0);
             jassert (reset);
             (void) reset;
+            if (fullReset) roomAtRest = perTrackMidi[(size_t) t].remainingBytes();
             timelineSounding.clear();
             liveHeld = {};
             if (midiTrack)
@@ -9136,6 +9154,8 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             if (! ended) midiChaseAfterDrop[(size_t) t] = true;
             liveHeld = {};
         }
+        if (midiTrack && ! perTrackMidi[(size_t) t].isEmpty())
+            instrumentPlayed[(size_t) t] = roomAtRest != perTrackMidi[(size_t) t].remainingBytes();
 
         // MIDI tracks have no audio input - their gate is just mute/solo.
         // Audio tracks (and frozen tracks, which read a WAV) require a non-null
@@ -9175,12 +9195,10 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     // compressor is keyed from another runs after it, on its lane.
     routeReturnMutes (blockStartSamples, anyBusSolo);
     resolveBlockKeys();
-    // A sample missed up to here was for live playing. The first block that
-    // rolls with the sinks armed is the first one they print.
-    if (isPlaying && rtBounceSinkCount.load (std::memory_order_acquire) > 0
-        && ! rtBounceRolled.load (std::memory_order_relaxed))
+    // A sample missed up to here was for live playing.
+    if (rtBounceStarts)
     {
-        for (auto* strip : strips) strip->markSoundfontFailures();
+        for (auto* strip : strips) strip->startRender();
         rtBounceRolled.store (true, std::memory_order_release);
     }
     int poolLanes = 0;

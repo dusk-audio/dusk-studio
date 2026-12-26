@@ -56,6 +56,7 @@
 #include "TapeStrip.h"
 #include "TrackMoveUndo.h"
 #include "MiniTimelineStrip.h"
+#include "MissingSoundfontFiles.h"
 #include "TransportBar.h"
 #include "../session/ChannelEqMarking.h"
 #include "../session/MarkerEditActions.h"
@@ -3073,23 +3074,26 @@ void MainComponent::syncStageUi (AudioEngine::Stage s)
     masteringStageBtn.setToggleState (s == AudioEngine::Stage::Mastering, juce::dontSendNotification);
 }
 
-void MainComponent::askBounceRealtime (std::function<void (bool realtime)> launch)
+void MainComponent::askBeforeBounce (std::function<void (bool realtime)> launch)
 {
-    if (! BounceEngine::anyHardwareInsertActive (session))
+    askAboutMissingSoundfontFiles (engine, session, std::nullopt, loadedSession, [this, launch]
     {
-        launch (false);
-        return;
-    }
-    const auto answer = [launch, asked = std::weak_ptr<char> (loadedSession)] (bool realtime)
-    {
-        if (! asked.expired()) launch (realtime);
-    };
-    showDuskConfirm (*this, "Hardware inserts in session",
-                     "An offline bounce cannot run external gear, so hardware "
-                     "inserts print dry. A realtime bounce plays the session "
-                     "once through the interface and prints them.",
-                     "Realtime", [answer] { answer (true); },
-                     "Offline",  [answer] { answer (false); });
+        if (! BounceEngine::anyHardwareInsertActive (session))
+        {
+            launch (false);
+            return;
+        }
+        const auto answer = [launch, asked = std::weak_ptr<char> (loadedSession)] (bool realtime)
+        {
+            if (! asked.expired()) launch (realtime);
+        };
+        showDuskConfirm (*this, "Hardware inserts in session",
+                         "An offline bounce cannot run external gear, so hardware "
+                         "inserts print dry. A realtime bounce plays the session "
+                         "once through the interface and prints them.",
+                         "Realtime", [answer] { answer (true); },
+                         "Offline",  [answer] { answer (false); });
+    });
 }
 
 // Mixdown, Bounce and Bounce stems replace their files when they finish. A
@@ -3124,7 +3128,7 @@ void MainComponent::doMixdown()
     // auto-switch to Mastering with that file loaded. No file dialog -
     // overwrites mixdown.wav each time. The "Bounce..." button retains
     // the explicit dialog flow for ad-hoc renders.
-    askBounceRealtime ([this] (bool realtime)
+    askBeforeBounce ([this] (bool realtime)
     {
         // Save As works while a question is up and moves the session.
         const auto targetPath = toPath (session.getSessionDirectory().getChildFile ("mixdown.wav"));
@@ -5541,7 +5545,7 @@ void MainComponent::openBounceDialog()
             outFile = outFile.withFileExtension ("wav");
         const auto fmt = mp3 ? BounceEngine::Format::Mp3 : BounceEngine::Format::Wav;
 
-        askBounceRealtime ([this, outFile, fmt] (bool realtime)
+        askBeforeBounce ([this, outFile, fmt] (bool realtime)
         {
             // A realtime capture is always WAV (BounceEngine forces the
             // format), so a typed .mp3 name must follow - otherwise the file
@@ -5663,7 +5667,7 @@ void MainComponent::bounceStems (const std::filesystem::path& base,
     }
     if (! realtime)
     {
-        askBounceRealtime ([this, base, agreed] (bool chosen) { bounceStems (base, agreed, chosen); });
+        askBeforeBounce ([this, base, agreed] (bool chosen) { bounceStems (base, agreed, chosen); });
         return;
     }
 

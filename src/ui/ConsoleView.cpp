@@ -5,6 +5,7 @@
 #include "DuskComboBox.h"
 #include "DuskContextMenu.h"
 #include "FileBrowser.h"
+#include "MissingSoundfontFiles.h"
 #include "NativeEditorEmbedScale.h"
 #include "console/ConsoleMenus.h"
 #include "console/StripLayout.h"
@@ -472,7 +473,12 @@ bool ConsoleView::insertOpensUnit (int track) const
 
 void ConsoleView::pressPrint (int track)
 {
-    if (freeze.pressPrint (track)) editors.open ({ console::EditorKind::channelFreeze, track });
+    if (! freeze.pressPrint (track)) return;
+    askAboutMissingSoundfontFiles (engineRef, sessionRef, track, alive, [this, track]
+    {
+        // The transport can have started while the question was up.
+        if (freeze.pressPrint (track)) editors.open ({ console::EditorKind::channelFreeze, track });
+    });
 }
 
 console::EditorBackend ConsoleView::makeEditorBackend()

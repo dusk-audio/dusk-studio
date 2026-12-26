@@ -10,12 +10,14 @@
 
 #if DUSKSTUDIO_HAS_MULTISAMPLE
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -73,29 +75,50 @@ struct Run
     std::string error;
 };
 
-void checkBounce (ScenarioContext& ctx, const std::filesystem::path& path)
+struct NoteLevel
+{
+    double early = 0.0, late = 0.0;
+};
+
+// Each note of the song as the file has it, in two windows of 100 ms clear of the
+// note's start and end. Empty, after a failed expectation, without a file to read.
+std::vector<NoteLevel> noteLevels (ScenarioContext& ctx, const std::filesystem::path& path)
 {
     auto reader = dusk::audio::FileReader::open (path);
-    if (! ctx.expect (reader != nullptr, "the bounce wrote no readable file")) return;
+    if (! ctx.expect (reader != nullptr, "the bounce wrote no readable file")) return {};
     const auto frames = reader->info().numFrames;
     std::vector<float> left ((std::size_t) frames, 0.0f), right ((std::size_t) frames, 0.0f);
     float* dest[] = { left.data(), right.data() };
     reader->read (dest, std::min (2, reader->info().numChannels), 0, frames);
 
-    // Two windows of 100 ms, clear of the note's start and end.
     constexpr std::int64_t kWindow = 4800, kMargin = 2400;
-    int cutShort = 0;
+    std::vector<NoteLevel> levels;
     for (int note = 0; note < kNotes; ++note)
     {
         const auto start = note * kSpacing;
-        const auto early = rms (left, start + kMargin, start + kMargin + kWindow);
-        const auto late = rms (left, start + kNoteFrames - kMargin - kWindow, start + kNoteFrames - kMargin);
-        ctx.note ("note " + std::to_string (note + 1) + ": level " + std::to_string (early)
-                  + " near its start, " + std::to_string (late) + " near its end");
-        if (early < 1.0e-3 || std::abs (late - early) > 0.05 * early) ++cutShort;
+        levels.push_back ({ rms (left, start + kMargin, start + kMargin + kWindow),
+                            rms (left, start + kNoteFrames - kMargin - kWindow, start + kNoteFrames - kMargin) });
+        ctx.note ("note " + std::to_string (note + 1) + ": level " + std::to_string (levels.back().early)
+                  + " near its start, " + std::to_string (levels.back().late) + " near its end");
     }
-    ctx.expect (cutShort == 0, std::to_string (cutShort) + " of " + std::to_string (kNotes)
-                               + " samples did not sound to their end in the bounce");
+    return levels;
+}
+
+// `silent` is a note the file is meant to have nothing of.
+bool checkNotes (ScenarioContext& ctx, const std::vector<NoteLevel>& levels, int silent = -1)
+{
+    if (levels.empty()) return false;
+    int cutShort = 0;
+    for (int note = 0; note < (int) levels.size(); ++note)
+    {
+        const auto [early, late] = levels[(std::size_t) note];
+        if (note == silent)
+            ctx.expect (early < 1.0e-6 && late < 1.0e-6, "the note without a sample made a sound in the bounce");
+        else if (early < 1.0e-3 || std::abs (late - early) > 0.05 * early)
+            ++cutShort;
+    }
+    return ctx.expect (cutShort == 0, std::to_string (cutShort) + " of " + std::to_string (kNotes)
+                                      + " samples did not sound to their end in the bounce");
 }
 
 // A realtime render is clocked by the blocks pumped here.
@@ -135,7 +158,7 @@ void expectLostSample (ScenarioContext& ctx, const Run& run, const std::string& 
     ctx.expect (! run.ok, render + " with a missing sample finished as if it were whole");
     ctx.expect (run.error == "A sample of the soundfont on track " + std::to_string (kTrack + 1)
                                  + " could not be read. Check that the drive holding its files is connected, "
-                                   "then render again.",
+                                   "choose Reload in the soundfont's editor, then render again.",
                 render + " with a missing sample ended with '" + run.error + "'");
 }
 
@@ -319,29 +342,26 @@ void renderAroundLostSample (ScenarioContext& ctx, const std::shared_ptr<Run>& r
     });
 }
 
-// An offline bounce outruns the disk. The sampler has to be told, or every
-// sample that was not played before loses its tail in the file. With a sample
-// gone there is no whole file to make, so the bounce fails and the one from
-// before stays.
-std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
+std::filesystem::path sampleOf (ScenarioContext& ctx, int note)
+{
+    return ctx.tempDir() / (std::to_string (note) + ".wav");
+}
+
+NativeMultisampleSlot& soundfontSlot (ScenarioContext& ctx)
+{
+    return ctx.engine().getChannelStrip (kTrack).getNativeMultisampleSlot();
+}
+
+// Writes a sample for each of the song's notes, puts the song on the track, and
+// takes both away again. False when something of it failed.
+bool writeSong (ScenarioContext& ctx)
 {
     auto& engine = ctx.engine();
     auto& session = ctx.session();
     auto& track = session.track (kTrack);
-    if (engine.getChannelStrip (kTrack).getNativeMultisampleSlot().getInstance() != nullptr)
-        return ScenarioResult::skip ("requires an empty soundfont slot");
-
-    std::string instrument = "<global> loop_mode=one_shot transpose=48\n";
     for (int note = 0; note < kNotes; ++note)
-    {
-        const auto name = std::to_string (note) + ".wav";
-        if (! ctx.expect (writeSample (ctx.tempDir() / name), "could not write a sample"))
-            return ctx.verdict();
-        instrument += "<region> key=" + std::to_string (kFirstKey + note) + " sample=" + name + "\n";
-    }
-    const auto soundfont = ctx.tempDir() / "tails.sfz";
-    if (! ctx.expect (dusk::fs::writeStringToFile (soundfont, instrument), "could not create the instrument"))
-        return ctx.verdict();
+        if (! ctx.expect (writeSample (sampleOf (ctx, note)), "could not write a sample"))
+            return false;
 
     ctx.keep (track.mode);
     ctx.keep (track.strip.mute);
@@ -375,27 +395,55 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
                                   samplesToTicks (note * kSpacing, kRate, bpm),
                                   samplesToTicks (kNoteFrames, kRate, bpm) });
     track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (1, region));
+    return true;
+}
 
-    const auto run = std::make_shared<Run>();
-    if (! ctx.expect (engine.requestNativeMultisampleLoad (kTrack, soundfont, {},
-                          [run] (bool success, std::string error)
-                          { run->loaded = true; run->loadSucceeded = success; run->error = std::move (error); },
-                          -1, false),
-                      "the soundfont load was refused"))
-        return ctx.verdict();
+// Loads an instrument with a region for each of the song's notes into the track.
+void loadInstrument (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::string& globals,
+                     std::function<void()> then)
+{
+    std::string instrument = globals + "\n";
+    for (int note = 0; note < kNotes; ++note)
+        instrument += "<region> key=" + std::to_string (kFirstKey + note) + " sample=" + std::to_string (note) + ".wav\n";
+    auto& engine = ctx.engine();
+    const auto soundfont = ctx.tempDir() / "tails.sfz";
+    run->loaded = false;
+    if (! ctx.expect (dusk::fs::writeStringToFile (soundfont, instrument), "could not create the instrument")
+        || ! ctx.expect (engine.requestNativeMultisampleLoad (kTrack, soundfont, {},
+                             [run] (bool success, std::string error)
+                             { run->loaded = true; run->loadSucceeded = success; run->error = std::move (error); },
+                             -1, false),
+                         "the soundfont load was refused"))
+    { ctx.complete (ctx.verdict()); return; }
 
     ctx.waitUntil ([&engine, run]
     {
         engine.serviceMultisampleLoads();
         return run->loaded && ! engine.hasPendingMultisampleLoads();
-    }, 10000, [&ctx, run]
+    }, 10000, [&ctx, run, then]
     {
-        if (! ctx.expect (run->loadSucceeded, "the soundfont did not load: " + run->error))
-        { ctx.complete (ctx.verdict()); return; }
+        if (ctx.expect (run->loadSucceeded, "the soundfont did not load: " + run->error)) then();
+        else ctx.complete (ctx.verdict());
+    }, "the soundfont load did not finish");
+}
 
-        ctx.cleanup ([run] { run->bounce.reset(); });
+constexpr const char* kWholeSamples = "<global> loop_mode=one_shot transpose=48";
+
+// An offline bounce outruns the disk. The sampler has to be told, or every
+// sample that was not played before loses its tail in the file. With a sample
+// gone there is no whole file to make, so the bounce fails and the one from
+// before stays.
+std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
+{
+    if (soundfontSlot (ctx).getInstance() != nullptr)
+        return ScenarioResult::skip ("requires an empty soundfont slot");
+    if (! writeSong (ctx)) return ctx.verdict();
+    const auto run = std::make_shared<Run>();
+    ctx.cleanup ([run] { run->bounce.reset(); });
+    loadInstrument (ctx, run, kWholeSamples, [&ctx, run]
+    {
         const auto out = ctx.sessionDir() / "tails.wav";
-        const auto sample = ctx.tempDir() / (std::to_string (kLostNote) + ".wav");
+        const auto sample = sampleOf (ctx, kLostNote);
         const auto away = ctx.tempDir() / "unplugged.wav";
         std::error_code moved;
         std::filesystem::rename (sample, away, moved);
@@ -418,7 +466,7 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
                 bounceTo (ctx, run, out, [&ctx, run, out]
                 {
                     if (ctx.expect (run->ok, "the bounce failed: " + run->error))
-                        checkBounce (ctx, out);
+                        checkNotes (ctx, noteLevels (ctx, out));
                     ctx.complete (ctx.verdict());
                 });
             };
@@ -438,13 +486,201 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
                 });
             });
         });
-    }, "the soundfont load did not finish");
+    });
+    return std::nullopt;
+}
+
+struct Held
+{
+    std::string what;
+    std::function<void()> press, release;
+    bool realtime = false;
+};
+
+// Bounces with each of these held as the render starts. The file has the song as
+// the one bounced with nothing held does.
+void bounceWhileHeld (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::vector<NoteLevel>& atRest,
+                      const std::shared_ptr<const std::vector<Held>>& legs, std::size_t index)
+{
+    if (index == legs->size()) { ctx.complete (ctx.verdict()); return; }
+    const auto& leg = (*legs)[index];
+    leg.press();
+    ctx.pump (2);
+    const auto out = ctx.sessionDir() / ("held-" + std::to_string (index) + ".wav");
+    bounceTo (ctx, run, out, [&ctx, run, atRest, legs, index, out]
+    {
+        const auto& ended = (*legs)[index];
+        const auto name = std::string (ended.realtime ? "a realtime" : "an offline") + " bounce with " + ended.what;
+        ended.release();
+        ctx.pump (2);
+        if (ctx.expect (run->ok, name + " failed: " + run->error))
+        {
+            ctx.note (name + ":");
+            const auto levels = noteLevels (ctx, out);
+            const auto differs = [] (double level, double rest) { return std::abs (level - rest) > 0.05 * rest; };
+            int changed = 0;
+            for (std::size_t note = 0; note < levels.size(); ++note)
+                if (differs (levels[note].early, atRest[note].early) || differs (levels[note].late, atRest[note].late))
+                    ++changed;
+            ctx.expect (changed == 0, name + " changed " + std::to_string (changed) + " of its "
+                                          + std::to_string (kNotes) + " notes");
+        }
+        bounceWhileHeld (ctx, run, atRest, legs, index + 1);
+    }, BounceEngine::Mode::MasterMix, leg.realtime);
+}
+
+// A render prints the timeline alone. A key held on the piano roll's keyboard or
+// on the player's own as it starts neither takes the first note's place nor
+// makes one legato, a controller moved live does not set its level, and a note
+// let go that rings on is not in the file.
+std::optional<ScenarioResult> bounceStartsFromRest (ScenarioContext& ctx)
+{
+    if (soundfontSlot (ctx).getInstance() != nullptr)
+        return ScenarioResult::skip ("requires an empty soundfont slot");
+    auto& engine = ctx.engine();
+    auto& track = ctx.session().track (kTrack);
+    ctx.keep (track.inputMonitor);
+    ctx.keep (track.midiInputIndex);
+    ctx.keep (track.midiChannel);
+    const int keyboard = engine.getVirtualKeyboardInputIndex();
+    track.inputMonitor.store (true);
+    track.midiInputIndex.store (keyboard);
+    track.midiChannel.store (0);
+    if (! writeSong (ctx)) return ctx.verdict();
+
+    static constexpr int kHeldKey = kFirstKey - 1;
+    const auto audition = [&ctx, &engine]
+    {
+        ctx.expect (engine.auditionNoteOn (kTrack, 1, kHeldKey, 127), "the piano roll's note was not taken");
+    };
+    const auto endAudition = [&engine] { engine.auditionNoteOff (kTrack, 1, kHeldKey); };
+    using Message = std::array<std::uint8_t, 3>;
+    const auto play = [&ctx, keyboard] (std::initializer_list<Message> messages)
+    {
+        dusk::MidiBuffer events;
+        for (const auto& message : messages) events.addEvent (message.data(), 3, 0);
+        ctx.pumpWithMidi (keyboard, std::move (events));
+    };
+    const auto press = [play] { play ({ { 0xB0, 11, 20 }, { 0xB0, 64, 127 }, { 0x90, kHeldKey, 100 } }); };
+    const auto release = [play] { play ({ { 0xB0, 11, 127 }, { 0xB0, 64, 0 }, { 0x80, kHeldKey, 100 } }); };
+    const auto turn = [play] { play ({ { 0xB0, 20, 30 } }); };
+    const auto turnBack = [play] { play ({ { 0xB0, 20, 127 } }); };
+    // The second key is legato: its tone has no end of its own.
+    const auto ring = [play]
+    {
+        play ({ { 0x90, kHeldKey, 100 }, { 0x90, kFirstKey, 100 } });
+        play ({ { 0x80, kFirstKey, 0 }, { 0x80, kHeldKey, 0 } });
+    };
+    ctx.cleanup ([&engine] { engine.releaseAuditions(); });
+    const auto legs = std::make_shared<const std::vector<Held>> (std::vector<Held> {
+        { "a key held in the piano roll", audition, endAudition },
+        { "a key held in the piano roll", audition, endAudition, true },
+        { "a key, the pedal and expression held live", press, release },
+        { "a key, the pedal and expression held live", press, release, true },
+        { "a controller turned live", turn, turnBack },
+        { "a controller turned live", turn, turnBack, true },
+        { "a note let go that rings on", ring, [] {}, true },
+    });
+
+    const auto run = std::make_shared<Run>();
+    ctx.cleanup ([run] { run->bounce.reset(); });
+    const std::string instrument = "<control> set_cc11=127 set_cc20=127\n"
+                                   "<global> loop_mode=one_shot amplitude_oncc11=100 amplitude_oncc20=100\n"
+                                   "<group> trigger=legato lokey=" + std::to_string (kFirstKey) + " hikey="
+                                   + std::to_string (kFirstKey + kNotes - 1) + "\n<region> sample=*saw\n"
+                                   "<group> trigger=first transpose=48";
+    loadInstrument (ctx, run, instrument, [&ctx, run, legs]
+    {
+        const auto out = ctx.sessionDir() / "at-rest.wav";
+        bounceTo (ctx, run, out, [&ctx, run, legs, out]
+        {
+            const auto atRest = noteLevels (ctx, out);
+            if (ctx.expect (run->ok, "the bounce with nothing held failed: " + run->error) && checkNotes (ctx, atRest))
+                bounceWhileHeld (ctx, run, atRest, legs, 0);
+            else
+                ctx.complete (ctx.verdict());
+        });
+    });
+    return std::nullopt;
+}
+
+// A soundfont that loads without one of its samples still plays the rest. A bounce
+// stops over a note that needs the lost one, and the file from before stays, until
+// the user goes on without it or puts it back and loads the soundfont again.
+std::optional<ScenarioResult> bounceStopsOverAFileMissingAtLoad (ScenarioContext& ctx)
+{
+    if (soundfontSlot (ctx).getInstance() != nullptr)
+        return ScenarioResult::skip ("requires an empty soundfont slot");
+    if (! writeSong (ctx)) return ctx.verdict();
+    const auto sample = sampleOf (ctx, kLostNote), away = ctx.tempDir() / "unplugged.wav";
+    std::error_code moved;
+    std::filesystem::rename (sample, away, moved);
+    if (! ctx.expect (! moved, "could not take a sample away")) return ctx.verdict();
+
+    const auto run = std::make_shared<Run>();
+    ctx.cleanup ([run] { run->bounce.reset(); });
+    loadInstrument (ctx, run, kWholeSamples, [&ctx, run, sample, away]
+    {
+        const auto missing = soundfontSlot (ctx).getInstance()->getMissingFiles();
+        ctx.expect (missing == std::vector<std::string> { sample.filename().u8string() },
+                    "the soundfont names " + std::to_string (missing.size()) + " missing files");
+        const auto out = ctx.sessionDir() / "tails.wav";
+        const std::string earlier = "the bounce before this one";
+        if (! ctx.expect (dusk::fs::writeStringToFile (out, earlier), "could not write the earlier bounce"))
+        { ctx.complete (ctx.verdict()); return; }
+
+        const auto whole = [&ctx, run, out, sample, away]
+        {
+            std::error_code returned;
+            std::filesystem::rename (away, sample, returned);
+            if (! ctx.expect (! returned, "could not put the sample back"))
+            { ctx.complete (ctx.verdict()); return; }
+            loadInstrument (ctx, run, kWholeSamples, [&ctx, run, out]
+            {
+                ctx.expect (soundfontSlot (ctx).getInstance()->getMissingFiles().empty(),
+                            "the soundfont still names a missing file with all of them back");
+                bounceTo (ctx, run, out, [&ctx, run, out]
+                {
+                    if (ctx.expect (run->ok, "the bounce with the sample back failed: " + run->error))
+                        checkNotes (ctx, noteLevels (ctx, out));
+                    ctx.complete (ctx.verdict());
+                });
+            });
+        };
+        const auto agreed = [&ctx, run, out, whole]
+        {
+            soundfontSlot (ctx).getInstance()->playWithoutMissingFiles();
+            bounceTo (ctx, run, out, [&ctx, run, out, whole]
+            {
+                if (ctx.expect (run->ok, "the bounce the user agreed to failed: " + run->error))
+                    checkNotes (ctx, noteLevels (ctx, out), kLostNote);
+                whole();
+            });
+        };
+        bounceTo (ctx, run, out, [&ctx, run, out, earlier, agreed]
+        {
+            expectLostSample (ctx, *run, "a bounce");
+            bounceTo (ctx, run, out, [&ctx, run, out, earlier, agreed]
+            {
+                expectLostSample (ctx, *run, "a realtime bounce");
+                ctx.expect (dusk::fs::loadFileAsString (out) == earlier,
+                            "a bounce with a missing sample replaced the file from before");
+                agreed();
+            }, BounceEngine::Mode::MasterMix, true);
+        });
+    });
     return std::nullopt;
 }
 
 const ScenarioRegistrar registrar { Scenario {
     "sfz.bounce_plays_whole_samples", { "sfz", "bounce", "midi" }, Needs::Engine, {},
     bouncePlaysWholeSamples, 120000 } };
+const ScenarioRegistrar restRegistrar { Scenario {
+    "sfz.bounce_starts_from_rest", { "sfz", "bounce", "midi" }, Needs::Engine, {},
+    bounceStartsFromRest, 120000 } };
+const ScenarioRegistrar missingRegistrar { Scenario {
+    "sfz.bounce_stops_over_a_file_missing_at_load", { "sfz", "bounce", "midi" }, Needs::Engine, {},
+    bounceStopsOverAFileMissingAtLoad, 120000 } };
 } // namespace
 } // namespace duskstudio::scenario
 #endif

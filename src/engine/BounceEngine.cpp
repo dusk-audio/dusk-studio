@@ -333,7 +333,7 @@ bool BounceEngine::takeEngineOffline()
         engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
         // What live playing could not read is not the render's.
         for (int t = 0; t < Session::kNumTracks; ++t)
-            engine.getChannelStrip (t).markSoundfontFailures();
+            engine.getChannelStrip (t).startRender();
     });
 }
 
@@ -343,7 +343,8 @@ bool BounceEngine::soundfontCutShort()
     {
         if (engine.getChannelStrip (t).soundfontFailuresSinceMark() == 0) continue;
         setError ("A sample of the soundfont on track " + std::to_string (t + 1) + " could not be read. "
-                  "Check that the drive holding its files is connected, then render again.");
+                  "Check that the drive holding its files is connected, "
+                  "choose Reload in the soundfont's editor, then render again.");
         return true;
     }
     return false;

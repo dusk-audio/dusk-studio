@@ -66,7 +66,9 @@ struct TuningOpts
     int pitchCorrection { 0 };   // shdr, cents
 };
 
-std::vector<std::uint8_t> tunedSf2 (const TuningOpts& o, int numSamples = 1, bool malformedFirst = false)
+constexpr std::uint32_t kPastTheData = 0x7fffffffU;
+
+std::vector<std::uint8_t> tunedSf2 (const TuningOpts& o, int numSamples = 1, std::uint32_t firstSampleEnd = 100)
 {
     Sf2Buf phdr;
     phdr.name("pre0"); phdr.u16(0); phdr.u16(0); phdr.u16(0); phdr.u32(0); phdr.u32(0); phdr.u32(0);
@@ -92,7 +94,7 @@ std::vector<std::uint8_t> tunedSf2 (const TuningOpts& o, int numSamples = 1, boo
         igen.u16(53); igen.u16(static_cast<std::uint16_t> (sample));
         shdr.name(("samp" + std::to_string (sample)).c_str());
         shdr.u32(static_cast<std::uint32_t> (sample * 100));
-        shdr.u32(malformedFirst && sample == 0 ? 0x7fffffffU : static_cast<std::uint32_t> ((sample + 1) * 100));
+        shdr.u32(sample == 0 ? firstSampleEnd : static_cast<std::uint32_t> ((sample + 1) * 100));
         shdr.u32(static_cast<std::uint32_t> (sample * 100 + 10));
         shdr.u32(static_cast<std::uint32_t> (sample * 100 + 90));
         shdr.u32(44100); shdr.u8(60); shdr.u8((std::uint8_t) (std::int8_t) o.pitchCorrection);
@@ -248,27 +250,35 @@ TEST_CASE ("Sf2ToSfz separates malformed sample bounds from extraction finalizat
 {
     duskstudio::test::TempDirectory temp ("dusk-sf2-finalization");
     const auto input = temp.path() / "fixture.sf2";
-    const auto putInput = [&] (bool malformed)
+    const auto putInput = [&] (std::uint32_t firstSampleEnd)
     {
-        const auto bytes = tunedSf2 ({}, 2, malformed);
+        const auto bytes = tunedSf2 ({}, 2, firstSampleEnd);
         std::ofstream stream (input, std::ios::binary | std::ios::trunc);
         stream.write (reinterpret_cast<const char*> (bytes.data()), static_cast<std::streamsize> (bytes.size()));
         REQUIRE (stream.good());
     };
     const auto file = [&] (const std::filesystem::path& path)
     { return juce::File (path.u8string().c_str()); };
-    putInput (false);
+    putInput (100);
     const auto normal = duskstudio::convertSf2Preset (file (input), 0, file (temp.path() / "normal"));
     REQUIRE (normal.ok);
     CHECK (normal.sfzText.find ("sample=s0_samp0.wav") != std::string::npos);
     CHECK (normal.sfzText.find ("sample=s1_samp1.wav") != std::string::npos);
 
-    putInput (true);
+    // Its region stays and names a sample that is not there, for the engine to report.
+    putInput (kPastTheData);
     const auto malformed = duskstudio::convertSf2Preset (file (input), 0, file (temp.path() / "malformed"));
     REQUIRE (malformed.ok);
-    CHECK (malformed.sfzText.find ("sample=s0_samp0.wav") == std::string::npos);
+    CHECK (malformed.sfzText.find ("sample=samp0 ") != std::string::npos);
     CHECK (malformed.sfzText.find ("sample=s1_samp1.wav") != std::string::npos);
-    putInput (false);
+    CHECK_FALSE (std::filesystem::exists (temp.path() / "malformed" / "samp0"));
+
+    putInput (0);
+    const auto empty = duskstudio::convertSf2Preset (file (input), 0, file (temp.path() / "empty"));
+    REQUIRE (empty.ok);
+    CHECK (empty.sfzText.find ("samp0") == std::string::npos);
+    CHECK (empty.sfzText.find ("sample=s1_samp1.wav") != std::string::npos);
+    putInput (100);
 
    #if defined (__linux__)
     const auto arm = reinterpret_cast<void (*) (int, const char*)> (dlsym (RTLD_DEFAULT, "dusk_audiofile_arm"));

@@ -1188,6 +1188,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/scenario/cases/gui_timeline_drawing.cpp
     src/ui/scenario/cases/gui_tracks.cpp
     src/ui/MainComponent.cpp
+    src/ui/MissingSoundfontFiles.cpp
     src/ui/ScreenshotCapture.cpp
     src/ui/MultiImportTargetPicker.cpp
     src/ui/MasteringView.cpp

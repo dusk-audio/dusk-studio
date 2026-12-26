@@ -271,12 +271,13 @@ public:
     // How often a sample of the strip's soundfonts could not be read when a note
     // needed it, while the strip was heard (setHeard). Any thread; only goes up.
     std::uint32_t soundfontReadFailures() const noexcept { return multisampleReadFailures.load (std::memory_order_relaxed); }
-    // Starts the count of soundfontFailuresSinceMark over, so that a render is
-    // not blamed for a note played before it. On the audio thread between
-    // blocks, or with the engine detached from it.
-    void markSoundfontFailures() noexcept
+    // The next block is the first of a render: the soundfont starts it from rest,
+    // and soundfontFailuresSinceMark starts over, so that the render is not blamed
+    // for a note played before it. On the audio thread between blocks, or with the
+    // engine detached from it.
+    void startRender() noexcept
     {
-        if (auto* instrument = nativeMultisampleSlot.getInstance()) instrument->forgetUncountedFailedReads();
+        if (auto* instrument = nativeMultisampleSlot.getInstance()) instrument->startRender();
         multisampleFailuresMark.store (soundfontReadFailures(), std::memory_order_relaxed);
     }
     std::uint32_t soundfontFailuresSinceMark() const noexcept
@@ -288,7 +289,7 @@ public:
     void unloadNativeMultisample() noexcept {}
     bool nativeMultisampleReloadFailed() const noexcept { return false; }
     std::uint32_t soundfontReadFailures() const noexcept { return 0; }
-    void markSoundfontFailures() noexcept {}
+    void startRender() noexcept {}
     std::uint32_t soundfontFailuresSinceMark() const noexcept { return 0; }
 #endif
 

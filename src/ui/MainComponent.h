@@ -155,9 +155,11 @@ private:
     void bounceStems (const std::filesystem::path& base, std::vector<RenderDestination> agreed,
                       std::optional<bool> realtime);
     bool toggleFullScreen();
-    // Hardware inserts print dry offline; when the session has any, ask
-    // whether to bounce in realtime instead. launch receives the choice.
-    void askBounceRealtime (std::function<void (bool realtime)> launch);
+    // What every bounce of the session asks before it starts. Soundfonts can miss
+    // files (askAboutMissingSoundfontFiles). Hardware inserts print dry offline;
+    // when the session has any, ask whether to bounce in realtime instead. launch
+    // receives the choice.
+    void askBeforeBounce (std::function<void (bool realtime)> launch);
     void cleanOutUnreferencedFiles();
     // Alerts and answers true when Clean out must not run now.
     bool refuseCleanOut();

@@ -2259,7 +2259,9 @@ When a `.sf2` holds more than one preset (most GM/GS/XG SoundFonts do), a **pres
 
 The loaded file path and the chosen preset are saved with the session. If that preset can no longer be loaded, Dusk Studio reports the problem and falls back to preset 0 so the slot remains playable.
 
-If a soundfont can't be loaded — a corrupt file, or an `.sfz` whose `sample=` files can't be found or read — the editor shows the reason. A failed first load leaves the slot empty; a failed Reload or Browse keeps the last successful file reference and remembers its SF2 preset for Reload or session restore, while Reload and Clear remain available.
+If a soundfont can't be loaded — a corrupt file, or an `.sfz` with none of its `sample=` files to be found or read — the editor shows the reason. A failed first load leaves the slot empty; a failed Reload or Browse keeps the last successful file reference and remembers its SF2 preset for Reload or session restore, while Reload and Clear remain available.
+
+A soundfont that finds only some of its files loads and plays what it has. The editor says how many are missing and names the first of them, for example "(2 files could not be loaded: A4.wav, B4.wav)". Put them back and press **Reload**. In a damaged `.sf2` these are the samples whose data is not in the file, and only an undamaged copy of it brings them back. Before a render that plays the track, Dusk Studio asks whether to go on without them; see *Soundfont files missing* in *Messages*.
 
 \newpage
 
@@ -2600,9 +2602,11 @@ If Dusk Studio crashes or is killed during a render, the temporary file stays be
 
 If a soundfont is still loading, a bounce, mixdown, stem bounce, master export or freeze cannot start: "Wait for soundfont loading to finish, then render again." Wait for the instrument to finish loading and retry; existing output files stay untouched. Soundfonts load only while an audio device is open, so with none open the refusal reads "Soundfonts cannot finish loading with no audio device open. Open Settings → Audio and select a device, then render again."
 
-A sample that cannot be read, such as one on a drive that has been unplugged since its instrument loaded, stops a render that plays it, and the earlier file stays as it was: "A sample of the soundfont on track [N] could not be read. Check that the drive holding its files is connected, then render again." To render without that track, mute it. A track that plays only through muted buses and muted aux returns does not stop a mix either; it does stop a stem bounce, which gives it a stem of its own. A muted track still stops the render when it keys a compressor that is on, on a bus or track that is heard. A freeze stops only for the track it prints and, while that track's compressor is on, the tracks that key it.
+A sample that cannot be read, such as one on a drive that has been unplugged since its instrument loaded, stops a render that plays it, and the earlier file stays as it was: "A sample of the soundfont on track [N] could not be read. Check that the drive holding its files is connected, choose Reload in the soundfont's editor, then render again." So does a note that needs a file its soundfont was loaded without, unless you agreed to render without it; see *Soundfont files missing* in *Messages*. To render without that track, mute it. A track that plays only through muted buses and muted aux returns does not stop a mix either; it does stop a stem bounce, which gives it a stem of its own. A muted track still stops the render when it keys a compressor that is on, on a bus or track that is heard. A freeze stops only for the track it prints and, while that track's compressor is on, the tracks that key it.
 
 While a bounce, mixdown, stem bounce, master export or freeze is rendering, **Save** and **Save As…** do nothing but put "Session not saved: finish or cancel the render first" in the status bar, since saving pauses the audio engine the render is using. While a DP-24/32 import runs they do the same with "Session not saved: finish or cancel the DP import first", since the import writes into the session's audio folder as it was when the import started. **Clean out unreferenced files...** waits for both as well, with "Nothing cleaned out: finish or cancel the render first" or "Nothing cleaned out: finish or cancel the DP import first".
+
+A render starts with no note sounding and every controller at rest, as after **Stop**: a key or pedal you hold on a MIDI keyboard as it begins, a key held in the piano roll, a note that still rings or a wheel you moved since leaves nothing in the file. The articulation you last chose with a soundfont's keyswitch stays chosen, so the file has the one you were hearing. Effects play on through the start of a realtime bounce, so an echo or reverb that still rings then is in the file; let it end first.
 
 One render runs at a time, and it plays the session, so nothing else may move the playhead or change the song under it. Until it ends, **Mixdown**, **Bounce…** and **Bounce stems…** answer with "Mixdown not started: finish or cancel the render first", "Bounce not started: …" or "Stem bounce not started: …", and **Undo** and **Redo** with "Nothing undone: …" or "Nothing redone: …". The transport shortcuts, the mastering player's buttons, the stage buttons, and Play, Stop, Record and locate from a control surface or a MIDI binding do nothing; **F11** still works. Should playback be stopped or moved all the same, an offline render fails with "Playback was stopped or moved during the render", and a realtime bounce that is stopped fails with "Transport stopped during the realtime bounce" or, when the audio device changed, "Audio device changed during the realtime bounce". The earlier file stays as it was.
 
@@ -3184,6 +3188,13 @@ Two variants:
 - **Text**: "These stem files already exist and will be overwritten: [list]. Continue?"
 - **Buttons**: **Overwrite** (destructive, red) / **Cancel**.
 - **Action**: Cancel writes nothing; bounce again under another name to keep the old stems. The question comes back with a longer list when a track armed or renamed from a control surface while it was open adds a stem that is already there, and when a listed file changes.
+
+### Soundfont files missing
+
+- **When**: You start a mixdown, a bounce, a stem bounce or a track freeze, and a soundfont on a track it plays was loaded without some of the files it names, or is offline. A muted track is left out unless its mute is automated. A freeze plays its own track and, while that track's compressor is on, the tracks that key it.
+- **Text**: "Notes that need these files will be silent. To hear them, cancel and put the files back. Then choose Reload in the soundfont's editor, or open the session again for a soundfont that is offline." Then a "Track [N] ([name]): [files]" line for each soundfont, with its first three files and how many more there are, or "the whole soundfont (offline)".
+- **Buttons**: **Render without them** / **Cancel**.
+- **Action**: Cancel, put the files back where the soundfont looks for them and press **Reload** in its editor. Some soundfonts are published without every file they name; choose **Render without them** for those. Dusk Studio asks again only after the soundfont is loaded again, as when the session is reopened. For a soundfont that is offline it asks before every render.
 
 ### Hardware inserts in session
 

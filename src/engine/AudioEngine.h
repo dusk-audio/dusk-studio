@@ -729,8 +729,8 @@ public:
     {
         return rtBounceAborted.load (std::memory_order_acquire);
     }
-    // True once the armed sinks have a block to print. The strips' soundfont
-    // failures are marked (ChannelStrip::markSoundfontFailures) just before it.
+    // True once the armed sinks have a block to print. The strips are told that a
+    // render starts (ChannelStrip::startRender) just before it.
     bool hasRealtimeBounceRolled() const noexcept
     {
         return rtBounceRolled.load (std::memory_order_acquire);
@@ -1603,6 +1603,10 @@ private:
         midischedule::HeldControls controls;
     };
     std::array<LiveMidiHeld, Session::kNumTracks> liveMidiHeld {};
+
+    // Whether a track's instrument has had any MIDI since the last full reset,
+    // the one Stop sends, put it at rest. Same threading as lastLiveMidiRoute.
+    std::array<bool, Session::kNumTracks> instrumentPlayed {};
 
     // Set when a track's MIDI block lost events and went out as a bare reset
     // instead: the next block resets again and chases the timeline's held
