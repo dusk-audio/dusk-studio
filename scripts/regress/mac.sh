@@ -557,10 +557,15 @@ REMOTE
 # DUSK_PLUGINS_PATH would build whatever that checkout holds instead, and a
 # failure would then read as a Dusk Studio regression.
 leg_donor_check() {
+    # A hands-on run configures and builds the app's tree alone.
+    local MAC_TEST_BUILD_DIR="$MAC_TEST_BUILD_DIR"
+    ((HANDS_ON == 0)) || MAC_TEST_BUILD_DIR="$MAC_BUILD_DIR"
     mac_run 120 <<'REMOTE'
 set -euo pipefail
 rc=0
-for dir in "$REGRESS_BUILD" "$REGRESS_TEST_BUILD"; do
+trees=("$REGRESS_BUILD")
+[[ "$REGRESS_TEST_BUILD" == "$REGRESS_BUILD" ]] || trees+=("$REGRESS_TEST_BUILD")
+for dir in "${trees[@]}"; do
     cached="$(sed -n 's/^DUSK_PLUGINS_PATH:[^=]*=//p' "$dir/CMakeCache.txt" | head -1)"
     if [[ -n "$cached" ]]; then
         echo "error: $dir builds the donor from DUSK_PLUGINS_PATH='$cached', not DONOR_REV" >&2
