@@ -807,6 +807,11 @@ void ConsoleView::restoreModalFocus()
         target->grabKeyboardFocus();
 }
 
+bool ConsoleView::keysReachShell() const
+{
+    return editorHider.isOnlyActiveSurface() || NativeChildHost::keysReachShell();
+}
+
 void ConsoleView::later (std::function<void()> work)
 {
     dusk::callAsync ([guard = std::weak_ptr<char> (alive), callback = std::move (work)]

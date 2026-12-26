@@ -148,6 +148,18 @@ std::optional<ScenarioResult> runNativeConsoleEditors (GuiHost& host, ScenarioCo
         steps->push_back ({ 0, [] {}, closed (editor), "Escape did not close " + named (editor) });
     }
 
+    // Escape as it lands in the console's window, which the pointer has not left.
+    for (const auto editor : { EditorRef { EditorKind::channelComp, kStripIndex }, EditorRef { EditorKind::busEq, kBus },
+                               EditorRef { EditorKind::masterTape, 0 } })
+    {
+        steps->push_back ({ 100, [&host, editor] { host.toggleConsoleEditor (editor); }, [&host] { return consoleUp (host); },
+                            "the console did not come back" });
+        steps->push_back ({ 100, [&host, &ctx]
+        { ctx.expect (host.panelInput ("console", "escape"), "the console took no Escape"); },
+                            open (editor), named (editor) + " did not open from the console", {}, kEditorBoundMs });
+        steps->push_back ({ 0, [] {}, closed (editor), "Escape in the console's window did not close " + named (editor) });
+    }
+
     // The insert slot's own click, and a press on the console beside the editor.
     const EditorRef unit { EditorKind::channelUnit, kStripIndex };
     steps->push_back ({ 100, [] {}, [&host] { return host.panelClick ("console", "track.0.insert"); },
@@ -211,10 +223,11 @@ std::optional<ScenarioResult> runNativeConsoleEditors (GuiHost& host, ScenarioCo
    #endif
 }
 
-// An editor opened by a click on the console and dismissed by a press on the
-// console beside it, both with the window system's own pointer, which a native
-// console gets the way the user's press reaches it. Runs only with a driver sending
-// the input, which DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+// An editor opened by a click on the console, dismissed by Escape and by a press on
+// the console beside it, with Space reaching the transport under it, all with the window
+// system's own pointer and keyboard. The pointer rests on the console after the opening
+// click, so the keys land there. Runs only with a driver sending the input, which
+// DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
 std::optional<ScenarioResult> runNativeConsoleEditorRealInput (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -238,7 +251,7 @@ std::optional<ScenarioResult> runNativeConsoleEditorRealInput (GuiHost& host, Sc
     goFullScreen (host);
 
     static constexpr int kBoundMs = 30000;
-    const EditorRef unit { EditorKind::channelUnit, kStripIndex };
+    const EditorRef unit { EditorKind::channelUnit, kStripIndex }, tape { EditorKind::masterTape, 0 };
     const auto at = [&host] (std::string control) { return [&host, control] { return host.consoleControlPoint (control); }; };
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host) && consoleUp (host); },
@@ -258,6 +271,22 @@ std::optional<ScenarioResult> runNativeConsoleEditorRealInput (GuiHost& host, Sc
         ctx.expect (host.panelShown ("console") == 1, "the console stepped aside for the unit's editor");
         ctx.expect (host.consoleCover() >= kEditorDim - 1.0e-3f, "the console did not dim under the unit's editor");
     } });
+    const auto pushEscape = [&] (EditorRef editor)
+    {
+        pushRealInput (ctx, *steps, "key", {}, "Escape",
+                       [&host, editor] { return ! host.consoleEditorOpen (editor) && consoleUp (host); }, kBoundMs);
+    };
+    pushEscape (unit);
+    pushRealInput (ctx, *steps, "click", at ("master.tape.editor"), "the master's TAPE label",
+                   [&host, tape] { return host.consoleEditorOpen (tape); }, kBoundMs);
+    auto& engine = ctx.engine();
+    ctx.cleanup ([&engine] { engine.stop(); });
+    const auto playing = [&engine] { return engine.getTransport().isPlaying(); };
+    pushRealInput (ctx, *steps, "key", {}, "space", playing, kBoundMs);
+    pushRealInput (ctx, *steps, "key", {}, "space", [playing] { return ! playing(); }, kBoundMs);
+    pushEscape (tape);
+    pushRealInput (ctx, *steps, "click", at ("track.0.insert"), "the insert slot on track 1 again",
+                   [&host, unit] { return host.consoleEditorOpen (unit); }, kBoundMs);
     pushRealInput (ctx, *steps, "click", at ("bus:3"), "bus 4 on the console, beside the editor",
                    [&host, unit] { return ! host.consoleEditorOpen (unit) && host.panelShown ("console") == 1; }, kBoundMs);
     steps->push_back ({ 300, [&host, &ctx]
