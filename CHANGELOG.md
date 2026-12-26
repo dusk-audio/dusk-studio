@@ -417,6 +417,8 @@ canonical source.
   names the track, and an alert names the file. An offline render waits for a
   slow plug-in instead of bypassing it, and no render starts while a plug-in is
   still loading.
+- **A failed render's reason was cut off.** The bounce, freeze and master export
+  dialogs showed one line of it. All of it shows now, where the bar was.
 - **Clearing a soundfont could freeze the window.** With a sample still being
   read from a drive that had stopped answering, Clear and unload waited for
   it. They no longer do.

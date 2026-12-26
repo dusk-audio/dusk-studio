@@ -115,7 +115,7 @@ BounceDialog::BounceDialog (AudioEngine& e,
     if (! started)
     {
         finished = true;
-        succeeded = false;
+        failed = true;
         const auto reason = bounceEngine->getLastError();
         statusLabel.setText (reason.empty() ? std::string ("Could not start bounce (already in progress?)")
                                             : reason,
@@ -163,14 +163,15 @@ void BounceDialog::resized()
     auto area = getLocalBounds().reduced (16);
     titleLabel.setBounds (area.removeFromTop (24));
     area.removeFromTop (4);
-    statusLabel.setBounds (area.removeFromTop (20));
+    // Why a bounce failed takes a sentence or two, and the bar's room.
+    statusLabel.setBounds (area.removeFromTop (failed ? 56 : 20));
     if (hwWarnLabel.isVisible())
     {
         area.removeFromTop (2);
         hwWarnLabel.setBounds (area.removeFromTop (18));
     }
     area.removeFromTop (12);
-    progressBar.setBounds (area.removeFromTop (24));
+    progressBar.setBounds (area.removeFromTop (failed ? 0 : 24));
     area.removeFromTop (16);
 
     auto buttons = area.removeFromBottom (30);
@@ -253,6 +254,8 @@ void BounceDialog::finalizeIfStopped()
     {
         titleLabel.setText ("Bounce failed", juce::dontSendNotification);
         statusLabel.setText (err, juce::dontSendNotification);
+        failed = true;
+        resized();
         std::fprintf (stderr, "[Dusk Studio/bounce] failed: %s\n", err.c_str());
     }
 

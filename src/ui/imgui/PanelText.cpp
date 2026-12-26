@@ -4,7 +4,9 @@
 
 #include <DearImGui/imgui_internal.h>
 
+#include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <vector>
 
 namespace duskstudio::imgui
@@ -33,6 +35,31 @@ float widthOf (ImFont* font, float size, std::string_view text)
 {
     if (text.empty()) return 0.0f;
     return font->CalcTextSizeA (size, FLT_MAX, 0.0f, text.data(), text.data() + text.size()).x;
+}
+
+// The lines Dear ImGui's own wrapping breaks a text into.
+std::vector<dusk::text::LineRange> wrappedLines (const std::string& text, ImFont* font, float size, float wrapWidth)
+{
+    std::vector<dusk::text::LineRange> lines;
+    const char* const begin = text.c_str();
+    const char* const end = begin + text.size();
+    const float scale = size / font->FontSize;
+    for (const char* paragraph = begin;;)
+    {
+        const char* paragraphEnd = paragraph;
+        while (paragraphEnd < end && *paragraphEnd != '\n') ++paragraphEnd;
+        const char* line = paragraph;
+        do
+        {
+            const char* lineEnd = font->CalcWordWrapPositionA (scale, line, paragraphEnd, wrapWidth);
+            while (lineEnd < paragraphEnd && (static_cast<unsigned char> (*lineEnd) & 0xc0) == 0x80) ++lineEnd;
+            lines.push_back ({ static_cast<std::size_t> (line - begin), static_cast<std::size_t> (lineEnd - begin) });
+            line = lineEnd;
+            while (line < paragraphEnd && (*line == ' ' || *line == '\t')) ++line;
+        } while (line < paragraphEnd);
+        if (paragraphEnd == end) return lines;
+        paragraph = paragraphEnd + 1;
+    }
 }
 } // namespace
 
@@ -115,29 +142,8 @@ std::string panelTextWrapped (std::string_view utf8, ImFont* font, float size, f
         return text;
     }
     text = dusk::text::shapeArabic (text);
-    // The same breaks Dear ImGui's own wrapping makes, found in typing order so each
-    // line holds the words that come next in reading order.
-    std::vector<dusk::text::LineRange> lines;
-    const char* const begin = text.c_str();
-    const char* const end = begin + text.size();
-    const float scale = size / font->FontSize;
-    for (const char* paragraph = begin;;)
-    {
-        const char* paragraphEnd = paragraph;
-        while (paragraphEnd < end && *paragraphEnd != '\n') ++paragraphEnd;
-        const char* line = paragraph;
-        do
-        {
-            const char* lineEnd = font->CalcWordWrapPositionA (scale, line, paragraphEnd, wrapWidth);
-            while (lineEnd < paragraphEnd && (static_cast<unsigned char> (*lineEnd) & 0xc0) == 0x80) ++lineEnd;
-            lines.push_back ({ static_cast<std::size_t> (line - begin), static_cast<std::size_t> (lineEnd - begin) });
-            line = lineEnd;
-            while (line < paragraphEnd && (*line == ' ' || *line == '\t')) ++line;
-        } while (line < paragraphEnd);
-        if (paragraphEnd == end) break;
-        paragraph = paragraphEnd + 1;
-    }
-    text = dusk::text::visualOrder (text, lines);
+    // Broken in typing order, so each line holds the words that come next in reading order.
+    text = dusk::text::visualOrder (text, wrappedLines (text, font, size, wrapWidth));
     requestPanelGlyphs (text);
     return text;
 }
@@ -146,6 +152,21 @@ std::string panelTextWrapped (std::string_view utf8)
 {
     return panelTextWrapped (utf8, ImGui::GetFont(), ImGui::GetFontSize(),
                              ImGui::CalcWrapWidthForPos (ImGui::GetCursorScreenPos(), 0.0f));
+}
+
+std::string drawPanelTextWrapped (ImDrawList& drawList, ImFont* font, float size, ImVec2 topLeft,
+                                  ImVec2 bottomRight, ImU32 colour, std::string_view utf8)
+{
+    const float width = bottomRight.x - topLeft.x;
+    const ImVec2 at (std::round (topLeft.x), std::round (topLeft.y));
+    auto text = panelTextWrapped (utf8, font, size, width);
+    // A line has room while its letters do, whatever hangs below them.
+    const auto room = static_cast<std::size_t> (std::max (0.0f, (bottomRight.y - at.y) / size + 0.25f));
+    if (const auto lines = wrappedLines (text, font, size, width); lines.size() > room)
+        text.resize (room > 0 ? lines[room - 1].end : 0);
+    const ImVec4 clip (topLeft.x, topLeft.y, bottomRight.x, bottomRight.y);
+    drawList.AddText (font, size, at, colour, text.c_str(), nullptr, width, &clip);
+    return text;
 }
 
 std::string displayText (std::string_view utf8)

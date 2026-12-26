@@ -92,6 +92,7 @@ bool MasterExport::open (Session& session, AudioEngine& engine, const RenderDest
     if (! worker->startMasterExport (destination, spec.sampleRate, 1024, 5.0, spec.format, spec.mp3Kbps, spec.wavBitDepth))
     {
         state.finished = true;
+        state.failed = true;
         state.title = "Bounce failed";
         state.status = worker->getLastError();
         if (state.status.empty()) state.status = "Could not start bounce (already in progress?)";
@@ -150,6 +151,7 @@ void MasterExport::timerCallback()
             }
             else
             {
+                state.failed = ! cancelled;
                 state.title = cancelled ? "Bounce cancelled" : "Bounce failed";
                 state.status = cancelled ? "No file was written." : error;
                 state.statusTip.clear();

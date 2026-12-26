@@ -190,24 +190,25 @@ bool Retired::stopping() const
     return ! kept.empty();
 }
 
-Layout layout()
+Layout layout (bool failed)
 {
     Layout laid;
     laid.width = 440;
     laid.height = 150;
     laid.title = { 16, 16, 408, 24 };
-    laid.status = { 16, 44, 408, 20 };
-    laid.bar = { 16, 76, 408, 24 };
+    laid.status = { 16, 44, 408, failed ? 56 : 20 };
+    if (! failed) laid.bar = { 16, 76, 408, 24 };
     laid.button = { 334, 104, 90, 30 };
     return laid;
 }
 
 std::optional<Rect> controlNamed (const Controller& controller, const std::string& name)
 {
-    const auto laid = layout();
+    const bool failed = controller.phase() == Phase::failed;
+    const auto laid = layout (failed);
     if (name == "title") return laid.title;
     if (name == "status") return laid.status;
-    if (name == "bar") return laid.bar;
+    if (name == "bar" && ! failed) return laid.bar;
     if ((name == "cancel" && ! controller.finished()) || (name == "close" && controller.finished()))
         return laid.button;
     return std::nullopt;
