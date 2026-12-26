@@ -1,8 +1,8 @@
 // Native LV2 state revisions and Save-time capture of queued patch messages,
-// driven through the state-probe fixture: a plug-in whose saved level changes
-// only when run() receives a patch:Set.
+// driven through the state-probe fixture.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "engine/hosting/InsertAdapter.h"
@@ -19,6 +19,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -87,6 +88,16 @@ struct Lv2Probe
             lv2_atom_forge_int (&forge, what);
         });
     }
+    void sendPreset (char digit, std::size_t bytes = 2119, const char* key = "parameters")
+    {
+        std::vector<std::uint8_t> message (bytes, 'x');
+        const LV2_Atom atom { (std::uint32_t) (bytes - sizeof (LV2_Atom)), urid (presetType) };
+        std::memcpy (message.data(), &atom, sizeof (atom));
+        std::memcpy (message.data() + sizeof (atom), key, std::strlen (key) + 1);
+        message[bytes - 2] = (std::uint8_t) digit;
+        message.back() = 0;
+        send (message);
+    }
     void send (const std::vector<std::uint8_t>& atom)
     {
         instance.forwardUiAtomEvent (atom.data(), (std::uint32_t) atom.size());
@@ -97,6 +108,7 @@ struct Lv2Probe
     duskstudio::hosting::InsertAdapter adapter;
     std::string error;
     LV2_URID_Map* map = nullptr;
+    const char* presetType = "urn:daf:KeyValueState";
     std::uint32_t levelId = 0;
     std::array<float, kFrames> left {}, right {};
 };
@@ -265,6 +277,58 @@ TEST_CASE ("Lv2Instance flushes queued patch messages into the state Save captur
         REQUIRE (probe.instance.flushPendingWrites());
         CHECK (probe.revision() == before);
     }
+}
+
+TEST_CASE ("LV2 editor presets reach the worker and survive an immediate save",
+           "[lv2][instance][state][regression]")
+{
+    // DAF editors and the DPF ones it descends from send the same message under their own names.
+    const auto [presetType, opening] = GENERATE (table<const char*, const char*> (
+        { { "urn:daf:KeyValueState", "__daf_ui_data__" }, { "urn:distrho:KeyValueState", "__dpf_ui_data__" } }));
+    CAPTURE (presetType);
+    Lv2Probe probe;
+    probe.presetType = presetType;
+    probe.instance.setControlPortValueFromUi (Probe::kGainPort, 0.1f);
+    probe.process();
+    probe.instance.drainPatchFeedback();
+    const auto before = probe.revision();
+    probe.sendPreset ('0', 32, opening);
+    CHECK (probe.revision() == before);
+    probe.sendPreset ('7');
+    CHECK (probe.revision() > before);
+    float expected = 0.7f;
+    bool restarted = false;
+    SECTION ("save before the first audio block") {}
+    SECTION ("save just after a live block") { probe.process(); }
+    SECTION ("restart for rendering before any live block")
+    {
+        REQUIRE (probe.instance.reactivate (96000.0, kFrames, probe.error));
+        restarted = true;
+    }
+    SECTION ("a burst exceeds the control port and the worker ring")
+    {
+        probe.sendPreset ('3', 40000);
+        probe.sendPreset ('8', 40000);
+        expected = 0.8f;
+    }
+    SECTION ("play a burst across multiple blocks")
+    {
+        probe.sendPreset ('3', 40000);
+        probe.sendPreset ('8', 40000);
+        probe.process();
+        probe.process();
+        expected = 0.8f;
+    }
+    if (! restarted)
+        REQUIRE (probe.instance.flushPendingWrites());
+    std::vector<std::uint8_t> saved;
+    REQUIRE (probe.instance.saveState (saved));
+    CHECK_THAT (restoredLevel (saved), WithinAbs (expected, 1e-7));
+    Lv2Probe reopened;
+    REQUIRE (reopened.instance.loadState (saved));
+    double gain = 0;
+    REQUIRE (reopened.instance.getParamValue (Probe::kGainPort, gain));
+    CHECK_THAT (gain, WithinAbs (expected, 1e-7));
 }
 
 TEST_CASE ("NativeLv2Slot flushes bindings and bypassed edits before a capture",

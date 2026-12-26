@@ -1,11 +1,12 @@
 #include "Lv2Instance.h"
 #include "Lv2Bundle.h"
+#include "Lv2ControlChange.h"
 #include "Lv2StatePaths.h"
 #include "Lv2UridMap.h"
 #include "Lv2Worker.h"
 #include "../hosting/MidiFit.h"
-#include "../hosting/SpscRing.h"
 #include "../../foundation/Fs.h"
+#include "../../foundation/SpscIndexFifo.h"
 
 #include <lilv/lilv.h>
 #include <lv2/core/lv2.h>
@@ -33,6 +34,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <new>
 #include <set>
 #include <string>
 #include <string_view>
@@ -45,7 +47,9 @@ namespace duskstudio::lv2
 {
 namespace
 {
-constexpr size_t kControlInBytes = 64 * 1024;
+// Leave room for the sequence, transport position and stop/reset MIDI even
+// when the editor sends the largest single message the worker can accept.
+constexpr size_t kControlInBytes = Lv2Worker::kRingBytes + 4096;
 
 // Bit for bit, so a write repeating the stored value is no edit.
 bool sameValue (float a, float b) noexcept { return std::memcmp (&a, &b, sizeof a) == 0; }
@@ -145,6 +149,8 @@ struct Lv2Instance::Impl
     LV2_Feature    unmapFeatureStruct   {};
     LV2_Feature    optionsFeatureStruct {};
     LV2_Feature    boundedFeatureStruct {};
+    ControlChangeRequest controlChange { this, &requestControlChange };
+    LV2_Feature controlChangeFeature { ControlChangeRequest::kUri, &controlChange };
     std::vector<const LV2_Feature*> features;
 
     // Backing storage for the options feature. The plugin and its UI both keep
@@ -200,6 +206,8 @@ struct Lv2Instance::Impl
         uridPatchCopy     = mapUri (this, LV2_PATCH__Copy);
         uridPatchMove     = mapUri (this, LV2_PATCH__Move);
         uridStateChanged  = mapUri (this, LV2_STATE__StateChanged);
+        uridDafState      = mapUri (this, "urn:daf:KeyValueState");
+        uridDpfState      = mapUri (this, "urn:distrho:KeyValueState");
         uridPatchBody     = mapUri (this, LV2_PATCH__body);
         uridSequence      = mapUri (this, LV2_ATOM__Sequence);
         uridFloatType     = mapUri (this, LV2_ATOM__Float);
@@ -222,7 +230,7 @@ struct Lv2Instance::Impl
              uridPatchPut = 0, uridPatchBody = 0, uridSequence = 0, uridFloatType = 0,
              uridUridType = 0;
     LV2_URID uridPatchPatch = 0, uridPatchDelete = 0, uridPatchCopy = 0, uridPatchMove = 0,
-             uridStateChanged = 0;
+             uridStateChanged = 0, uridDafState = 0, uridDpfState = 0;
     LV2_URID uridTimePosition = 0, uridTimeFrame = 0, uridTimeSpeed = 0,
              uridTimeBeat = 0, uridTimeBar = 0, uridTimeBarBeat = 0,
              uridTimeBeatUnit = 0, uridTimeBeatsPerBar = 0, uridTimeBeatsPerMinute = 0,
@@ -340,7 +348,7 @@ struct Lv2Instance::Impl
         optSampleRate = (float) sr;
         features = { &mapFeatureStruct, &unmapFeatureStruct,
                      &optionsFeatureStruct, &boundedFeatureStruct,
-                     worker.scheduleFeature(), nullptr };
+                     worker.scheduleFeature(), &controlChangeFeature, nullptr };
     }
 
     // lv2core's isLive, inPlaceBroken and hardRTCapable are properties, not
@@ -419,11 +427,30 @@ struct Lv2Instance::Impl
     // channels each block. Inputs share the silence, outputs share the sink.
     std::vector<float> audioSilence, audioSink;
 
-    // UI -> audio-thread control-port writes. The UI must not store into portValues
-    // directly (run() reads it concurrently); writes stage here and processBlock
-    // drains them before run().
-    struct PortWrite { uint32_t idx; float value; };
-    hosting::SpscRing<PortWrite, 256> writeRing;
+    // Both the UI and a plug-in recalling a preset can change the value a
+    // capture must see, even when a bypassed slot gets no more audio blocks.
+    std::vector<std::atomic<float>> controlTargets;
+    std::atomic<bool> controlsPending { false };
+
+    static ControlChangeRequest::Status requestControlChange (void* handle, uint32_t port, float value) noexcept
+    {
+        auto& self = *static_cast<Impl*> (handle);
+        if (port >= self.controlTargets.size() || ! self.inputControlPorts[port])
+            return ControlChangeRequest::invalidPort;
+        double requested = value;
+        if (! self.normalizeRestoredControlValue (port, requested))
+            return ControlChangeRequest::declined;
+        // Decline a request for an input the user moved during this run.
+        float current = self.portValues[port];
+        if (! self.controlTargets[port].compare_exchange_strong (current, (float) requested))
+            return ControlChangeRequest::declined;
+        if (! sameValue (current, (float) requested))
+        {
+            self.controlsPending.store (true, std::memory_order_release);
+            self.markStateChanged();
+        }
+        return ControlChangeRequest::success;
+    }
 
     // Input control ports + patch:writable float properties as a parameter
     // surface (MIDI bindings / MIDI Learn). Patch-property ids carry the high
@@ -439,13 +466,31 @@ struct Lv2Instance::Impl
         return -1;
     }
 
-    // patch:Set atoms staged UI/host-side, injected into the control atom input
-    // at the top of the next process block. 128 bytes covers a patch:Set with a
-    // float payload several times over; larger UI atoms are dropped (only the
-    // instance-access shortcut loses nothing - see forwardUiAtomEvent).
-    // changesState marks one whose queueing counted as a state change.
-    struct AtomBlob { uint32_t size = 0; uint8_t data[128]; bool changesState = false; };
-    hosting::SpscRing<AtomBlob, 64> atomRing;
+    // Only the message thread grows or reuses a slot's storage. The audio
+    // thread leaves an event at the front until it fits, in submission order.
+    struct QueuedAtom { std::vector<uint8_t> data; bool changesState = false; };
+    std::array<QueuedAtom, 256> atoms;
+    dusk::SpscIndexFifo atomRing { (int) atoms.size() };
+    bool presetDelivered = false;
+
+    // How the editor of a DAF or DPF plug-in sends a state, a whole preset for one:
+    // the key and the value, each with its terminator.
+    bool isKeyValueState (LV2_URID type) const noexcept { return type == uridDafState || type == uridDpfState; }
+
+    bool queueAtom (const void* data, uint32_t size, bool changesState) noexcept
+    {
+        if (size == 0 || size > Lv2Worker::kRingBytes - sizeof (uint32_t)) return false;
+        int at, count, second, rest;
+        atomRing.prepareToWrite (1, at, count, second, rest);
+        if (count == 0) return false;
+        auto& slot = atoms[(size_t) at];
+        const auto* bytes = static_cast<const uint8_t*> (data);
+        try { slot.data.assign (bytes, bytes + size); }
+        catch (const std::bad_alloc&) { return false; }
+        slot.changesState = changesState;
+        atomRing.finishedWrite (1);
+        return true;
+    }
 
     uint32_t forgePatchSet (LV2_URID property, float value,
                             uint8_t* data, size_t capacity) noexcept
@@ -645,11 +690,10 @@ struct Lv2Instance::Impl
 
     void applyQueuedPortWrites() noexcept
     {
-        writeRing.drain ([this] (const PortWrite& pw)
-        {
-            if ((size_t) pw.idx < portValues.size())
-                portValues[(size_t) pw.idx] = pw.value;
-        });
+        if (! controlsPending.exchange (false, std::memory_order_acquire)) return;
+        for (const auto idx : controlPorts)
+            if (inputControlPorts[idx])
+                portValues[idx] = controlTargets[idx].load (std::memory_order_relaxed);
     }
 
     void resetAtomInputs() noexcept
@@ -666,22 +710,21 @@ struct Lv2Instance::Impl
 
     std::vector<uint8_t>& controlInBuffer() noexcept { return atomBuffers[(size_t) controlAtomInPos]; }
 
-    // Appends one event to the control input sequence, or drops it when it
-    // would end past `limit` bytes into the buffer.
-    void appendControlEvent (int64_t frames, uint32_t type, const uint8_t* data,
+    bool appendControlEvent (int64_t frames, uint32_t type, const uint8_t* data,
                              uint32_t size, size_t limit) noexcept
     {
         auto& buf = controlInBuffer();
         auto* seq = reinterpret_cast<LV2_Atom_Sequence*> (buf.data());
         const uint32_t padded = lv2_atom_pad_size ((uint32_t) sizeof (LV2_Atom_Event) + size);
         const uint32_t used   = (uint32_t) sizeof (LV2_Atom) + seq->atom.size;
-        if (used + padded > limit) return;
+        if (used + padded > limit) return false;
         auto* ev = reinterpret_cast<LV2_Atom_Event*> (buf.data() + used);
         ev->time.frames = frames;
         ev->body.size   = size;
         ev->body.type   = type;
         std::memcpy (ev + 1, data, size);
         seq->atom.size += padded;
+        return true;
     }
 
     struct DeliveredAtoms { bool changesState = false, requestsValues = false; };
@@ -692,16 +735,27 @@ struct Lv2Instance::Impl
     {
         DeliveredAtoms delivered;
         const size_t limit = controlInBuffer().size() - reserved;
-        atomRing.drain ([&] (const AtomBlob& blob)
+        size_t workerRoom = worker.requestSpace();
+        int at, count, second, rest;
+        atomRing.prepareToRead ((int) atoms.size(), at, count, second, rest);
+        int consumed = 0;
+        for (; consumed < count + rest; ++consumed)
         {
-            // blob is a full atom (header + body); re-emit as header + payload.
-            const auto* atom = reinterpret_cast<const LV2_Atom*> (blob.data);
+            const auto& blob = atoms[(size_t) (consumed < count ? at + consumed : second + consumed - count)];
+            const auto* atom = reinterpret_cast<const LV2_Atom*> (blob.data.data());
+            const size_t request = sizeof (uint32_t) + blob.data.size();
+            if (request > workerRoom || ! appendControlEvent (0, atom->type, blob.data.data() + sizeof (LV2_Atom),
+                                                              atom->size, limit))
+                break;
+            workerRoom -= request;
+            if (isKeyValueState (atom->type) && blob.changesState)
+                presetDelivered = true;
             delivered.changesState = delivered.changesState || blob.changesState;
             delivered.requestsValues = delivered.requestsValues
                 || (atom->type == uridObject
                     && reinterpret_cast<const LV2_Atom_Object*> (atom)->body.otype == uridPatchGet);
-            appendControlEvent (0, atom->type, blob.data + sizeof (LV2_Atom), atom->size, limit);
-        });
+        }
+        if (consumed != 0) atomRing.finishedRead (consumed);
         return delivered;
     }
 
@@ -744,13 +798,6 @@ struct Lv2Instance::Impl
     // Last host/UI-written value per patch property (message thread) - the
     // read-back source until patch:Put parsing exists.
     std::unordered_map<LV2_URID, float> patchShadow;
-
-    // Message-thread shadow of the UI writes. A bypassed slot never runs
-    // processBlock, so the ring may never drain - state saves and reactivate read
-    // UI-touched ports from here instead of waiting on a drain that may not come.
-    // Audio thread never touches these.
-    std::vector<float>   uiShadow;
-    std::vector<uint8_t> uiDirty;
 
     // Persistent per-port float storage; control ports are connected to these once
     // and hold their (default) value across blocks. Sized to the port count.
@@ -846,10 +893,8 @@ struct Lv2Instance::Impl
         { *size = 0; *type = 0; return nullptr; }
         *size = sizeof (float);
         *type = self->uridFloat;
-        // UI writes staged while the slot never ran (bypassed) live in the shadow;
-        // portValues would still hold the pre-tweak value.
-        if ((size_t) idx < self->uiDirty.size() && self->uiDirty[(size_t) idx] != 0)
-            return &self->uiShadow[(size_t) idx];
+        if (self->inputControlPorts[(size_t) idx])
+            self->portValues[(size_t) idx] = self->controlTargets[(size_t) idx].load();
         return &self->portValues[(size_t) idx];
     }
 
@@ -872,12 +917,8 @@ struct Lv2Instance::Impl
         const auto restoredValue = (float) v;
         if (! std::isfinite (restoredValue)) return;
         self->portValues[(size_t) idx] = restoredValue;
-        // A restore supersedes any staged UI value for this port.
-        if ((size_t) idx < self->uiDirty.size())
-        {
-            self->uiShadow[(size_t) idx] = restoredValue;
-            self->uiDirty [(size_t) idx] = 0;
-        }
+        if (self->inputControlPorts[(size_t) idx])
+            self->controlTargets[(size_t) idx].store (restoredValue);
     }
 };
 
@@ -912,8 +953,7 @@ bool Lv2Instance::create (const Lv2Bundle& bundle, const std::string& uri, std::
     impl->portIndexBySymbol.clear();
     impl->controlRestoreInfo.assign ((size_t) numPorts, {});
     impl->inputControlPorts.assign ((size_t) numPorts, 0);
-    impl->uiShadow.clear();
-    impl->uiDirty.clear();
+    impl->controlTargets.clear();
     impl->latencyPortIndex = -1;
 
     for (uint32_t i = 0; i < numPorts; ++i)
@@ -1215,19 +1255,21 @@ bool Lv2Instance::activate (double sampleRate, int maxBlockFrames, std::string& 
 
     const uint32_t numPorts = lilv_plugin_get_num_ports (impl->plugin);
 
-    // Control ports: connect each to a persistent float initialised to its default.
-    // The UI shadow survives a reactivate of the same plugin (same port count) so
-    // staged-but-undrained writes aren't lost across a rate change.
-    if (impl->uiShadow.size() != (size_t) numPorts)
-    {
-        impl->uiShadow.assign ((size_t) numPorts, 0.0f);
-        impl->uiDirty .assign ((size_t) numPorts, 0);
-    }
+    const bool firstActivation = impl->controlTargets.size() != numPorts;
+    if (firstActivation)
+        impl->controlTargets = std::vector<std::atomic<float>> (numPorts);
     impl->portValues.assign ((size_t) numPorts, 0.0f);
     lilv_plugin_get_port_ranges_float (impl->plugin, nullptr, nullptr, impl->portValues.data());
     for (uint32_t idx : impl->controlPorts)
     {
         if (std::isnan (impl->portValues[idx])) impl->portValues[idx] = 0.0f;
+        if (impl->inputControlPorts[idx])
+        {
+            if (firstActivation)
+                impl->controlTargets[idx].store (impl->portValues[idx]);
+            else
+                impl->portValues[idx] = impl->controlTargets[idx].load();
+        }
         lilv_instance_connect_port (impl->instance, idx, &impl->portValues[(size_t) idx]);
     }
 
@@ -1315,11 +1357,16 @@ bool Lv2Instance::reactivate (double sampleRate, int maxBlockFrames, std::string
     // LV2 fixes the sample rate at instantiate, so a rate/block change means a
     // fresh instance. Carry the state blob across when the plugin can serialize
     // (control ports + state:interface); fall back to the raw port values when it
-    // can't. The blob already reflects staged UI writes via getPortValue's shadow.
+    // can't. Deliver queued editor changes before the first rendered block.
     std::vector<uint8_t> blob;
     const bool carriedRestoreFailure = impl->stateRestoreFailed;
     // Work the plugin queued just before the restart (a state change from its
     // UI, say) has to land before the snapshot, or the new instance never sees it.
+    if (impl->active && ! flushPendingWrites())
+    {
+        errorOut = "LV2 editor changes could not be applied before reactivation";
+        return false;
+    }
     impl->worker.finishQueuedWork();
     saveStateBlobOnly (blob);
     const std::vector<float> saved = impl->portValues;
@@ -1344,10 +1391,6 @@ bool Lv2Instance::reactivate (double sampleRate, int maxBlockFrames, std::string
     {
         for (uint32_t idx : impl->controlPorts)
             impl->portValues[(size_t) idx] = saved[(size_t) idx];
-        // Staged-but-undrained UI writes supersede the raw carry.
-        for (uint32_t idx : impl->controlPorts)
-            if ((size_t) idx < impl->uiDirty.size() && impl->uiDirty[(size_t) idx] != 0)
-                impl->portValues[(size_t) idx] = impl->uiShadow[(size_t) idx];
     }
     if (carriedRestoreFailure)
     {
@@ -1760,22 +1803,14 @@ void Lv2Instance::stopHelperThreads() noexcept { impl->worker.stop(); }
 void Lv2Instance::setControlPortValue (uint32_t portIndex, float value) noexcept
 {
     const auto idx = (size_t) portIndex;
-    if (idx >= impl->uiShadow.size() || idx >= impl->portValues.size()
+    if (idx >= impl->controlTargets.size()
         || idx >= impl->inputControlPorts.size() || impl->inputControlPorts[idx] == 0)
         return;
-    // The value a capture reads now; a UI echoing it back changes nothing.
-    const float captured = impl->uiDirty[idx] != 0 ? impl->uiShadow[idx] : impl->portValues[idx];
-    // Shadow first: saves/reactivate read the latest UI value from here even when
-    // the audio thread never drains the ring (bypassed slot), and a ring overflow
-    // can only delay the RT application, never lose the value for persistence.
-    impl->uiShadow[idx] = value;
-    impl->uiDirty [idx] = 1;
-
-    // Stage into the SPSC ring - the audio thread owns portValues (run() reads
-    // it concurrently) and applies these at the top of its next processBlock.
-    impl->writeRing.push ({ portIndex, value });   // full => drop (pathological flood only)
-    if (! sameValue (captured, value))
+    if (! sameValue (impl->controlTargets[idx].exchange (value), value))
+    {
+        impl->controlsPending.store (true, std::memory_order_release);
         impl->markStateChanged();
+    }
 }
 
 void Lv2Instance::setControlPortValueFromUi (uint32_t portIndex, float value) noexcept
@@ -1806,15 +1841,8 @@ bool Lv2Instance::getParamValue (uint32_t paramId, double& out) const
         return true;
     }
     const uint32_t portIndex = paramId;
-    // A staged UI/host write the audio thread hasn't drained yet (bypassed
-    // slot) lives in the shadow; portValues still holds the older value.
-    if ((size_t) portIndex < impl->uiDirty.size()
-        && impl->uiDirty[(size_t) portIndex] != 0)
-        out = (double) impl->uiShadow[(size_t) portIndex];
-    else if ((size_t) portIndex < impl->portValues.size())
-        out = (double) impl->portValues[(size_t) portIndex];
-    else
-        return false;
+    if (portIndex >= impl->controlTargets.size()) return false;
+    out = (double) impl->controlTargets[portIndex].load();
     return true;
 }
 
@@ -1831,15 +1859,15 @@ void Lv2Instance::setParamValue (uint32_t paramId, double value) noexcept
     }
 
     const LV2_URID propUrid = paramId & ~Impl::kPatchIdFlag;
-    Impl::AtomBlob blob;
-    blob.size = impl->forgePatchSet (propUrid, v, blob.data, sizeof (blob.data));
+    alignas (8) uint8_t data[128] {};
+    const auto size = impl->forgePatchSet (propUrid, v, data, sizeof (data));
     auto& known = impl->patchShadow[propUrid];
-    blob.changesState = ! sameValue (known, v);
+    const bool changesState = ! sameValue (known, v);
     // A dropped write never reaches the plug-in, so the read-back keeps its value.
-    if (blob.size == 0 || ! impl->atomRing.push (blob))   // full => drop (pathological flood only)
+    if (! impl->queueAtom (data, size, changesState))
         return;
     known = v;
-    if (blob.changesState)
+    if (changesState)
         impl->markStateChanged();
 }
 
@@ -1926,9 +1954,9 @@ void Lv2Instance::requestPatchParameterValuesForUi() noexcept
                       [] (const ParamInfo& param) { return param.isPatchProperty; }))
         return;
 
-    Impl::AtomBlob blob;
-    blob.size = impl->forgePatchGet (blob.data, sizeof (blob.data));
-    if (blob.size != 0 && ! impl->atomRing.push (blob))
+    alignas (8) uint8_t data[128] {};
+    const auto size = impl->forgePatchGet (data, sizeof (data));
+    if (size != 0 && ! impl->queueAtom (data, size, false))
     {
         impl->patchGetQueueFailures.fetch_add (1, std::memory_order_relaxed);
         impl->patchRefreshPending.store (true, std::memory_order_release);
@@ -1941,12 +1969,19 @@ void Lv2Instance::forwardUiAtomEvent (const void* atomData, uint32_t sizeBytes) 
     const auto* atom = static_cast<const LV2_Atom*> (atomData);
     if (sizeof (LV2_Atom) + atom->size != sizeBytes) return;
 
-    // patch:Set -> stamp MIDI Learn's last-touched + the read-back shadow. Any
-    // patch edit counts as a state change, except a float the shadow already
-    // holds; requests and the editor's own messages do not.
     bool changesState = false;
-    if (atom->type == impl->uridObject)
+    if (impl->isKeyValueState (atom->type))
     {
+        const std::string_view body (static_cast<const char*> (atomData) + sizeof (LV2_Atom), atom->size);
+        const auto separator = body.find ('\0');
+        if (separator == std::string_view::npos || separator + 1 >= body.size() || body.back() != '\0') return;
+        // An editor that opens asks for the current values over the same port.
+        const auto key = body.substr (0, separator);
+        changesState = key != "__daf_ui_data__" && key != "__dpf_ui_data__";
+    }
+    else if (atom->type == impl->uridObject)
+    {
+        if (sizeBytes < sizeof (LV2_Atom_Object)) return;
         const auto* obj = reinterpret_cast<const LV2_Atom_Object*> (atom);
         changesState = impl->isPatchEdit (obj->body.otype);
         if (obj->body.otype == impl->uridPatchSet)
@@ -1976,22 +2011,11 @@ void Lv2Instance::forwardUiAtomEvent (const void* atomData, uint32_t sizeBytes) 
             }
         }
     }
-    // Counted whether or not it fits the ring: a dropped atom has reached the
-    // plug-in through instance access.
+    // Some editors also edit through instance access.
     if (changesState)
         impl->markStateChanged();
-
-    // Forward onto the control atom port so the DSP hears the event without
-    // relying on the instance-access shortcut. Oversized atoms are dropped -
-    // for JUCE-built UIs instance access already carried the change.
-    if (sizeBytes <= sizeof (Impl::AtomBlob::data))
-    {
-        Impl::AtomBlob blob;
-        std::memcpy (blob.data, atomData, sizeBytes);
-        blob.size = sizeBytes;
-        blob.changesState = changesState;
-        impl->atomRing.push (blob);
-    }
+    if (! impl->atomInPorts.empty() && ! impl->queueAtom (atomData, sizeBytes, changesState))
+        std::fprintf (stderr, "[lv2] could not queue %u-byte editor message\n", sizeBytes);
 }
 
 std::uint64_t Lv2Instance::stateRevision() const noexcept
@@ -2002,13 +2026,15 @@ std::uint64_t Lv2Instance::stateRevision() const noexcept
 bool Lv2Instance::flushPendingWrites()
 {
     auto& d = *impl;
-    // Queued atoms stay for the next instance; port writes need no run(), as a
-    // capture reads them from the shadow.
+    // An inactive instance retains its queued editor messages for activation.
     if (d.instance == nullptr || ! d.active)
-        return d.atomRing.empty();
+        return d.atomRing.getNumReady() == 0;
     d.applyQueuedPortWrites();
-    if (! d.atomRing.empty() && ! d.atomInPorts.empty())
+    d.worker.flushForSave();
+    while ((d.atomRing.getNumReady() != 0 || d.presetDelivered) && ! d.atomInPorts.empty())
     {
+        // The plug-in moves the controls of a preset on the run after its worker finishes.
+        d.presetDelivered = false;
         // LV2 core allows run (0): the plug-in only updates its control outputs
         // and must not crash. Its audio ports still point at the last block's
         // buffers, so give it our own scratch instead.
@@ -2017,11 +2043,14 @@ bool Lv2Instance::flushPendingWrites()
         for (const auto idx : d.audioOutPorts)
             lilv_instance_connect_port (d.instance, idx, d.audioSink.data());
         d.resetAtomInputs();
+        const auto pending = d.atomRing.getNumReady();
         const auto delivered = d.appendQueuedAtoms (0);
+        if (pending != 0 && pending == d.atomRing.getNumReady()) return false;
         d.readyAtomOutputs();
         d.worker.beginRun();
         lilv_instance_run (d.instance, 0);
-        d.worker.finishRun (false);
+        d.worker.finishRun (true);
+        d.applyQueuedPortWrites();
         if (d.collectPluginMessages (delivered.requestsValues) || delivered.changesState)
             d.markStateChanged();
     }

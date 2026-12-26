@@ -394,6 +394,10 @@ canonical source.
   alone now, and Clean out says why. A save no longer puts an LV2 plug-in's
   files into another session's folder either: it names the plug-in and asks.
   Opening such a session changes nothing there: its LV2 plug-ins read copies.
+- **An LV2 editor could show a preset that was never heard.** Picking one in
+  the plug-in's own editor, DuskVerb 2's for one, sent a message too long for
+  Dusk Studio to pass on. It arrives now and counts as an edit, and a save
+  right after it keeps it.
 - **An LV2 plug-in could come back with another file.** Two files of one name
   from different folders could change places in it at the second save, and a
   duplicated track could take the wrong one of them.

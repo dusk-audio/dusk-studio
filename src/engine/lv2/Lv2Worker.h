@@ -28,6 +28,10 @@ public:
     // Message thread, before either side runs. Capacity must be a power of two.
     void allocate (uint32_t capacityBytes);
     uint32_t capacity() const noexcept { return (uint32_t) bytes.size(); }
+    uint32_t writableBytes() const noexcept
+    {
+        return capacity() - (writePos.load (std::memory_order_relaxed) - readPos.load (std::memory_order_acquire));
+    }
 
     // Producer. False, without blocking, when the message does not fit.
     bool write (const void* data, uint32_t size) noexcept;
@@ -133,6 +137,19 @@ public:
     // request still queued, replies included, on this thread. A change the
     // plugin asked for just before the restart then reaches the carried state.
     void finishQueuedWork();
+
+    // A preset sent by the editor can become a worker request of the same
+    // size. Budget against what earlier blocks have left in the request ring.
+    uint32_t requestSpace() const noexcept { return iface != nullptr ? requests.writableBytes() : kRingBytes; }
+
+    // Message thread, audio fenced. A live block may already have handed
+    // the edit to the worker when Save begins.
+    void flushForSave() noexcept
+    {
+        if (iface == nullptr) return;
+        waitForQueuedWork (nullptr);
+        deliverResponses();
+    }
 
     // Message thread, audio fenced: join the thread and drop every pending
     // request and reply. HostCallScope schedule_work keeps working, so the

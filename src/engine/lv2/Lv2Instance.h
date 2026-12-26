@@ -77,7 +77,7 @@ public:
     // changed (outside a patch:Get answer), and a restore.
     std::uint64_t stateRevision() const noexcept override;
 
-    // Delivers queued patch and UI atoms in a zero-frame run(), and folds what
+    // Delivers queued patch and UI atoms in zero-frame runs, and folds what
     // the plug-in reported back into the read-back before returning. Without a
     // live plug-in instance the atoms wait for the next one and this is false.
     bool flushPendingWrites() override;
@@ -122,10 +122,8 @@ public:
     // Joins the LV2 Worker thread without deactivating the plugin.
     void stopHelperThreads() noexcept override;
 
-    // UI -> plugin control-port write (ui:floatProtocol). Staged into a lock-free
-    // ring; the audio thread applies it at the top of its next processBlock so
-    // nothing writes portValues while run() reads it. Only input control ports
-    // take a write.
+    // UI -> plugin control-port write (ui:floatProtocol). Only input control
+    // ports accept writes. The audio thread applies them before the next run().
     void setControlPortValue (uint32_t portIndex, float value) noexcept;
     // Same, from the plugin's OWN editor - also stamps the MIDI Learn
     // last-touched tracker (host-initiated writes must not self-stamp).

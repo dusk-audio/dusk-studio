@@ -5,6 +5,7 @@
 @prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix state: <http://lv2plug.in/ns/ext/state#> .
 @prefix urid:  <http://lv2plug.in/ns/ext/urid#> .
+@prefix work:  <http://lv2plug.in/ns/ext/worker#> .
 
 <urn:duskstudio:test:state-probe#level>
     a lv2:Parameter ;
@@ -16,7 +17,8 @@
     a lv2:Plugin ;
     doap:name "Dusk state-probe fixture" ;
     lv2:requiredFeature urid:map ;
-    lv2:extensionData state:interface ;
+    lv2:optionalFeature work:schedule ;
+    lv2:extensionData state:interface, work:interface ;
     patch:writable <urn:duskstudio:test:state-probe#level> ;
     lv2:port
         [ a lv2:InputPort, lv2:AudioPort ;

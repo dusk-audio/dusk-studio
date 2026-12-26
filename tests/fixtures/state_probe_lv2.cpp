@@ -5,8 +5,10 @@
 #include <lv2/patch/patch.h>
 #include <lv2/state/state.h>
 #include <lv2/urid/urid.h>
+#include <lv2/worker/worker.h>
 
 #include "StateProbeLv2.h"
+#include "../../src/engine/lv2/Lv2ControlChange.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +20,7 @@
 namespace
 {
 namespace Probe = duskstudio::test::stateprobelv2;
+using duskstudio::lv2::ControlChangeRequest;
 
 template <typename T>
 const T* feature (const LV2_Feature* const* features, const char* uri)
@@ -32,6 +35,10 @@ const T* feature (const LV2_Feature* const* features, const char* uri)
 struct Instance
 {
     LV2_URID_Map* map = nullptr;
+    const LV2_Worker_Schedule* worker = nullptr;
+    const ControlChangeRequest* controls = nullptr;
+    bool presetReady = false;
+    LV2_URID dafState = 0, dpfState = 0;
     const float* inL = nullptr;
     const float* inR = nullptr;
     float* outL = nullptr;
@@ -55,6 +62,10 @@ LV2_Handle instantiate (const LV2_Descriptor*, double, const char*,
     auto* self = new Instance;
     self->map = map;
     const auto urid = [map] (const char* uri) { return map->map (map->handle, uri); };
+    self->worker = feature<LV2_Worker_Schedule> (features, LV2_WORKER__schedule);
+    self->controls = feature<ControlChangeRequest> (features, ControlChangeRequest::kUri);
+    self->dafState = urid ("urn:daf:KeyValueState");
+    self->dpfState = urid ("urn:distrho:KeyValueState");
     self->atomFloat = urid (LV2_ATOM__Float);
     self->atomInt = urid (LV2_ATOM__Int);
     self->atomObject = urid (LV2_ATOM__Object);
@@ -160,6 +171,12 @@ void handle (Instance& self, const LV2_Atom_Object& object, LV2_Atom_Forge& forg
 void run (LV2_Handle instance, uint32_t frames)
 {
     auto& self = *static_cast<Instance*> (instance);
+    // Like DAF, publish the recalled controls on the first run after the worker.
+    if (self.presetReady && self.controls != nullptr)
+    {
+        self.controls->requestChange (self.controls->handle, Probe::kGainPort, self.levelValue);
+        self.presetReady = false;
+    }
     float peak = 0.0f;
     for (uint32_t i = 0; i < frames; ++i)
     {
@@ -179,9 +196,15 @@ void run (LV2_Handle instance, uint32_t frames)
     LV2_Atom_Forge_Frame sequence;
     lv2_atom_forge_sequence_head (&forge, &sequence, 0);
     if (self.controlIn != nullptr)
+    {
         LV2_ATOM_SEQUENCE_FOREACH (self.controlIn, event)
+        {
             if (event->body.type == self.atomObject)
                 handle (self, *reinterpret_cast<const LV2_Atom_Object*> (&event->body), forge);
+            else if ((event->body.type == self.dafState || event->body.type == self.dpfState) && self.worker != nullptr)
+                self.worker->schedule_work (self.worker->handle, event->body.size, event + 1);
+        }
+    }
     lv2_atom_forge_pop (&forge, &sequence);
 }
 
@@ -210,8 +233,33 @@ LV2_State_Status restore (LV2_Handle instance, LV2_State_Retrieve_Function retri
 
 const LV2_State_Interface stateInterface { &save, &restore };
 
+// A preset is one key/value message. Its final digit sets the level, so a
+// truncated write or a capture before the worker replies cannot pass.
+LV2_Worker_Status work (LV2_Handle, LV2_Worker_Respond_Function respond, LV2_Worker_Respond_Handle handle,
+                        uint32_t size, const void* data)
+{
+    const auto* bytes = static_cast<const char*> (data);
+    if (size < sizeof ("parameters") + 2 || std::memcmp (bytes, "parameters", sizeof ("parameters")) != 0
+        || bytes[size - 1] != 0)
+        return LV2_WORKER_ERR_UNKNOWN;
+    const float level = (float) (bytes[size - 2] - '0') / 10.0f;
+    return respond (handle, sizeof (level), &level);
+}
+
+LV2_Worker_Status response (LV2_Handle instance, uint32_t size, const void* data)
+{
+    if (size != sizeof (float)) return LV2_WORKER_ERR_UNKNOWN;
+    auto& self = *static_cast<Instance*> (instance);
+    std::memcpy (&self.levelValue, data, size);
+    self.presetReady = true;
+    return LV2_WORKER_SUCCESS;
+}
+
+const LV2_Worker_Interface workerInterface { &work, &response, nullptr };
+
 const void* extensionData (const char* uri)
 {
+    if (std::strcmp (uri, LV2_WORKER__interface) == 0) return &workerInterface;
     return std::strcmp (uri, LV2_STATE__interface) == 0 ? &stateInterface : nullptr;
 }
 
