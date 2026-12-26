@@ -962,11 +962,26 @@ std::vector<uint8_t> decodeCarriedState (const juce::String& base64)
 #endif
 
 #if DUSKSTUDIO_HAS_NATIVE_CLAP || DUSKSTUDIO_HAS_NATIVE_LV2 \
+    || DUSKSTUDIO_HAS_NATIVE_VST3 || DUSKSTUDIO_HAS_NATIVE_AU
+// As a save does it: a change still queued for the plug-in goes in first, with
+// the audio thread held off.
+template <typename Slot>
+bool captureLiveState (AudioEngine& engine, Slot& slot, std::vector<uint8_t>& state)
+{
+    engine.suspendProcessing();
+    slot.flushPendingWrites();
+    const bool captured = slot.saveState (state) && ! state.empty();
+    engine.resumeProcessing();
+    return captured;
+}
+#endif
+
+#if DUSKSTUDIO_HAS_NATIVE_CLAP || DUSKSTUDIO_HAS_NATIVE_LV2 \
     || DUSKSTUDIO_HAS_NATIVE_VST3
 // Live slot first (session.json's fields are only kept fresh during save); fall
 // back to what the track carries so an offline plugin still survives the clone.
 template <typename Slot>
-void captureNativeSlot (const char* format, const Slot& slot,
+void captureNativeSlot (AudioEngine& engine, const char* format, Slot& slot,
                         const std::string& carriedPath, const std::string& carriedPluginId,
                         const std::string& carriedState, CloneNativeSnapshot& out)
 {
@@ -974,7 +989,7 @@ void captureNativeSlot (const char* format, const Slot& slot,
     {
         out.path = slot.getPath();
         out.pluginId = slot.getPluginId();
-        if (! slot.saveState (out.state) || out.state.empty())
+        if (! captureLiveState (engine, slot, out.state))
         {
             out.state = decodeStoredStateBase64 (carriedState).bytes;
             hosting::retainStateForLiveIdentity (
@@ -1082,7 +1097,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
     if (strip.isNativeClapLoaded())
     {
-        captureNativeSlot ("CLAP", strip.getNativeClapSlot(), t.nativeClapPath,
+        captureNativeSlot (engine, "CLAP", strip.getNativeClapSlot(), t.nativeClapPath,
                            t.nativeClapPluginId, t.nativeClapStateBase64, s.clap);
         s.nativeKind = CloneNativeKind::Clap;
         liveNativeCaptured = true;
@@ -1104,7 +1119,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
                     .getChildFile (engine.getSession().lv2StateTagFor (idx))
                     .getFullPathName().toStdString());
         lv2Slot.setStateDirectory ({});
-        captureNativeSlot ("LV2", lv2Slot, t.nativeLv2Path, t.nativeLv2PluginId,
+        captureNativeSlot (engine, "LV2", lv2Slot, t.nativeLv2Path, t.nativeLv2PluginId,
                            t.nativeLv2StateBase64, s.lv2);
         lv2Slot.setStateDirectory (stateDir);
         s.nativeKind = CloneNativeKind::Lv2;
@@ -1114,7 +1129,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
 #if DUSKSTUDIO_HAS_NATIVE_VST3
     if (! liveNativeCaptured && strip.isNativeVst3Loaded())
     {
-        captureNativeSlot ("VST3", strip.getNativeVst3Slot(), t.nativeVst3Path,
+        captureNativeSlot (engine, "VST3", strip.getNativeVst3Slot(), t.nativeVst3Path,
                            t.nativeVst3PluginId, t.nativeVst3StateBase64, s.vst3);
         s.nativeKind = CloneNativeKind::Vst3;
         liveNativeCaptured = true;
@@ -1125,7 +1140,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     if (! liveNativeCaptured && auSlot.isLoaded())
     {
         s.auIdentifier = juce::String::fromUTF8 (auSlot.getPluginId().c_str());
-        if (! auSlot.saveState (s.auState) || s.auState.empty())
+        if (! captureLiveState (engine, auSlot, s.auState))
         {
             s.auState = decodeCarriedState (t.nativeAuStateBase64);
             hosting::retainStateForLiveIdentity (
@@ -1152,7 +1167,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
         if (! t.nativeClapPath.empty())
         {
-            captureNativeSlot ("CLAP", strip.getNativeClapSlot(), t.nativeClapPath,
+            captureNativeSlot (engine, "CLAP", strip.getNativeClapSlot(), t.nativeClapPath,
                                t.nativeClapPluginId, t.nativeClapStateBase64, s.clap);
             s.nativeKind = CloneNativeKind::Clap;
             carried = true;
@@ -1161,7 +1176,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
 #if DUSKSTUDIO_HAS_NATIVE_LV2
         if (! carried && ! t.nativeLv2Path.empty())
         {
-            captureNativeSlot ("LV2", strip.getNativeLv2Slot(), t.nativeLv2Path,
+            captureNativeSlot (engine, "LV2", strip.getNativeLv2Slot(), t.nativeLv2Path,
                                t.nativeLv2PluginId, t.nativeLv2StateBase64, s.lv2);
             s.nativeKind = CloneNativeKind::Lv2;
             carried = true;
@@ -1170,7 +1185,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
 #if DUSKSTUDIO_HAS_NATIVE_VST3
         if (! carried && ! t.nativeVst3Path.empty())
         {
-            captureNativeSlot ("VST3", strip.getNativeVst3Slot(), t.nativeVst3Path,
+            captureNativeSlot (engine, "VST3", strip.getNativeVst3Slot(), t.nativeVst3Path,
                                t.nativeVst3PluginId, t.nativeVst3StateBase64, s.vst3);
             s.nativeKind = CloneNativeKind::Vst3;
             carried = true;

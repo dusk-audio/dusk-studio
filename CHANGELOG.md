@@ -398,6 +398,9 @@ canonical source.
   the plug-in's own editor, DuskVerb 2's for one, sent a message too long for
   Dusk Studio to pass on. It arrives now and counts as an edit, and a save
   right after it keeps it.
+- **Clone Track could leave out the last plug-in edit.** One the plug-in had
+  yet to take in, such as a change made while the insert was bypassed, was
+  missing from the clone.
 - **An LV2 plug-in could come back with another file.** Two files of one name
   from different folders could change places in it at the second save, and a
   duplicated track could take the wrong one of them.
