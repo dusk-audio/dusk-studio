@@ -75,6 +75,7 @@ public:
     // writes CLAP output directly there, no instance-owned copy). Starts processing
     // lazily on the first call. No-op if not active or io.numFrames is out of range.
     void processBlock (const hosting::PortBuffers& io) noexcept override;
+    bool lastBlockFailed() const noexcept override { return blockFailed; }
 
     // Plugin-reported latency in samples at the active config (CLAP_EXT_LATENCY);
     // 0 until activate() or if the plugin has no latency extension. [INativeInstance]
@@ -149,6 +150,7 @@ private:
     bool active     = false;
     bool processing = false;
     bool startFailed = false;   // plugin refused start_processing - stay asleep, don't retry every block
+    bool blockFailed = false;
     int  maxFrames = 0;
     double activeSampleRate = 0.0;
 

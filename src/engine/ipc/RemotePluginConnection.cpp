@@ -231,7 +231,8 @@ bool RemotePluginConnection::processBlockSync (const float* const* inChannels,
                                                  int numIn, int numOut, int numSamples,
                                                  dusk::MidiBuffer& midi,
                                                  long long timeoutNs,
-                                                 const dusk::TransportPosition* transport) noexcept
+                                                 const dusk::TransportPosition* transport,
+                                                 const std::atomic<bool>* renderCancelled) noexcept
 {
     if (! shm.isMapped() || crashed.load (std::memory_order_acquire))
         return false;
@@ -319,8 +320,8 @@ bool RemotePluginConnection::processBlockSync (const float* const* inChannels,
     // control channel closes - is re-read.
     constexpr long long kLivenessSliceNs = 2'000'000LL;
 
-    const auto budgetEnd = std::chrono::steady_clock::now()
-                             + std::chrono::nanoseconds (timeoutNs);
+    auto budgetEnd = std::chrono::steady_clock::now()
+                       + std::chrono::nanoseconds (timeoutNs);
     for (;;)
     {
         const auto seen = hdr->replySeq.load (std::memory_order_acquire);
@@ -337,6 +338,11 @@ bool RemotePluginConnection::processBlockSync (const float* const* inChannels,
         }
 
         const auto now = std::chrono::steady_clock::now();
+        if (renderCancelled != nullptr && renderCancelled->load (std::memory_order_relaxed))
+        {
+            budgetEnd = std::min (budgetEnd, now + std::chrono::nanoseconds (kCancelledRenderNs));
+            renderCancelled = nullptr;
+        }
         if (now >= budgetEnd)
         {
             crashed.store (true, std::memory_order_release);

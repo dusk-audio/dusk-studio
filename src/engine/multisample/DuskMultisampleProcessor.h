@@ -44,6 +44,7 @@ public:
     bool reactivate (double sampleRate, int maxBlockFrames, std::string& errorOut) override;
     bool isActive() const noexcept override { return active.load (std::memory_order_acquire); }
     void processBlock (const hosting::PortBuffers& io) noexcept override;
+    bool lastBlockFailed() const noexcept override { return blockFailed; }
     bool saveState (std::vector<uint8_t>& out) const override;
     bool loadState (const std::vector<uint8_t>& in) override;
     bool loadStateWithResolvedFile (const std::vector<uint8_t>& in,
@@ -308,9 +309,10 @@ private:
     int   lastAppliedPolyphony { 64 };
 
     // Serialises sfizz mutations (load/unload/voice-count) against
-    // processBlock: the audio thread TRY-locks and passes one silent block
-    // when a mutator holds it (PluginSlot's prepare<->process pattern).
+    // processBlock: when a mutator holds it, a live block passes in silence and
+    // one of an offline render waits (PluginSlot's prepare<->process pattern).
     mutable dusk::SpinLock sfizzLock;
+    bool blockFailed = false;   // audio thread
 
     // sfizz handle owned via pimpl so the public header doesn't drag
     // in sfizz.h (keeps compile time + ABI surface clean). The .cpp

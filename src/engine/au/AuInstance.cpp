@@ -372,6 +372,7 @@ OSStatus AuInstance::provideInput (UInt32 bus, UInt32 frames, AudioBufferList* d
 
 void AuInstance::processBlock (const hosting::PortBuffers& io) noexcept
 {
+    blockFailed = true;
     if (! active.load (std::memory_order_acquire) || audioUnit == nullptr
         || io.numFrames <= 0 || io.numFrames > maximumFrames
         || io.mainOut == nullptr || io.mainOutChannels < static_cast<int> (outputChannels))
@@ -419,7 +420,8 @@ void AuInstance::processBlock (const hosting::PortBuffers& io) noexcept
     AudioUnitRenderActionFlags flags = 0;
     const auto status = AudioUnitRender (audioUnit, &flags, &timestamp, mainOutputElement,
                                          static_cast<UInt32> (io.numFrames), output);
-    if (status != noErr)
+    blockFailed = status != noErr;
+    if (blockFailed)
         for (UInt32 channel = 0; channel < outputChannels; ++channel)
             std::memset (io.mainOut[channel], 0,
                          static_cast<std::size_t> (io.numFrames) * sizeof (float));

@@ -43,6 +43,7 @@ public:
     bool reactivate (double sampleRate, int maxBlockFrames, std::string& errorOut) override;
     bool isActive() const noexcept override { return active.load (std::memory_order_acquire); }
     void processBlock (const hosting::PortBuffers& io) noexcept override;
+    bool lastBlockFailed() const noexcept override { return blockFailed; }
     bool saveState (std::vector<std::uint8_t>& out) const override;
     bool loadState (const std::vector<std::uint8_t>& in) override;
     std::uint64_t stateRevision() const noexcept override
@@ -107,6 +108,7 @@ private:
     std::atomic<std::uint64_t> revision { 0 };
 
     const hosting::PortBuffers* currentIo = nullptr;
+    bool blockFailed = false;
     UInt32 mainInputElement = 0;
     UInt32 sidechainInputElement = std::numeric_limits<UInt32>::max();
     UInt32 mainOutputElement = 0;

@@ -100,6 +100,29 @@ TEST_CASE ("dusk::audio findSignedMinMax matches std::minmax_element", "[foundat
     }
 }
 
+TEST_CASE ("dusk::audio exceeds looks past a level on either side of zero", "[foundation][audio]")
+{
+    std::vector<float> samples (37, 0.25f);
+    CHECK_FALSE (dusk::audio::exceeds (samples.data(), (int) samples.size(), 0.25f));
+    for (const float past : { -0.3f, 0.3f })
+    {
+        samples[20] = past;
+        CHECK (dusk::audio::exceeds (samples.data(), (int) samples.size(), 0.25f));
+    }
+    CHECK_FALSE (dusk::audio::exceeds (samples.data(), 0, 0.0f));
+}
+
+TEST_CASE ("dusk::audio endsExceeding looks at the end of a block alone", "[foundation][audio]")
+{
+    std::vector<float> samples (200, 0.0f);
+    samples[100] = 1.0f;
+    CHECK_FALSE (dusk::audio::endsExceeding (samples.data(), (int) samples.size(), 0.5f));
+    samples[199] = -1.0f;
+    CHECK (dusk::audio::endsExceeding (samples.data(), (int) samples.size(), 0.5f));
+    CHECK (dusk::audio::endsExceeding (samples.data() + 199, 1, 0.5f));
+    CHECK_FALSE (dusk::audio::endsExceeding (samples.data(), 0, 0.0f));
+}
+
 TEST_CASE ("dusk::audio findSignedMinMax reports an empty range as zero", "[foundation][audio]")
 {
     const auto empty = dusk::audio::findSignedMinMax (nullptr, 0);

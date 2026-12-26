@@ -56,6 +56,7 @@ public:
     bool isActive() const noexcept override;
 
     void processBlock (const hosting::PortBuffers& io) noexcept override;
+    bool lastBlockFailed() const noexcept override;
 
     bool saveState (std::vector<uint8_t>& out) const override;
     bool loadState (const std::vector<uint8_t>& in) override;

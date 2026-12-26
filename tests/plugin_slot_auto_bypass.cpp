@@ -169,6 +169,22 @@ TEST_CASE ("a plugin is not bypassed for overrunning its first blocks", "[plugin
     CHECK_FALSE (h.slot.wasAutoBypassed());
 }
 
+// An offline render waits for every block, however long the plugin takes, so
+// bypassing a slow one would only leave it out of the file.
+TEST_CASE ("a plugin is not bypassed for overrunning in an offline render", "[plugin][autobypass]")
+{
+    Harness h;
+    h.warmUp();
+    h.slot.setOfflineRender (true, nullptr);
+    h.pump (2 * kOverrunsToTrip, 3);
+    CHECK (h.slot.plays());
+
+    h.slot.setOfflineRender (false, nullptr);
+    h.pump (kOverrunsToTrip, 3);
+    CHECK (h.slot.wasAutoBypassed());
+    CHECK_FALSE (h.slot.plays());
+}
+
 // Re-enable plugin, from the slot's right-click menu, puts it back to work.
 TEST_CASE ("re-enabling a bypassed plugin puts it back in the chain", "[plugin][autobypass]")
 {

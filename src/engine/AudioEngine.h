@@ -316,6 +316,8 @@ public:
     }
     void releaseRender() noexcept;
     bool isRenderClaimed() const noexcept { return renderClaimed.load (std::memory_order_acquire); }
+    // A plug-in of some track or aux lane is still being loaded. Message thread.
+    bool hasPendingPluginLoads() const;
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     bool requestNativeMultisampleLoad (
         int trackIndex, std::filesystem::path path,
@@ -1436,6 +1438,7 @@ private:
         // output, so the strip is excluded from parallel lanes and summed on
         // the audio thread, through the crossfade out of the insert too.
         bool         hardwareInsert = false;
+        bool         takeCutShort = false;  // PlaybackEngine::BlockRead::cutShort, of a read the strip plays
     };
     std::array<TrackDspJob, Session::kNumTracks> trackJobs;
 

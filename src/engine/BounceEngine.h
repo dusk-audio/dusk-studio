@@ -394,10 +394,10 @@ private:
     // through runOnMessageThread, whose result it returns.
     bool takeEngineOffline();
 
-    // Whether a soundfont was cut short, since the strips' failures were marked
-    // as the render began, by a sample file that could not be read. Sets the
-    // error, naming the track.
-    bool soundfontCutShort();
+    // Whether something the render plays has gone missing since it began: a
+    // sample of a soundfont or a track's audio that could not be read, or a
+    // plug-in that stopped. Sets the error, naming the track or aux.
+    bool audioLost();
 
     // Last step of run(): the claim goes first, so that whoever sees
     // isRendering() turn false can start the next render at once.

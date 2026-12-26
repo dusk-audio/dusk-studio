@@ -806,6 +806,7 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
 {
     dusk::audio::ScopedNoDenormals noDenormals;
     const int numSamples = io.numFrames;
+    blockFailed = true;
     // The adapter pre-clears the output scratch, so every bail here is silence.
     if (numSamples <= 0) return;
     if (io.mainOut == nullptr || io.mainOutChannels < 2) return;
@@ -814,15 +815,17 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
     if (! active.load (std::memory_order_acquire)) return;
     if (impl == nullptr) return;
 
-    // Loads mutate the sfizz synth from the loader thread; TRY-lock and pass
-    // one silent block instead of racing them (PluginSlot's prepare<->process
-    // pattern). The message-thread mutators take this lock blocking.
-    const std::unique_lock<dusk::SpinLock> renderLock (sfizzLock, std::try_to_lock);
+    // Loads mutate the sfizz synth from the loader thread; a live block passes
+    // in silence instead of racing them (PluginSlot's prepare<->process
+    // pattern), and one of an offline render waits. The message-thread mutators
+    // take this lock blocking.
+    const auto renderLock = dusk::lockForBlock (sfizzLock, io.offlineRender, io.renderCancelled);
     if (! renderLock || impl->synth == nullptr) return;
 
     // Under the render lock: sfizz is sized for the activate() block size and a
     // longer block would run past its scratch.
     if (numSamples > currentBlockSize.load (std::memory_order_acquire)) return;
+    blockFailed = false;
 
     if (renderStarts.exchange (false, std::memory_order_acquire))
     {

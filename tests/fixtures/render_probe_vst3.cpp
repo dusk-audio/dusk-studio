@@ -15,6 +15,7 @@
 #if defined (__linux__)
  #include <sched.h>
  #include <sys/syscall.h>
+ #include <time.h>
  #include <unistd.h>
 #elif defined (_WIN32)
  #ifndef NOMINMAX
@@ -50,6 +51,19 @@ float flushesInputs() noexcept
 {
     volatile float tiniest = std::numeric_limits<float>::denorm_min();
     return tiniest > 0.0f ? 0.0f : 1.0f;
+}
+
+void spendProcessorTime ([[maybe_unused]] float millis) noexcept
+{
+   #if defined (__linux__)
+    const auto spent = []
+    {
+        timespec used {};
+        ::clock_gettime (CLOCK_THREAD_CPUTIME_ID, &used);
+        return 1.0e3 * (double) used.tv_sec + 1.0e-6 * (double) used.tv_nsec;
+    };
+    for (const double end = spent() + (double) millis; spent() < end;) {}
+   #endif
 }
 
 // The calling thread's scheduling into the report (RenderProbeVst3.h).
@@ -139,6 +153,7 @@ public:
             || data.numOutputs != 1 || data.outputs == nullptr
             || data.inputs[0].numChannels != 2 || data.outputs[0].numChannels != 2)
             return kResultFalse;
+        spendProcessorTime (data.inputs[0].channelBuffers32[0][Probe::kBusyMillisInput]);
         for (int32 channel = 0; channel < 2; ++channel)
             std::memcpy (data.outputs[0].channelBuffers32[channel], data.inputs[0].channelBuffers32[channel],
                          sizeof (float) * (std::size_t) data.numSamples);

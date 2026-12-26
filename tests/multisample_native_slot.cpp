@@ -337,6 +337,36 @@ TEST_CASE ("The knobs of a soundfont keep their settings through a Stop", "[mult
     }
 }
 
+// The message thread takes the sampler to itself for a change like this one. A live
+// block then passes in silence, which in a file would be a note that never sounds.
+TEST_CASE ("An offline render loses no note to a change made to its soundfont", "[multisample][slot]")
+{
+    const duskstudio::test::TempDirectory folder ("dusk-multisample-busy");
+    PlayingSlot slot (folder.path() / "busy.sfz", "<region> key=60 sample=*sine\n");
+    static constexpr int kChanges = 20;
+    std::atomic<int> changes { 0 };
+    std::thread messageThread ([&]
+    {
+        // Another count each time: setting the one it has takes the sampler no time.
+        for (int change = 0; change < kChanges; ++change)
+        {
+            slot.instrument().setPolyphony (change % 2 == 0 ? 128 : 256);
+            changes.store (change + 1, std::memory_order_release);
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        }
+    });
+    int notes = 0, silent = 0;
+    while (changes.load (std::memory_order_acquire) < kChanges)
+    {
+        ++notes;
+        if (slot.play ({ up (60), down (60) }) < kAudible) ++silent;
+    }
+    messageThread.join();
+    INFO (notes << " notes");
+    CHECK (notes > 0);
+    CHECK (silent == 0);
+}
+
 // The soundfont loads and plays what it has. A note that needs the rest is one a
 // render cannot give, until the user has agreed to go without it.
 TEST_CASE ("A soundfont loaded without one of its samples counts the notes that need it", "[multisample][slot]")

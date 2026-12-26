@@ -415,6 +415,7 @@ target_sources(dusk-studio-tests PRIVATE
     foundation_text.cpp
     foundation_text_format.cpp
     foundation_vector_ops.cpp
+    spin_lock.cpp
     foundation_fs.cpp
     foundation_atomic_file.cpp
     log_file.cpp

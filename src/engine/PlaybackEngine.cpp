@@ -291,10 +291,14 @@ PlaybackEngine::buildTrackStream (int t, Audition audition, std::int64_t warmAt,
 
     for (const auto& region : regions)
     {
-        if (! region.file.existsAsFile()) continue;
-
         auto rawReader = dusk::audio::FileReader::open (audioPath (region.file));
-        if (rawReader == nullptr) continue;
+        if (rawReader == nullptr || rawReader->info().numFrames <= 0)
+        {
+            if (! region.muted)
+                stream->unreadable.push_back ({ region.timelineStart,
+                                                region.timelineStart + region.lengthInSamples });
+            continue;
+        }
         const auto sourceInfo = rawReader->info();
 
         // The reader reserves one frame beyond its published payload.
@@ -384,7 +388,7 @@ PlaybackEngine::buildTrackStream (int t, Audition audition, std::int64_t warmAt,
         b.overlapPrevLen = overlap;
     }
 
-    if (stream->regions.empty())
+    if (stream->regions.empty() && stream->unreadable.empty())
         return nullptr;
     stream->loopCacheReady = primeLoopCache (*stream, effectiveLoopStart.load (std::memory_order_acquire));
     return stream;
@@ -724,15 +728,15 @@ bool PlaybackEngine::cutsIntoRegionRt (int trackIndex, std::int64_t position) no
     return false;
 }
 
-PlaybackEngine::Routes PlaybackEngine::readForTrack (int trackIndex,
-                                                     std::int64_t playheadSamples,
-                                                     float* outL,
-                                                     float* outR,
-                                                     int numSamples,
-                                                     std::int64_t loopStart,
-                                                     std::int64_t loopEnd,
-                                                     float* tapeL,
-                                                     float* tapeR) noexcept
+PlaybackEngine::BlockRead PlaybackEngine::readForTrack (int trackIndex,
+                                                        std::int64_t playheadSamples,
+                                                        float* outL,
+                                                        float* outR,
+                                                        int numSamples,
+                                                        std::int64_t loopStart,
+                                                        std::int64_t loopEnd,
+                                                        float* tapeL,
+                                                        float* tapeR) noexcept
 {
     if (outL == nullptr) return {};
     const auto clear = [numSamples] (const Outputs& outputs) noexcept
@@ -789,9 +793,10 @@ PlaybackEngine::Routes PlaybackEngine::readForTrack (int trackIndex,
 
     if (current != nullptr)
         readStream (*current, playheadSamples, out, numSamples, loopStart, loopEnd);
+    const BlockRead read { routes, current != nullptr && current->cutShort };
 
     if (slot.fadePos < 0)
-        return routes;
+        return read;
 
     if (slot.fadePos < kSwapFadeSamples)
     {
@@ -822,12 +827,13 @@ PlaybackEngine::Routes PlaybackEngine::readForTrack (int trackIndex,
     }
 
     retireFadedRt (slot);
-    return routes;
+    return read;
 }
 
 int PlaybackEngine::readStream (PerTrackStream& stream, std::int64_t playheadSamples, const Outputs& out,
                                  int numSamples, std::int64_t loopStart, std::int64_t loopEnd) noexcept
 {
+    stream.cutShort = false;
     const std::int64_t loopLen = loopEnd - loopStart;
     const bool splitAtLoop = loopStart >= 0 && loopLen >= kMinLoopLenForSplit
                               && playheadSamples < loopEnd;
@@ -1010,6 +1016,11 @@ int PlaybackEngine::readSpanForTrack (PerTrackStream& slotRef,
                 dstR[i] += srcR[i] * regionGain;
         faded (last, withinSamples);
     }
+    slotRef.cutShort = slotRef.cutShort || firstMissing < outBase + numSamples
+        || std::any_of (slotRef.unreadable.begin(), slotRef.unreadable.end(), [&] (const auto& gap) noexcept
+           {
+               return gap.start < blockEnd && gap.end > playheadSamples;
+           });
     return firstMissing;
 }
 } // namespace duskstudio

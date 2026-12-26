@@ -4021,6 +4021,16 @@ void AudioEngine::releaseAllPluginResources()
             laneStrip.getPluginSlot (s).releaseResources();
 }
 
+bool AudioEngine::hasPendingPluginLoads() const
+{
+    for (const auto& strip : stripStorage)
+        if (strip.getPluginSlot().isAsyncLoadPending()) return true;
+    for (const auto& laneStrip : auxLaneStrips)
+        for (int s = 0; s < AuxLaneParams::kMaxLanePlugins; ++s)
+            if (laneStrip.getPluginSlot (s).isAsyncLoadPending()) return true;
+    return false;
+}
+
 void AudioEngine::setNativeInsertsOfflineRender (bool offline,
                                                  const std::atomic<bool>* renderCancelled) noexcept
 {
@@ -4031,8 +4041,14 @@ void AudioEngine::setNativeInsertsOfflineRender (bool offline,
     for (auto& laneStrip : auxLaneStrips)
         for (int s = 0; s < AuxLaneParams::kMaxLanePlugins; ++s)
             laneStrip.getHardwareInsertSlot (s).setOfflineRender (offline);
-    // Two hosts act on it: LV2 waits for its Worker replies, the soundfont
-    // engine for samples still being read from disk.
+    // Three hosts act on it: LV2 waits for its Worker replies, the soundfont
+    // engine for samples still being read from disk, and the standard one for a
+    // plug-in that takes longer than its block lasts.
+    for (auto& strip : stripStorage)
+        strip.getPluginSlot().setOfflineRender (offline, renderCancelled);
+    for (auto& laneStrip : auxLaneStrips)
+        for (int s = 0; s < AuxLaneParams::kMaxLanePlugins; ++s)
+            laneStrip.getPluginSlot (s).setOfflineRender (offline, renderCancelled);
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     for (auto& strip : stripStorage)
         strip.getNativeMultisampleSlot().setOfflineRender (offline, renderCancelled);
@@ -8175,6 +8191,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         float* const tapeL = tapeScratch[(size_t) t].data();
         float* const tapeR = stereoTrackInput ? tapeScratchR[(size_t) t].data() : nullptr;
         TapeReturn::Block tape;
+        bool takeCutShort = false;
 
         auto& inputGain = liveInputGain[(size_t) t];
         if (isRolling && ! transportJustStarted
@@ -8194,6 +8211,8 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                                                              numSamples, loopReadStart, loopReadEnd,
                                                              splitsRoutes ? tapeL : nullptr,
                                                              splitsRoutes ? tapeR : nullptr);
+            // An instrument plays instead of what its track's regions hold.
+            takeCutShort = routes.cutShort && (! midiTrack || isFrozen);
             if (playbackReadObserver != nullptr)
             {
                 const auto bothRoutes = [&] (const float* chain, const float* returned, std::vector<float>& sum) noexcept
@@ -9171,7 +9190,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         trackJobs[(size_t) t] = { monoIn, monoInR, deviceInput, deviceInputR,
                                   midiTrack && ! isFrozen, stripPasses, armed,
                                   stereoTrackInput || isFrozen, isFrozen,
-                                  strips[(size_t) t]->mayRunHardwareInsert() };
+                                  strips[(size_t) t]->mayRunHardwareInsert(), takeCutShort };
     }
 
     // DSP pass
@@ -9198,9 +9217,16 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     // A sample missed up to here was for live playing.
     if (rtBounceStarts)
     {
-        for (auto* strip : strips) strip->startRender();
+        for (auto* strip : strips)
+        {
+            strip->startRender();
+            strip->expectInsert (false);
+        }
+        for (auto& laneStrip : auxLaneStrips) laneStrip.expectInserts (false);
         rtBounceRolled.store (true, std::memory_order_release);
     }
+    for (int t = 0; t < Session::kNumTracks; ++t)
+        if (trackJobs[(size_t) t].takeCutShort) strips[(size_t) t]->countTakeFailure();
     int poolLanes = 0;
     if (workerPool.isActive())
     {

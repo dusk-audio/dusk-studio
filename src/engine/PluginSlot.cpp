@@ -1800,6 +1800,7 @@ std::optional<dusk::ProcessedBlock> PluginSlot::processMonoBlock (float* monoDat
                                    const dusk::TransportPosition* transport) noexcept
 {
     dusk::audio::ScopedNoDenormals noDenormals;
+    blockFailed = false;
     if (numSamples == 0) return std::nullopt;
 
     if (bypassed.load (std::memory_order_relaxed)
@@ -1807,8 +1808,9 @@ std::optional<dusk::ProcessedBlock> PluginSlot::processMonoBlock (float* monoDat
         return std::nullopt;
 
     // Dry-pass if prepareToPlay / releaseResources holds the lock (see header).
-    const std::unique_lock<dusk::SpinLock> processGuard (processLock, std::try_to_lock);
-    if (! processGuard)
+    const auto processGuard = dusk::lockForBlock (processLock, offlineRender, renderCancelled);
+    blockFailed = ! processGuard;
+    if (blockFailed)
         return std::nullopt;
     const int blockLatency = cachedLatencySamples.load (std::memory_order_relaxed);
 
@@ -1825,7 +1827,7 @@ std::optional<dusk::ProcessedBlock> PluginSlot::processMonoBlock (float* monoDat
     //     plugin. Require kMaxConsecutiveOverruns in a row.
     constexpr int    kGraceBlocks            = 16;
     constexpr int    kMaxConsecutiveOverruns = 4;
-    const double bufferMs = watchdogBufferMs (numSamples, preparedSampleRate);
+    const double bufferMs = offlineRender ? 0.0 : watchdogBufferMs (numSamples, preparedSampleRate);
 
    #if DUSKSTUDIO_HAS_OOP_PLUGINS
     if (auto* r = currentRemote.load (std::memory_order_acquire))
@@ -1861,8 +1863,8 @@ std::optional<dusk::ProcessedBlock> PluginSlot::processMonoBlock (float* monoDat
         if (! r->processBlockSync (inPtrs, std::max (rNumIn, 0),
                                        std::max (rNumOut, 0),
                                        numSamples, oopMidiScratch,
-                                       kOopProcessTimeoutNs,
-                                       transport))
+                                       offlineRender ? kOopRenderTimeoutNs : kOopProcessTimeoutNs,
+                                       transport, renderCancelled))
         {
             engageAutoBypass();
             return std::nullopt;
@@ -1992,6 +1994,7 @@ std::optional<dusk::ProcessedBlock> PluginSlot::processStereoBlock (float* L, fl
                                      const dusk::TransportPosition* transport) noexcept
 {
     dusk::audio::ScopedNoDenormals noDenormals;
+    blockFailed = false;
     if (numSamples == 0) return std::nullopt;
 
     if (bypassed.load (std::memory_order_relaxed)
@@ -1999,14 +2002,15 @@ std::optional<dusk::ProcessedBlock> PluginSlot::processStereoBlock (float* L, fl
         return std::nullopt;
 
     // Dry-pass if prepareToPlay / releaseResources holds the lock (see header).
-    const std::unique_lock<dusk::SpinLock> processGuard (processLock, std::try_to_lock);
-    if (! processGuard)
+    const auto processGuard = dusk::lockForBlock (processLock, offlineRender, renderCancelled);
+    blockFailed = ! processGuard;
+    if (blockFailed)
         return std::nullopt;
     const int blockLatency = cachedLatencySamples.load (std::memory_order_relaxed);
 
     constexpr int    kGraceBlocks            = 16;
     constexpr int    kMaxConsecutiveOverruns = 4;
-    const double bufferMs = watchdogBufferMs (numSamples, preparedSampleRate);
+    const double bufferMs = offlineRender ? 0.0 : watchdogBufferMs (numSamples, preparedSampleRate);
 
    #if DUSKSTUDIO_HAS_OOP_PLUGINS
     if (auto* r = currentRemote.load (std::memory_order_acquire))
@@ -2059,8 +2063,8 @@ std::optional<dusk::ProcessedBlock> PluginSlot::processStereoBlock (float* L, fl
         if (! r->processBlockSync (inPtrs, std::max (rNumIn, 0),
                                        std::max (rNumOut, 0),
                                        numSamples, oopMidiScratch,
-                                       kOopProcessTimeoutNs,
-                                       transport))
+                                       offlineRender ? kOopRenderTimeoutNs : kOopProcessTimeoutNs,
+                                       transport, renderCancelled))
         {
             // Either the futex timed out or the connection was already
             // marked crashed. Engage auto-bypass so the engine sees a

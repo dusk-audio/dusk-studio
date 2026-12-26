@@ -406,6 +406,15 @@ canonical source.
   the track. The soundfont editor names files that are missing, those a damaged
   `.sf2` does not hold among them, and a bounce, mixdown, stem bounce or freeze
   asks before it goes on without them or without a soundfont that is offline.
+- **A bounce finished without a take it could not read.** With a take's file
+  gone, or on a drive unplugged part way through, the render was silent there
+  and replaced the earlier file. It stops now and names the track.
+- **A bounce finished without a plug-in that dropped out.** One that crashed in
+  its sandbox, refused the render's sample rate or block size, failed while it
+  played, or was bypassed for being slow part way through was left out of the
+  rest of the file without a word. The render stops now and names the track. An
+  offline render waits for a slow plug-in instead of bypassing it, and no render
+  starts while a plug-in is still loading.
 - **Clearing a soundfont could freeze the window.** With a sample still being
   read from a drive that had stopped answering, Clear and unload waited for
   it. They no longer do.

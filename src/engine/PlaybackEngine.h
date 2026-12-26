@@ -135,12 +135,19 @@ public:
     // With a tape pair (tapeR nullptr for mono), the regions the strip printed
     // go there instead of into outL / outR. The pair is written only when the
     // result says tape.
-    Routes readForTrack (int trackIndex, std::int64_t playheadSamples,
-                         float* outL, float* outR, int numSamples,
-                         std::int64_t loopStart = -1,
-                         std::int64_t loopEnd   = -1,
-                         float* tapeL = nullptr,
-                         float* tapeR = nullptr) noexcept;
+    //
+    // cutShort says the block has silence where a region holds audio: its file
+    // could not be opened or read, or was too slow. A render stops at one.
+    struct BlockRead : Routes
+    {
+        bool cutShort = false;
+    };
+    BlockRead readForTrack (int trackIndex, std::int64_t playheadSamples,
+                            float* outL, float* outR, int numSamples,
+                            std::int64_t loopStart = -1,
+                            std::int64_t loopEnd   = -1,
+                            float* tapeL = nullptr,
+                            float* tapeR = nullptr) noexcept;
 
     // The routes the track's streams take, for a block that may read none of
     // them. Where the block plays nothing of the track, unheard or with nothing
@@ -240,6 +247,12 @@ private:
         PerTrackStream& operator= (const PerTrackStream&) = delete;
 
         std::vector<RegionStream> regions;  // sorted by timelineStart
+        // Where the timeline has a region that is not muted, but whose file
+        // would not open.
+        struct Gap { std::int64_t start = 0, end = 0; };
+        std::vector<Gap> unreadable;
+        // Audio thread: whether the last read of these streams lost audio.
+        bool cutShort = false;
         Routes routes;
         bool loopCacheReady = true;
         std::int64_t loopCacheStart = -1;
@@ -329,8 +342,9 @@ private:
     static void retireFadedRt (TrackSlot& slot) noexcept;
 
     // One track's streams summed into the outputs, loop-aware as readForTrack
-    // describes. Returns the first incomplete span's offset, or numSamples.
-    // The outputs must be cleared first.
+    // describes. Returns the first incomplete span's offset, or numSamples, and
+    // notes in the stream whether anything was lost. The outputs must be cleared
+    // first.
     int readStream (PerTrackStream& stream, std::int64_t playheadSamples, const Outputs& out,
                      int numSamples, std::int64_t loopStart, std::int64_t loopEnd) noexcept;
 

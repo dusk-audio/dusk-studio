@@ -2,6 +2,7 @@
 #include "OutputPairRouting.h"
 #include "../foundation/Decibels.h"
 #include "../foundation/ScopedNoDenormals.h"
+#include "../foundation/VectorOps.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -510,6 +511,74 @@ void AuxLaneStrip::updateGainTarget() noexcept
     else                                        returnGain.setCurrentAndTargetValue (gain);
 }
 
+template <typename Ask>
+bool AuxLaneStrip::anyInsert (std::size_t slot, Ask&& ask) const noexcept
+{
+    return ask (slots[slot]) || ask (builtinSlots[slot])
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+        || ask (nativeClapSlots[slot])
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+        || ask (nativeLv2Slots[slot])
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+        || ask (nativeVst3Slots[slot])
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_AU
+        || ask (nativeAuSlots[slot])
+#endif
+        ;
+}
+
+bool AuxLaneStrip::insertPlays (std::size_t slot) const noexcept
+{
+    return anyInsert (slot, [] (const auto& candidate) { return candidate.plays(); });
+}
+
+bool AuxLaneStrip::insertRestorePending (std::size_t slot) const noexcept
+{
+    return ! pendingBuiltinId[slot].empty()
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+        || hasPendingNativeClapRestore ((int) slot)
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+        || hasPendingNativeLv2Restore ((int) slot)
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+        || hasPendingNativeVst3Restore ((int) slot)
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_AU
+        || hasPendingNativeAuRestore ((int) slot)
+#endif
+        ;
+}
+
+void AuxLaneStrip::expectInserts (bool beforePrepare) noexcept
+{
+    for (std::size_t slot = 0; slot < insertExpected.size(); ++slot)
+        insertExpected[slot] = insertPlays (slot) || (beforePrepare && insertRestorePending (slot));
+    insertUsed.fill (false);
+    insertSounding.fill (false);
+    insertLost.store (false, std::memory_order_relaxed);
+}
+
+void AuxLaneStrip::noteInsertPlayed (std::size_t slot, const float* left, const float* right,
+                                     int numSamples, bool heard) noexcept
+{
+    if (! insertExpected[slot]) return;
+    static constexpr float kSound = 1.0e-6f;
+    const bool failed = anyInsert (slot, [] (const auto& candidate) { return candidate.lastBlockFailed(); });
+    const bool fed = dusk::audio::exceeds (insertScratchL.data(), numSamples, kSound)
+                  || dusk::audio::exceeds (insertScratchR.data(), numSamples, kSound);
+    const bool cutsOff = fed || insertSounding[slot];
+    insertUsed[slot] = insertUsed[slot] || cutsOff;
+    if (heard && (insertPlays (slot) ? failed && cutsOff : insertUsed[slot]))
+        insertLost.store (true, std::memory_order_relaxed);
+    if (! failed)
+        insertSounding[slot] = dusk::audio::endsExceeding (left, numSamples, kSound)
+                            || dusk::audio::endsExceeding (right, numSamples, kSound);
+}
+
 void AuxLaneStrip::processStereoBlock (float* L, float* R, int numSamples,
                                           const float* const* deviceInputs,
                                           int   numDeviceInputs,
@@ -622,6 +691,7 @@ void AuxLaneStrip::processStereoBlock (float* L, float* R, int numSamples,
                 builtinSlots[sIdx].processStereo (L, R, L, R, numSamples, nullptr, transport);
             else
                 slots[sIdx].processStereoBlock (L, R, numSamples, pluginMidiScratch, transport);
+            noteInsertPlayed (sIdx, L, R, numSamples, ! muted);
         }
         else if (activeInsertMode[sIdx] == kInsertHardware)
         {

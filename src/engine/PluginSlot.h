@@ -147,6 +147,21 @@ public:
 
     bool wasAutoBypassed() const noexcept { return autoBypassed.load (std::memory_order_relaxed); }
     void clearAutoBypass() noexcept;
+    // Whether a loaded plug-in plays the slot's blocks, rather than being
+    // bypassed, cut off by the watchdog or gone with its sandbox. Any thread.
+    bool plays() const noexcept { return isLoaded() && ! isBypassed() && ! wasAutoBypassed(); }
+    // Audio thread, after a block: whether a plug-in that plays() was not given
+    // it, because the message thread was in the slot.
+    bool lastBlockFailed() const noexcept { return blockFailed && isLoaded(); }
+    // Whether the blocks that follow are an offline render, and that render's
+    // cancel flag. It waits for a slow plug-in: the watchdog's budget does not
+    // apply, and a sandboxed plug-in has longer to answer, until the render is
+    // cancelled. Audio thread, between blocks.
+    void setOfflineRender (bool offline, const std::atomic<bool>* cancelled) noexcept
+    {
+        offlineRender = offline;
+        renderCancelled = cancelled;
+    }
 
     // OOP child process exited (crashed or killed). Always false without
     // OOP support.
@@ -380,14 +395,18 @@ private:
     std::atomic<juce::AudioPluginInstance*> currentInstance { nullptr };
     std::atomic<bool> bypassed { false };
     std::atomic<bool> autoBypassed { false };
+    bool offlineRender = false;
+    const std::atomic<bool>* renderCancelled = nullptr;
+    bool blockFailed = false;   // audio thread
     std::atomic<bool> historyResetPending { true };
 
     // Per-instance prepare<->process exclusion (the Tracktion ExternalPlugin
     // pattern). The audio/worker thread TRY-locks around the plugin's
     // processBlock - if prepareToPlay/releaseResources holds the lock the
-    // block passes dry, one inaudible skip. The message-thread mutators take
-    // it blocking, so a plugin can never be re-prepared mid-processBlock even
-    // on a reconfigure path the engine-level gate didn't anticipate.
+    // block passes dry, one inaudible skip, and a block of an offline render
+    // waits instead. The message-thread mutators take it blocking, so a plugin
+    // can never be re-prepared mid-processBlock even on a reconfigure path the
+    // engine-level gate didn't anticipate.
     dusk::SpinLock processLock;
     hosting::StandardVst3Midi standardMidi;
     bool standardVst3 = false;
@@ -548,6 +567,8 @@ private:
     // glitch on most kernels) and well over a misbehaving plugin's typical
     // stall.
     static constexpr long long kOopProcessTimeoutNs = 100'000'000LL;
+    // Where nothing waits for the block to sound, only a hung child is late.
+    static constexpr long long kOopRenderTimeoutNs = 10'000'000'000LL;
 
     // The OOP round-trip serialises MIDI to raw bytes; processBlockSync takes
     // a dusk::MidiBuffer. Bridged once per block from the caller's juce buffer

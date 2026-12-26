@@ -712,6 +712,7 @@ void ClapInstance::processBlock (const hosting::PortBuffers& io) noexcept
                 std::memset (io.mainOut[c], 0, sizeof (float) * (size_t) numFrames);
     };
 
+    blockFailed = true;
     if (! active || plugin == nullptr || plugin->process == nullptr
         || numFrames <= 0 || numFrames > maxFrames
         || io.mainOut == nullptr || io.mainOutChannels <= 0)
@@ -874,8 +875,8 @@ void ClapInstance::processBlock (const hosting::PortBuffers& io) noexcept
     // This process() answers any request_flush made before it.
     (void) hostObj.consumeFlushRequest();
     processCalls.store (processCalls.load (std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-    if (plugin->process (plugin, &p) == CLAP_PROCESS_ERROR)
-        clearOutputs();
+    blockFailed = plugin->process (plugin, &p) == CLAP_PROCESS_ERROR;
+    if (blockFailed) clearOutputs();
     // A capture between enqueue and application must not make this edit clean.
     if (paramsApplied)
         hostObj.markStateChanged();

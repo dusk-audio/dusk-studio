@@ -201,6 +201,7 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
     // Keep the audio path offline until the message thread has rebuilt every
     // bus array and its scratch storage for the component's new shape.
     std::atomic<bool> ioChanged { false };
+    bool blockFailed = false;   // audio thread
     // kParamTitlesChanged arrived; the drain timer re-snapshots on the message
     // thread (misbehaving plugins fire restartComponent off-thread, and the
     // snapshot allocates).
@@ -480,6 +481,7 @@ Vst3Instance::~Vst3Instance() { impl->destroy(); }
 
 const hosting::PortLayout& Vst3Instance::portLayout() const noexcept { return impl->layout; }
 bool Vst3Instance::isActive() const noexcept { return impl->active; }
+bool Vst3Instance::lastBlockFailed() const noexcept { return impl->blockFailed; }
 int  Vst3Instance::getLatencySamples() const noexcept { return impl->latencySamples; }
 Vst3HostContext&       Vst3Instance::getHost()       noexcept { return impl->host; }
 const Vst3HostContext& Vst3Instance::getHost() const noexcept { return impl->host; }
@@ -894,6 +896,7 @@ void Vst3Instance::processBlock (const hosting::PortBuffers& io) noexcept
                 std::memset (io.mainOut[c], 0, sizeof (float) * (size_t) numFrames);
     };
 
+    impl->blockFailed = true;
     if (! impl->active || ! impl->processing
         || impl->ioChanged.load (std::memory_order_acquire)
         || numFrames <= 0 || numFrames > impl->maxFrames
@@ -1200,8 +1203,8 @@ void Vst3Instance::processBlock (const hosting::PortBuffers& io) noexcept
     }
 
     impl->inParams.finalize();
-    if (impl->processor->process (impl->processData) != kResultOk)
-        clearOutputs();
+    impl->blockFailed = impl->processor->process (impl->processData) != kResultOk;
+    if (impl->blockFailed) clearOutputs();
     // A capture taken between a write and this block must not leave it clean.
     impl->publishProcessedChanges (hostWritesApplied);
 }

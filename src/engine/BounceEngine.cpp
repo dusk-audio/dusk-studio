@@ -213,14 +213,18 @@ std::error_code copyAccessPermissions (const std::filesystem::path& source,
     return {};
 }
 
-#if DUSKSTUDIO_HAS_MULTISAMPLE
-const char* pendingSoundfontRefusal (const AudioEngine& engine)
+// Why no render can start while something it would play is still loading, or
+// null. Message thread.
+const char* loadingRefusal (const AudioEngine& engine)
 {
-    return engine.multisampleLoadsAwaitDevice()
-        ? "Soundfonts cannot finish loading with no audio device open. Open Settings \xE2\x86\x92 Audio and select a device, then render again."
-        : "Wait for soundfont loading to finish, then render again.";
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    if (engine.multisampleLoadsAwaitDevice())
+        return "Soundfonts cannot finish loading with no audio device open. Open Settings \xE2\x86\x92 Audio and select a device, then render again.";
+    if (engine.hasPendingMultisampleLoads())
+        return "Wait for soundfont loading to finish, then render again.";
+   #endif
+    return engine.hasPendingPluginLoads() ? "Wait for plug-in loading to finish, then render again." : nullptr;
 }
-#endif
 } // namespace
 
 // A render on its way to `destination`, in a folder of its own beside it.
@@ -329,6 +333,8 @@ bool BounceEngine::takeEngineOffline()
     {
         engine.detachAudioCallback();
         engine.settleStripSettings();
+        for (int t = 0; t < Session::kNumTracks; ++t) engine.getChannelStrip (t).expectInsert (true);
+        for (int a = 0; a < Session::kNumAuxLanes; ++a) engine.getAuxLaneStrip (a).expectInserts (true);
         engine.setRenderOversamplingOverride (renderOversamplingFactor);
         engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
         // What live playing could not read is not the render's.
@@ -337,14 +343,27 @@ bool BounceEngine::takeEngineOffline()
     });
 }
 
-bool BounceEngine::soundfontCutShort()
+bool BounceEngine::audioLost()
 {
+    const auto insertLost = [this] (const char* where, int index)
+    {
+        setError ("The plug-in on " + std::string (where) + ' ' + std::to_string (index + 1)
+                  + " stopped during the render. Load it again, or bypass or remove it to render without it.");
+        return true;
+    };
+    // A freeze prints its track before the sends.
+    for (int a = 0; a < Session::kNumAuxLanes && renderMode != Mode::FreezeTrack; ++a)
+        if (engine.getAuxLaneStrip (a).insertWasLost()) return insertLost ("aux", a);
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
-        if (engine.getChannelStrip (t).soundfontFailuresSinceMark() == 0) continue;
-        setError ("A sample of the soundfont on track " + std::to_string (t + 1) + " could not be read. "
+        const auto& strip = engine.getChannelStrip (t);
+        if (strip.insertWasLost()) return insertLost ("track", t);
+        const bool sample = strip.soundfontFailuresSinceMark() != 0;
+        if (! sample && strip.takeFailuresSinceMark() == 0) continue;
+        setError ((sample ? "A sample of the soundfont on track " : "An audio file on track ")
+                  + std::to_string (t + 1) + " could not be read. "
                   "Check that the drive holding its files is connected, "
-                  "choose Reload in the soundfont's editor, then render again.");
+                  + (sample ? "choose Reload in the soundfont's editor, " : "") + "then render again.");
         return true;
     }
     return false;
@@ -467,8 +486,8 @@ bool BounceEngine::processOfflineBlock (
         if (engine.getGatedBlockCount() == gatedBefore)
         {
             playedUpTo += numSamples;
-            if (soundfontCutShort()) return false;
-            if (playbackUndisturbed()) return true;
+            // Asked first: moved playback also reads where nothing is ready.
+            if (playbackUndisturbed()) return ! audioLost();
             setError ("Playback was stopped or moved during the render");
             return false;
         }
@@ -710,13 +729,11 @@ bool BounceEngine::prepareRender (double sr, int bs, double tail, Mode mode, For
 {
     if (rendering.load (std::memory_order_acquire)) return false;
 
-   #if DUSKSTUDIO_HAS_MULTISAMPLE
-    if (engine.hasPendingMultisampleLoads())
+    if (const auto* refusal = loadingRefusal (engine))
     {
-        setError (pendingSoundfontRefusal (engine));
+        setError (refusal);
         return false;
     }
-   #endif
 
     // FreezeTrack is reachable only through startFreeze(), which initialises
     // freezeTrackIndex / freezeLenSamples. Entering the generic path would run a
@@ -1407,7 +1424,7 @@ bool BounceEngine::runRealtimeMode()
                     succeeded = false;
                     break;
                 }
-                if (engine.hasRealtimeBounceRolled() && soundfontCutShort())
+                if (engine.hasRealtimeBounceRolled() && audioLost())
                 {
                     succeeded = false;
                     break;
@@ -1493,13 +1510,11 @@ bool BounceEngine::startFreeze (int trackIndex, const std::filesystem::path& out
     if (rendering.load (std::memory_order_acquire))
         return false;
 
-   #if DUSKSTUDIO_HAS_MULTISAMPLE
-    if (engine.hasPendingMultisampleLoads())
+    if (const auto* refusal = loadingRefusal (engine))
     {
-        setError (pendingSoundfontRefusal (engine));
+        setError (refusal);
         return false;
     }
-   #endif
     if (! claimEngine()) return false;
     setError ("");
 
