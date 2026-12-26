@@ -357,11 +357,32 @@ ScenarioResult runOpenThroughAnotherSessionsFolder (ScenarioContext& ctx)
     engine.prepareForSelfTest (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
     expectOpened ("the restore left for the first prepare");
 
+    // A known slot can still be opened through its link when the folder that
+    // lists the slots cannot be read. Its next/ belongs to the other session.
+    const auto slots = other / "state" / "lv2";
+    const auto drums = other / "drums";
+    std::error_code error;
+    const auto permissions = fs::status (slots, error).permissions();
+    if (! error) fs::rename (slots / "track01", drums, error);
+    if (! error) fs::create_directory_symlink (drums, slots / "track01", error);
+    if (! error) fs::permissions (slots, fs::perms::owner_exec, error);
+    if (! ctx.expect (! error, "could not restrict the slot listing: " + error.message())) return ctx.verdict();
+    const auto before = contentsOf (drums);
+    plugins.open (plugins.sessionFile());
+    plugins.expectRestored ("the session opened without listing the slots", 0.25, true);
+    AudioEngine::PreparedPluginState refused;
+    std::string why;
+    ctx.expect (! engine.preparePluginStateForSave (refused, why, nullptr, ctx.sessionDir())
+                    && why.rfind ("Track 1 - ", 0) == 0,
+                "the save did not ask about the track's slot: " + why);
+    fs::permissions (slots, permissions, error);
+    ctx.expect (! error && before.count ("next/recording.txt") == 1 && contentsOf (drums) == before,
+                "the other session's linked slot changed");
+
     // Save As captures into a folder of the session's own.
     const auto own = ctx.tempDir() / "own";
-    std::string why;
+    why.clear();
     ctx.expect (engine.publishPluginStateForSave (true, nullptr, &why, own), "a save into a new folder failed: " + why);
-    std::error_code error;
     const auto root = fs::weakly_canonical (own, error);
     for (const auto* slot : { "track01", "aux1_slot1" })
     {

@@ -186,6 +186,22 @@ TEST_CASE ("A linked LV2 state folder is another session's only when that sessio
         duskstudio::test::linkFolder (original / "drums", second / "state" / "lv2" / "track01");
     }
    #if ! defined(_WIN32)
+    SECTION ("the other slot is a link whose parent permits traversal but not listing")
+    {
+        stdfs::rename (slot, original / "drums");
+        duskstudio::test::linkFolder (original / "drums", slot);
+        stdfs::create_directories (second / "state" / "lv2");
+        const auto alias = second / "state" / "lv2" / "track01";
+        duskstudio::test::linkFolder (slot, alias);
+        writeSession (original / "session.json", "the latest");
+
+        const auto permissions = stdfs::status (slot.parent_path()).permissions();
+        stdfs::permissions (slot.parent_path(), stdfs::perms::owner_exec);
+        CHECK (stdfs::equivalent (alias, original / "drums"));
+        CHECK (otherSessionHolding (second, "track01") == original);
+        stdfs::permissions (slot.parent_path(), permissions);
+        return;
+    }
     SECTION ("the state folder is a link that goes up from where another one leads")
     {
         stdfs::create_directories (original / "takes");
@@ -296,6 +312,14 @@ TEST_CASE ("A link in an LV2 slot's folder makes the slot another session's", "[
         writeSession (original / "session.json", "the latest");
         CHECK (otherSessionHolding (second, "track01") == original);
         CHECK (otherSessionHolding (original, "track01").empty());
+
+       #if ! defined(_WIN32)
+        const auto permissions = stdfs::status (secondSlot).permissions();
+        stdfs::permissions (secondSlot, stdfs::perms::owner_exec | stdfs::perms::owner_write);
+        CHECK (stdfs::equivalent (secondSlot / name, slot / name));
+        CHECK (otherSessionHolding (second, "track01") == original);
+        stdfs::permissions (secondSlot, permissions);
+       #endif
 
         // The other session can keep it on a larger drive, with a link of its own.
         stdfs::create_directories (root / "drive");

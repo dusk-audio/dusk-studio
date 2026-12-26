@@ -90,11 +90,11 @@ inline std::filesystem::path normalizeStateDirectory (
 }
 
 // The links directly in a folder, by their own names.
-inline std::vector<std::filesystem::path> linksIn (const std::filesystem::path& folder)
+inline std::vector<std::filesystem::path> linksIn (const std::filesystem::path& folder, std::error_code& ec)
 {
     std::vector<std::filesystem::path> links;
-    std::error_code ec;
     std::filesystem::directory_iterator it (folder, ec);
+    if (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory) ec.clear();
     const std::filesystem::directory_iterator end;
     for (; ! ec && it != end; it.increment (ec))
     {
@@ -127,7 +127,13 @@ inline std::filesystem::path otherSessionHolding (const std::filesystem::path& s
         linked = linked || route.linked;
     };
     use (session / slotDir.lexically_relative (given));
-    for (const auto& link : linksIn (used.front())) use (link);
+    for (const auto& link : linksIn (used.front(), ec)) use (link);
+    // A cycle has no destination, and its repeated names are not sessions.
+    if (ec == std::errc::too_many_symbolic_link_levels) return {};
+    // Even without list permission, recovery and save can reach these by name.
+    if (ec)
+        for (const auto* name : { "cur", "prev", "prev.old", "next", "copy", "link" })
+            use (used.front() / name);
     if (! linked) return {};
 
     const auto isIn = [&used] (const std::filesystem::path& folder)
@@ -145,12 +151,16 @@ inline std::filesystem::path otherSessionHolding (const std::filesystem::path& s
         const auto slots = folder / "state" / "lv2";
         if (isIn (slots.parent_path()) || isIn (slots)) return folder;
         std::filesystem::directory_iterator other (slots, ec);
+        if (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory) continue;
         const std::filesystem::directory_iterator end;
         for (; ! ec && other != end; other.increment (ec))
         {
-            const auto links = linksIn (other->path());
-            if (isIn (other->path()) || std::any_of (links.begin(), links.end(), isIn)) return folder;
+            const auto links = linksIn (other->path(), ec);
+            if (ec || isIn (other->path()) || std::any_of (links.begin(), links.end(), isIn)) return folder;
         }
+        // A link can still reach a writable slot by name when the directory
+        // containing that name cannot be listed. Do not assume the slot is ours.
+        if (ec) return folder;
     }
     return {};
 }
