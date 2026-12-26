@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined (__linux__)
@@ -64,6 +65,8 @@ struct TuningOpts
     int fineTune        { 0 };   // igen 52, cents
     int sampleModes     { 0 };   // igen 54
     int pitchCorrection { 0 };   // shdr, cents
+    std::vector<std::pair<int, int>> instrumentGens {};
+    std::vector<std::pair<int, int>> presetGens     {};
 };
 
 constexpr std::uint32_t kPastTheData = 0x7fffffffU;
@@ -74,8 +77,11 @@ std::vector<std::uint8_t> tunedSf2 (const TuningOpts& o, int numSamples = 1, std
     phdr.name("pre0"); phdr.u16(0); phdr.u16(0); phdr.u16(0); phdr.u32(0); phdr.u32(0); phdr.u32(0);
     phdr.name("EOP");  phdr.u16(0); phdr.u16(0); phdr.u16(1); phdr.u32(0); phdr.u32(0); phdr.u32(0);
 
-    Sf2Buf pbag; pbag.u16(0); pbag.u16(0); pbag.u16(1); pbag.u16(0);
-    Sf2Buf pgen; pgen.u16(41); pgen.u16(0);   // 41 = instrument
+    Sf2Buf pbag; pbag.u16(0); pbag.u16(0);
+    pbag.u16(static_cast<std::uint16_t> (o.presetGens.size() + 1)); pbag.u16(0);
+    Sf2Buf pgen;
+    for (const auto& [gen, amount] : o.presetGens) { pgen.u16(static_cast<std::uint16_t> (gen)); pgen.s16(amount); }
+    pgen.u16(41); pgen.u16(0);   // 41 = instrument
 
     Sf2Buf inst;
     inst.name("inst0"); inst.u16(0);
@@ -84,10 +90,12 @@ std::vector<std::uint8_t> tunedSf2 (const TuningOpts& o, int numSamples = 1, std
     Sf2Buf ibag;
     Sf2Buf igen;
     Sf2Buf shdr;
+    const auto gensPerZone = static_cast<int> (o.instrumentGens.size()) + 5;
     for (int sample = 0; sample < numSamples; ++sample)
     {
-        ibag.u16(static_cast<std::uint16_t> (sample * 5)); ibag.u16(0);
+        ibag.u16(static_cast<std::uint16_t> (sample * gensPerZone)); ibag.u16(0);
         igen.u16(43); igen.u16(0x7F00);
+        for (const auto& [gen, amount] : o.instrumentGens) { igen.u16(static_cast<std::uint16_t> (gen)); igen.s16(amount); }
         igen.u16(51); igen.s16(o.coarseTune);
         igen.u16(52); igen.s16(o.fineTune);
         igen.u16(54); igen.s16(o.sampleModes);
@@ -100,7 +108,7 @@ std::vector<std::uint8_t> tunedSf2 (const TuningOpts& o, int numSamples = 1, std
         shdr.u32(44100); shdr.u8(60); shdr.u8((std::uint8_t) (std::int8_t) o.pitchCorrection);
         shdr.u16(0); shdr.u16(1);
     }
-    ibag.u16(static_cast<std::uint16_t> (numSamples * 5)); ibag.u16(0);
+    ibag.u16(static_cast<std::uint16_t> (numSamples * gensPerZone)); ibag.u16(0);
     shdr.name("EOS");  shdr.u32(0); shdr.u32(0); shdr.u32(0); shdr.u32(0);
     shdr.u32(0);     shdr.u8(0);  shdr.u8(0); shdr.u16(0); shdr.u16(0);
 
@@ -243,6 +251,46 @@ TEST_CASE("Sf2ToSfz: maps the SF2 loop modes onto their SFZ equivalents", "[sf2c
     {
         const auto sfz = convertTuned({ 0, 0, 0, 0 });
         REQUIRE_FALSE(dusk::text::contains(sfz, "loop_mode="));
+    }
+}
+
+// The engine starts a filter that has no cutoff at 0 Hz, which leaves next to
+// nothing of the note.
+TEST_CASE("Sf2ToSfz: never writes a resonance without its cutoff", "[sf2conv]")
+{
+    static constexpr int kFilterFc = 8;   // absolute cents
+    static constexpr int kFilterQ  = 9;   // centibels
+    TuningOpts opts;
+
+    SECTION("a preset gives a filter that is wide open a resonance")
+    {
+        opts.instrumentGens = { { kFilterFc, 13508 } };
+        opts.presetGens     = { { kFilterQ, 60 } };
+        REQUIRE(dusk::text::contains(convertTuned(opts), " cutoff=20000.0 fil_type=lpf_2p resonance=6.00"));
+    }
+
+    SECTION("an instrument gives a resonance and leaves the cutoff at its default")
+    {
+        opts.instrumentGens = { { kFilterQ, 60 } };
+        REQUIRE(dusk::text::contains(convertTuned(opts), " cutoff=19912.6 fil_type=lpf_2p resonance=6.00"));
+    }
+
+    SECTION("a filter that is wide open and has no resonance is left out")
+    {
+        opts.instrumentGens = { { kFilterFc, 13508 }, { kFilterQ, 0 } };
+        const auto sfz = convertTuned(opts);
+        REQUIRE_FALSE(dusk::text::contains(sfz, "cutoff="));
+        REQUIRE_FALSE(dusk::text::contains(sfz, "fil_type="));
+        REQUIRE_FALSE(dusk::text::contains(sfz, "resonance="));
+    }
+
+    SECTION("a filter without a resonance keeps its cutoff alone")
+    {
+        opts.instrumentGens = { { kFilterFc, 9600 } };
+        opts.presetGens     = { { kFilterFc, 1200 } };
+        const auto sfz = convertTuned(opts);
+        REQUIRE(dusk::text::contains(sfz, " cutoff=4186.1 fil_type=lpf_2p"));
+        REQUIRE_FALSE(dusk::text::contains(sfz, "resonance="));
     }
 }
 

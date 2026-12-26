@@ -448,6 +448,10 @@ canonical source.
   built into release versions and ended the app when one failed. A file that set
   CC 512, one past the last CC there is, was enough. The checks are left out now,
   and the engine ignores such numbers.
+- **Some SoundFont instruments were silent.** Notes whose filter is wide open but
+  has a resonance came out next to nothing. In the FluidR3 bank those were the
+  hi-hats of the standard drum kit, the steel drums, the fiddle and the bright
+  grand piano, among others. They sound now.
 - **The MASTERING Target list could open twice.** At some UI scales, 80% and
   120% among them, the list closed and opened again a moment after a click, and
   a quick pick was lost. It opens once now.

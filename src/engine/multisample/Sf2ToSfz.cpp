@@ -296,18 +296,20 @@ Sf2Conversion convertSf2Preset(const juce::File& sf2,
                 env += " ampeg_release=" + fmtF(tcToSec(it->second), 4);
 
             // Lowpass filter
-            // initialFilterFc is absolute cents (8.176 Hz reference);
-            // default 13500 cents (~20 kHz) = effectively open, skip.
+            // initialFilterFc is absolute cents (8.176 Hz reference). From the
+            // default of 13500 cents (~20 kHz) up, a filter without resonance
+            // does nothing. One with a resonance needs its cutoff written too:
+            // the engine starts a filter that has none at 0 Hz.
             const int fcCents = genOr(eff, kGenInitialFilterFc, 13500)
                               + genOr(presetLayer, kGenInitialFilterFc, 0);
-            if (fcCents < 13500)
-            {
-                const double hz = 8.176 * std::pow(2.0, (double) fcCents / 1200.0);
-                env += " cutoff=" + fmtF(std::clamp(hz, 20.0, 22000.0), 1)
-                     + " fil_type=lpf_2p";
-            }
             const int resCb = genOr(eff, kGenInitialFilterQ, 0)
                             + genOr(presetLayer, kGenInitialFilterQ, 0);
+            if (fcCents < 13500 || resCb > 0)
+            {
+                const double hz = 8.176 * std::pow(2.0, (double) fcCents / 1200.0);
+                env += " cutoff=" + fmtF(std::clamp(hz, 20.0, 20000.0), 1)
+                     + " fil_type=lpf_2p";
+            }
             if (resCb > 0)
                 env += " resonance=" + fmtF((double) resCb / 10.0, 2);
 
