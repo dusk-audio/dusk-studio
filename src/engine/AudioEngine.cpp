@@ -24,7 +24,6 @@
 #include "../session/MidiMerge.h"
 #include "../session/MidiRecovery.h"
 #include "../session/MidiBindingState.h"
-#include "../session/SavedLv2States.h"
 #include "../session/TakeComp.h"
 #include "../session/TrackMove.h"
 #include "DeviceFallbackMessage.h"
@@ -39,6 +38,9 @@
 #include "../foundation/Text.h"
 #if DUSKSTUDIO_HAS_NATIVE_AU
  #include "au/AuBundle.h"
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+ #include "lv2/Lv2StatePaths.h"
 #endif
 #if ! defined(__linux__) && ! DUSKSTUDIO_HAS_NATIVE_COREMIDI
  #include "midi/JuceMidiBackend.h"
@@ -3515,7 +3517,7 @@ bool AudioEngine::preparePluginStateForSave (PreparedPluginState& prepared,
     const auto checkStateFolder = [&] (const lv2::NativeLv2Slot& slot, const std::string& tag,
                                        const std::string& location, int owner)
     {
-        const auto other = savedlv2states::otherSessionHolding (lv2StateRoot, tag);
+        const auto other = lv2::statepaths::otherSessionHolding (lv2StateDirFor (lv2StateRoot, tag));
         if (other.empty()) return;
         pending.lv2Kept.push_back (owner);
         if (keepFrom != nullptr

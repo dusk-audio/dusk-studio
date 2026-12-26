@@ -385,6 +385,10 @@ canonical source.
   files counted that session's files as their own. They leave linked folders
   alone now, and Clean out says why. A save no longer puts an LV2 plug-in's
   files into another session's folder either: it names the plug-in and asks.
+  Opening such a session changes nothing there: its LV2 plug-ins read copies.
+- **An LV2 plug-in could come back with another file.** Two files of one name
+  from different folders could change places in it at the second save, and a
+  duplicated track could take the wrong one of them.
 - **A bounce finished with notes missing when a soundfont lost a sample.** A
   sample that could no longer be read, on an unplugged drive for one, or whose
   file had become shorter, cut its notes short without a word. So did a read

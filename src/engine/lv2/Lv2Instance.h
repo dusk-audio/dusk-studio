@@ -87,7 +87,9 @@ public:
     // + in-memory state:interface - the pre-file-state behaviour). Set by
     // the engine before saveState/loadState. saveState stages a new generation,
     // then rotates <dir>/prev <- <dir>/cur only after serialization succeeds;
-    // loadState resolves the blob's abstract paths against cur/.
+    // loadState resolves the blob's abstract paths against cur/. When a link makes
+    // the directory another session's (statepaths::otherSessionHolding), nothing in
+    // it changes: loadState works on a copy and saveState fails.
     void setStateDirectory (const std::filesystem::path& dir);
 
     // After an accepted loadState: the files its state uses that are not there,

@@ -2,6 +2,7 @@
 
 #include "TestFolderLink.h"
 #include "TestTempDirectory.h"
+#include "engine/lv2/Lv2StatePaths.h"
 #include "foundation/Base64.h"
 #include "session/SavedLv2States.h"
 
@@ -144,7 +145,10 @@ TEST_CASE ("A save leaves the LV2 states behind a linked folder to the session t
 
 TEST_CASE ("A linked LV2 state folder is another session's only when that session is there", "[session][lv2]")
 {
-    using duskstudio::savedlv2states::otherSessionHolding;
+    const auto otherSessionHolding = [] (const stdfs::path& session, const char* slotTag)
+    {
+        return duskstudio::lv2::statepaths::otherSessionHolding (session / "state" / "lv2" / slotTag);
+    };
     const duskstudio::test::TempDirectory temp ("dusk-saved-lv2-states-");
     const auto original = temp.path() / "original";
     const auto second = temp.path() / "second";
@@ -157,13 +161,23 @@ TEST_CASE ("A linked LV2 state folder is another session's only when that sessio
     {
         duskstudio::test::linkFolder (original / "state", second / "state");
     }
+    SECTION ("the state folder is a link to one that is a link itself")
+    {
+        stdfs::create_directories (temp.path() / "larger");
+        stdfs::rename (original / "state", temp.path() / "larger" / "state");
+        duskstudio::test::linkFolder (temp.path() / "larger" / "state", original / "state");
+        duskstudio::test::linkFolder (original / "state", second / "state");
+    }
     SECTION ("the slot is a link to another slot")
     {
         stdfs::create_directories (second / "state" / "lv2");
         duskstudio::test::linkFolder (slot, second / "state" / "lv2" / "track02");
+        // A shell completes the name of a folder with a slash behind it.
+        duskstudio::test::linkFolder (slot / "", second / "state" / "lv2" / "track03");
         CHECK (otherSessionHolding (second, "track02").empty());
         writeSession (original / "session.json", "the latest");
         CHECK (stdfs::equivalent (otherSessionHolding (second, "track02"), original));
+        CHECK (stdfs::equivalent (otherSessionHolding (second, "track03"), original));
         CHECK (otherSessionHolding (second, "track01").empty());
         return;
     }

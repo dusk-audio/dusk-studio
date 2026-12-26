@@ -5,6 +5,7 @@
 #include "Lv2Worker.h"
 #include "../hosting/MidiFit.h"
 #include "../hosting/SpscRing.h"
+#include "../../foundation/Fs.h"
 
 #include <lilv/lilv.h>
 #include <lv2/core/lv2.h>
@@ -32,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -47,6 +49,85 @@ constexpr size_t kControlInBytes = 64 * 1024;
 
 // Bit for bit, so a write repeating the stored value is no edit.
 bool sameValue (float a, float b) noexcept { return std::memcmp (&a, &b, sizeof a) == 0; }
+
+// Every folder this program has had plug-ins' state files in. A plug-in keeps
+// the paths it restored from when Save As moves the session on, and so do the
+// states kept for Undo and handed to a duplicated track, so any instance can
+// name a file in any of them. For the same reason the copies made of another
+// session's or slot's files stay until the program ends. Message thread only.
+class StateFolders
+{
+public:
+    ~StateFolders()
+    {
+        std::error_code ignored;
+        if (! copies.empty()) std::filesystem::remove_all (copies, ignored);
+    }
+
+    void add (const std::filesystem::path& stateDir)
+    {
+        if (! stateDir.empty()) slots.insert (statepaths::slotsFolder (stateDir));
+    }
+
+    bool hold (const std::filesystem::path& file) const
+    {
+        return std::any_of (slots.begin(), slots.end(),
+                            [&file] (const auto& folder) { return statepaths::isWithin (folder, file); });
+    }
+
+    std::filesystem::path makeCopyFolder (std::error_code& ec)
+    {
+        if (! makeCopies (ec)) return {};
+        auto folder = copies / std::to_string (++copyCount);
+        std::filesystem::create_directory (folder, ec);
+        return ec ? std::filesystem::path {} : folder;
+    }
+
+    // The path a plug-in is to keep for a file its state names in a slot's folder,
+    // `own` being its own slot's. It saves by that path again, and shows it to the
+    // user, while each save gives the names in cur/ to the files it has by then.
+    // So the user's own file goes by its own path, and one out of another slot's
+    // folder by that of a copy which nothing writes to. A missing file stays the
+    // link that finds it again once it is back. Empty when the copy cannot be made.
+    std::filesystem::path lastingPath (const std::filesystem::path& given, const std::filesystem::path& own)
+    {
+        std::error_code ec;
+        if (! hold (given)) return given;
+        const auto file = statepaths::linkedFile (given);
+        if (! std::filesystem::exists (file, ec)) return given;
+        if (! hold (file)) return file;
+        if (statepaths::isWithin (own, given) || (! copies.empty() && statepaths::isWithin (copies, given))
+            || ! std::filesystem::is_regular_file (file, ec))
+            return given;
+        if (! makeCopies (ec)) return {};
+        const auto files = copies / "files";
+        std::filesystem::create_directory (files, ec);
+        auto copy = statepaths::storedCopy (file, files, ec);
+        return ec ? std::filesystem::path {} : copy;
+    }
+
+private:
+    bool makeCopies (std::error_code& ec)
+    {
+        ec.clear();
+        if (! copies.empty()) return true;
+        const auto root = dusk::fs::createUniqueTempDirectory ("dusk-lv2-state-", dusk::fs::tempDir(), &ec);
+        if (root.empty()) return false;
+        copies = statepaths::normalizeStateDirectory (root);
+        slots.insert (copies);
+        return true;
+    }
+
+    std::set<std::filesystem::path> slots;
+    std::filesystem::path copies;
+    int copyCount = 0;
+};
+
+StateFolders& stateFolders()
+{
+    static StateFolders folders;
+    return folders;
+}
 } // namespace
 
 struct Lv2Instance::Impl
@@ -167,6 +248,11 @@ struct Lv2Instance::Impl
     // absolute ourselves. Returned strings are malloc'd - the plugin frees
     // them through freePathCb (or plain free()), per the state spec.
     std::filesystem::path stateDir;
+    // A link can make stateDir another session's. Nothing is written there: a
+    // restore works on a copy, and a save is refused.
+    bool stateDirIsAnothers = false;
+    // The folder whose cur/ a restore finds and makes files in: stateDir or that copy.
+    std::filesystem::path restoreDir;
     // A failed restore leaves the instance at defaults. Refuse later snapshots
     // from that instance so an ignored restore error cannot rotate away the
     // carried file-backed generations with a default-state save.
@@ -183,7 +269,7 @@ struct Lv2Instance::Impl
     char* refusedStatePath()
     {
         stateRestoreFailed = true;
-        auto root = stateDir;
+        auto root = restoreDir;
         if (root.empty())
         {
             std::error_code ec;
@@ -199,22 +285,23 @@ struct Lv2Instance::Impl
     {
         auto* self = static_cast<Impl*> (handle);
         if (abstractPath == nullptr) return self->refusedStatePath();
-        const auto absolute = statepaths::toAbsolute (self->stateDir, abstractPath);
+        const auto absolute = statepaths::toAbsolute (self->restoreDir, abstractPath);
         // A refused blob value must not fall through as the relative string it
         // came in as: the plugin would resolve it against the process working
         // directory and read a file outside the session entirely.
         if (absolute.empty()) return self->refusedStatePath();
         auto& missing = self->missingStateFiles;
-        auto name = statepaths::missingFileName (self->stateDir, std::filesystem::u8path (absolute));
+        auto name = statepaths::missingFileName (self->restoreDir, std::filesystem::u8path (absolute));
         if (! name.empty() && std::find (missing.begin(), missing.end(), name) == missing.end())
             missing.push_back (std::move (name));
-        return ::strdup (absolute.c_str());
+        const auto lasting = stateFolders().lastingPath (std::filesystem::u8path (absolute), self->stateDir);
+        return lasting.empty() ? self->refusedStatePath() : ::strdup (lasting.u8string().c_str());
     }
     static char* abstractPathCb (LV2_State_Map_Path_Handle handle, const char* absolutePath)
     {
         if (absolutePath == nullptr) return nullptr;
         auto* self = static_cast<Impl*> (handle);
-        return ::strdup (statepaths::toAbstract (self->stateDir, absolutePath).c_str());
+        return ::strdup (statepaths::toAbstract (self->restoreDir, absolutePath).c_str());
     }
     static char* makePathCb (LV2_State_Make_Path_Handle handle, const char* requestedPath)
     {
@@ -222,7 +309,7 @@ struct Lv2Instance::Impl
         if (requestedPath == nullptr) return self->refusedStatePath();
         std::error_code ec;
         const auto path = statepaths::makeRestorePath (
-            self->stateDir, requestedPath, ec);
+            self->restoreDir, requestedPath, ec);
         return ec ? self->refusedStatePath() : ::strdup (path.u8string().c_str());
     }
     static void freePathCb (LV2_State_Free_Path_Handle, char* path) { ::free (path); }
@@ -1351,6 +1438,8 @@ void Lv2Instance::processBlock (const hosting::PortBuffers& io) noexcept
 void Lv2Instance::setStateDirectory (const std::filesystem::path& dir)
 {
     impl->stateDir = statepaths::normalizeStateDirectory (dir);
+    impl->stateDirIsAnothers = ! statepaths::otherSessionHolding (dir).empty();
+    stateFolders().add (impl->stateDir);
 }
 
 void Lv2Instance::addEditorReleaseHook (std::weak_ptr<std::function<void()>> hook)
@@ -1392,7 +1481,7 @@ bool Lv2Instance::saveState (std::vector<uint8_t>& out) const
 
     out.clear();
     if (impl->instance == nullptr || impl->plugin == nullptr || impl->world == nullptr
-        || impl->stateRestoreFailed)
+        || impl->stateRestoreFailed || impl->stateDirIsAnothers)
         return false;
 
     // Snapshot control-port values + the plugin's state:interface blob (JUCE-
@@ -1445,7 +1534,10 @@ bool Lv2Instance::saveState (std::vector<uint8_t>& out) const
         "urn:duskstudio:lv2state", savePath.c_str(), stateFile);
     lilv_state_free (state);
     statepaths::keepLinksToMissingFiles (impl->stateDir / "cur", next);
-    if (saveResult != 0 || ! statepaths::stampFiles (next, ec))
+    const auto isState = [] (const auto& file) { return stateFolders().hold (file); };
+    if (saveResult != 0
+        || ! statepaths::copyFilesOfOtherFolders (impl->stateDir, isState, ec)
+        || ! statepaths::stampFiles (next, ec))
     {
         statepaths::discardNextGeneration (impl->stateDir);
         return false;
@@ -1501,7 +1593,16 @@ bool Lv2Instance::loadStateInternal (const std::vector<uint8_t>& in,
     bool filesGone = false;
     std::error_code recoveryError;
     bool useFolder = ! impl->stateDir.empty() && recoverFileGeneration;
-    if (useFolder && ! statepaths::recoverGeneration (impl->stateDir, persistedState, recoveryError))
+    auto& dir = impl->restoreDir;
+    dir = impl->stateDirIsAnothers ? stateFolders().makeCopyFolder (recoveryError) : impl->stateDir;
+    const auto findGeneration = [&]
+    {
+        if (recoveryError) return false;
+        return impl->stateDirIsAnothers
+            ? statepaths::borrowGeneration (impl->stateDir, persistedState, dir, recoveryError)
+            : statepaths::recoverGeneration (dir, persistedState, recoveryError);
+    };
+    if (useFolder && ! findGeneration())
     {
         // A state without files is all in the session, whatever the folder
         // holds. One whose files are gone still has its settings: it gets a cur/
@@ -1509,7 +1610,7 @@ bool Lv2Instance::loadStateInternal (const std::vector<uint8_t>& in,
         useFolder = statepaths::mayNameFiles (persistedState);
         if (useFolder
             && (recoveryError != std::errc::state_not_recoverable
-                || ! statepaths::makeRoomForGeneration (impl->stateDir, recoveryError)))
+                || ! statepaths::makeRoomForGeneration (dir, recoveryError)))
         {
             impl->stateRestoreFailed = true;
             return false;
@@ -1520,9 +1621,9 @@ bool Lv2Instance::loadStateInternal (const std::vector<uint8_t>& in,
         // Reconciliation has just settled which generations survive, so this is
         // the one moment a full shared-store sweep is worth its walk. Saves
         // sweep only when they wrote a replacement revision.
-        statepaths::pruneUnreferencedSharedFiles (impl->stateDir);
+        statepaths::pruneUnreferencedSharedFiles (dir);
 
-        const auto cur = impl->stateDir / "cur";
+        const auto cur = dir / "cur";
         const auto stateFile = cur / statepaths::kStateFileName;
         std::vector<uint8_t> saved;
         if (statepaths::readStateFile (stateFile, saved) == statepaths::StateFileRead::failed)
