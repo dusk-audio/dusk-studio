@@ -269,7 +269,7 @@ struct Lv2Instance::Impl
     // Files the last restore asked for that are not there, named for the user.
     std::vector<std::string> missingStateFiles;
     // One of the user's that has been put back is news when it goes again. One the
-    // session had itself goes by its name alone, and only a restore finds it.
+    // session had itself goes by its path in the save, and only a restore finds it.
     void dropFilesThatAreBack()
     {
         const auto isBack = [] (const std::string& name)
@@ -432,6 +432,11 @@ struct Lv2Instance::Impl
     std::vector<std::atomic<float>> controlTargets;
     std::atomic<bool> controlsPending { false };
 
+    // On the first run after a restore a DAF plug-in publishes its controls. They
+    // are the ones saved, give or take what the text of the state and the steps
+    // of the plug-in round off, so nobody has edited anything.
+    bool answeringRestore = false;
+
     static ControlChangeRequest::Status requestControlChange (void* handle, uint32_t port, float value) noexcept
     {
         auto& self = *static_cast<Impl*> (handle);
@@ -447,9 +452,16 @@ struct Lv2Instance::Impl
         if (! sameValue (current, (float) requested))
         {
             self.controlsPending.store (true, std::memory_order_release);
-            self.markStateChanged();
+            if (! self.answeringRestore) self.markStateChanged();
         }
         return ControlChangeRequest::success;
+    }
+
+    void runInstance (uint32_t numFrames) noexcept
+    {
+        worker.beginRun();
+        lilv_instance_run (instance, numFrames);
+        answeringRestore = false;
     }
 
     // Input control ports + patch:writable float properties as a parameter
@@ -1478,8 +1490,7 @@ void Lv2Instance::processBlock (const hosting::PortBuffers& io) noexcept
 
     impl->readyAtomOutputs();
 
-    impl->worker.beginRun();
-    lilv_instance_run (impl->instance, (uint32_t) numFrames);
+    impl->runInstance ((uint32_t) numFrames);
     impl->worker.finishRun (io.offlineRender, io.renderCancelled);
 
     // A queued edit counts again once run() has taken it, so a capture taken in
@@ -1777,6 +1788,7 @@ bool Lv2Instance::loadStateInternal (const std::vector<uint8_t>& in,
         lilv_state_restore (state, impl->instance, &Impl::setPortValue, impl.get(),
                             0, feats.data());
     }
+    impl->answeringRestore = true;
     restoreRan = true;
     lilv_state_free (state);
     // Not every plug-in asks the host for the files it wants.
@@ -2047,8 +2059,7 @@ bool Lv2Instance::flushPendingWrites()
         const auto delivered = d.appendQueuedAtoms (0);
         if (pending != 0 && pending == d.atomRing.getNumReady()) return false;
         d.readyAtomOutputs();
-        d.worker.beginRun();
-        lilv_instance_run (d.instance, 0);
+        d.runInstance (0);
         d.worker.finishRun (true);
         d.applyQueuedPortWrites();
         if (d.collectPluginMessages (delivered.requestsValues) || delivered.changesState)

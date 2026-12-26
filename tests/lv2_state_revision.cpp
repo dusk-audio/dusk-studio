@@ -55,6 +55,12 @@ struct Lv2Probe
         REQUIRE (instance.getParamValue (levelId, value));
         return value;
     }
+    double gain() const
+    {
+        double value = -1.0;
+        REQUIRE (instance.getParamValue (Probe::kGainPort, value));
+        return value;
+    }
     LV2_URID urid (const char* uri) const { return map->map (map->handle, uri); }
 
     std::vector<std::uint8_t> object (LV2_URID type, const std::function<void (LV2_Atom_Forge&)>& body = {}) const
@@ -149,9 +155,7 @@ TEST_CASE ("Lv2Instance revisions follow persistent edits from the host, the UI 
         CHECK (fromHost > fromUi);
         probe.process();
         CHECK (probe.revision() == fromHost);
-        double gain = -1.0;
-        REQUIRE (probe.instance.getParamValue (Probe::kGainPort, gain));
-        CHECK_THAT (gain, WithinAbs (0.75, 1e-7));
+        CHECK_THAT (probe.gain(), WithinAbs (0.75, 1e-7));
     }
 
     SECTION ("patch writes count; requests, echoes and repeated values do not")
@@ -196,11 +200,19 @@ TEST_CASE ("Lv2Instance revisions follow persistent edits from the host, the UI 
         probe.instance.drainPatchFeedback();
         CHECK (probe.revision() > announced);
         CHECK_THAT (probe.level(), WithinAbs (Probe::kAnnouncedLevel, 1e-7));
+        const auto changed = probe.revision();
+        probe.send (probe.announce (Probe::MoveGain));
+        CHECK (probe.revision() == changed);
+        probe.process();
+        CHECK (probe.revision() > changed);
+        CHECK_THAT (probe.gain(), WithinAbs (Probe::kAnnouncedGain, 1e-7));
     }
 
     SECTION ("capture and reactivation keep the revision; a restore counts once")
     {
+        static constexpr float kSmallGain = 0.01f;
         probe.instance.setParamValue (probe.levelId, 0.6);
+        probe.instance.setParamValue (Probe::kGainPort, kSmallGain);
         probe.process();
         probe.instance.drainPatchFeedback();
         std::vector<std::uint8_t> saved;
@@ -223,6 +235,11 @@ TEST_CASE ("Lv2Instance revisions follow persistent edits from the host, the UI 
         restored.instance.drainPatchFeedback();
         CHECK (restored.revision() == loaded);
         CHECK_THAT (restored.level(), WithinAbs (0.6, 1e-7));
+        // The plug-in answered the restore with a value the text had rounded.
+        CHECK (restored.gain() > kSmallGain);
+        restored.send (restored.announce (Probe::MoveGain));
+        restored.process();
+        CHECK (restored.revision() > loaded);
     }
 }
 
@@ -326,9 +343,7 @@ TEST_CASE ("LV2 editor presets reach the worker and survive an immediate save",
     CHECK_THAT (restoredLevel (saved), WithinAbs (expected, 1e-7));
     Lv2Probe reopened;
     REQUIRE (reopened.instance.loadState (saved));
-    double gain = 0;
-    REQUIRE (reopened.instance.getParamValue (Probe::kGainPort, gain));
-    CHECK_THAT (gain, WithinAbs (expected, 1e-7));
+    CHECK_THAT (reopened.gain(), WithinAbs (expected, 1e-7));
 }
 
 TEST_CASE ("NativeLv2Slot flushes bindings and bypassed edits before a capture",

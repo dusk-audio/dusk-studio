@@ -37,7 +37,7 @@ struct Instance
     LV2_URID_Map* map = nullptr;
     const LV2_Worker_Schedule* worker = nullptr;
     const ControlChangeRequest* controls = nullptr;
-    bool presetReady = false;
+    bool presetReady = false, restored = false;
     LV2_URID dafState = 0, dpfState = 0;
     const float* inL = nullptr;
     const float* inR = nullptr;
@@ -98,6 +98,12 @@ void connectPort (LV2_Handle instance, uint32_t port, void* data)
         case 7: self.controlOut = static_cast<LV2_Atom_Sequence*> (data); break;
         default: break;
     }
+}
+
+void requestGain (const Instance& self, float value)
+{
+    if (self.controls != nullptr)
+        self.controls->requestChange (self.controls->handle, Probe::kGainPort, value);
 }
 
 void forgeLevel (Instance& self, LV2_Atom_Forge& forge, LV2_URID type)
@@ -162,6 +168,9 @@ void handle (Instance& self, const LV2_Atom_Object& object, LV2_Atom_Forge& forg
             case Probe::RepeatLevel:
                 forgeLevel (self, forge, self.patchSet);
                 break;
+            case Probe::MoveGain:
+                requestGain (self, Probe::kAnnouncedGain);
+                break;
             default:
                 break;
         }
@@ -171,12 +180,14 @@ void handle (Instance& self, const LV2_Atom_Object& object, LV2_Atom_Forge& forg
 void run (LV2_Handle instance, uint32_t frames)
 {
     auto& self = *static_cast<Instance*> (instance);
-    // Like DAF, publish the recalled controls on the first run after the worker.
-    if (self.presetReady && self.controls != nullptr)
-    {
-        self.controls->requestChange (self.controls->handle, Probe::kGainPort, self.levelValue);
-        self.presetReady = false;
-    }
+    // Like DAF, publish the controls on the first run after the worker recalled
+    // a preset, and after a restore. The text of a state keeps eight decimals,
+    // so the exact value of a small one can be a bit away from the port's.
+    if (self.presetReady)
+        requestGain (self, self.levelValue);
+    else if (self.restored && self.gain != nullptr)
+        requestGain (self, *self.gain < 0.05f ? std::nextafter (*self.gain, 1.0f) : *self.gain);
+    self.presetReady = self.restored = false;
     float peak = 0.0f;
     for (uint32_t i = 0; i < frames; ++i)
     {
@@ -228,6 +239,7 @@ LV2_State_Status restore (LV2_Handle instance, LV2_State_Retrieve_Function retri
     if (value == nullptr || size != sizeof (float) || type != self.atomFloat)
         return LV2_STATE_ERR_BAD_TYPE;
     std::memcpy (&self.levelValue, value, sizeof (float));
+    self.restored = true;
     return LV2_STATE_SUCCESS;
 }
 

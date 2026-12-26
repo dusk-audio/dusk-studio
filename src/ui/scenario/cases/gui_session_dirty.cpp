@@ -554,6 +554,7 @@ std::optional<ScenarioResult> runVst3Edits (GuiHost& host, ScenarioContext& ctx)
 #if DUSKSTUDIO_HAS_NATIVE_LV2
 constexpr int kLv2Lane = 2;
 constexpr std::uint32_t kProbeGainPort = 4;
+constexpr float kRoundedGain = 0.01f;   // the text of a state does not hold all of its bits
 constexpr const char* kStateProbeUri = "urn:duskstudio:test:state-probe";
 
 std::optional<ScenarioResult> runLv2Edits (GuiHost& host, ScenarioContext& ctx)
@@ -612,12 +613,29 @@ std::optional<ScenarioResult> runLv2Edits (GuiHost& host, ScenarioContext& ctx)
                     "Cancel did not keep the LV2 session open");
     } });
     pushSaveSteps (host, ctx, *steps);
-    steps->push_back ({ 0, [&host, &ctx, &session, savedState]
+    steps->push_back ({ 0, [&host, &ctx, &session, &slot, savedState]
     {
         ctx.expect (! host.sessionDirty(), "Save left an LV2 UI edit unsaved");
         ctx.expect (session.auxLane (kLv2Lane).nativeLv2StateBase64[0] != *savedState,
                     "Save did not write the LV2 UI edit");
+        slot.setParamValue (kProbeGainPort, kRoundedGain);
     } });
+    pushSaveSteps (host, ctx, *steps);
+    steps->push_back ({ 0, [&host, &ctx, &slot, canonical]
+    {
+        reopenSavedSession (host, canonical);
+        ctx.expect (slot.isLoaded(), "reopening did not restore the LV2");
+        ctx.expect (! host.sessionDirty(), "a session just opened with an LV2 plug-in read as unsaved");
+    } });
+    // The restored plug-in then publishes its own, exact value of the control.
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (! host.sessionDirty(), "a restored LV2 publishing its controls made the session unsaved");
+    }, [&slot]
+    {
+        double gain = 0.0;
+        return slot.getParamValue (kProbeGainPort, gain) && gain > (double) kRoundedGain;
+    }, "the restored LV2 never published its control" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }

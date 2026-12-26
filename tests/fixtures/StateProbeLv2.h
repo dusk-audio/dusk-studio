@@ -14,12 +14,14 @@ constexpr std::uint32_t kGainPort = 4;
 constexpr std::uint32_t kMeterPort = 5;
 constexpr float kDefaultGain = 0.25f;
 constexpr float kAnnouncedLevel = 0.9f;
+constexpr float kAnnouncedGain = 0.6f;
 
 // The Announce object's #what value: what the plug-in sends back.
 enum Announcement : std::int32_t
 {
     StateChanged = 1,
     ChangeLevel = 2,
-    RepeatLevel = 3
+    RepeatLevel = 3,
+    MoveGain = 4
 };
 } // namespace duskstudio::test::stateprobelv2
