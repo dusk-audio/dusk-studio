@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <vector>
 
 namespace duskstudio
@@ -40,4 +41,8 @@ struct UnreferencedAudio
 // heldRegion is a region kept off the timeline, such as the region clipboard's.
 UnreferencedAudio findUnreferencedAudio (const Session& session,
                                          const AudioRegion* heldRegion = nullptr);
+
+// The audio files the session's tracks need: those of every region, take and
+// freeze render, and what a reversed region was made from.
+std::set<std::filesystem::path> trackAudioFiles (const Session& session);
 } // namespace duskstudio

@@ -38,7 +38,7 @@ public:
     // when it cannot start. stems: as in BounceEngine::start.
     BounceDialog (AudioEngine& engine,
                    Session& session,
-                   const std::filesystem::path& outputFile,
+                   const RenderDestination& destination,
                    BounceEngine::Mode mode = BounceEngine::Mode::MasterMix,
                    BounceEngine::Format format = BounceEngine::Format::Wav,
                    int mp3BitrateKbps = 320,

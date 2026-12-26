@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 #include "OfflineRenderQuality.h"
+#include "RenderDestination.h"
 #include "../session/Session.h"
 #include "../foundation/Text.h"
 #include "audiofile/IFileWriteSink.h"
@@ -13,6 +14,7 @@
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -168,17 +170,11 @@ public:
         return targets;
     }
 
-    struct StemDestination
+    struct StemDestination : RenderDestination
     {
         StemTarget::Kind kind;
         int index;
-        std::filesystem::path file;
-        // The file was there when the targets were collected, so the user can
-        // have been asked about it. A render leaves one that appears later alone.
-        bool replaces;
     };
-
-    static bool isFileThere (const std::filesystem::path& file);
 
     static std::vector<StemDestination> collectStemTargets (const Session& session,
                                                              const std::filesystem::path& base);
@@ -221,8 +217,8 @@ public:
     //
     // The render writes to a temporary file beside its target and takes the
     // target's place once it is complete, a stem set all together. Cancelled or
-    // failed, it leaves what was there. It replaces only a file that was there
-    // when this was called, or when `stems` was collected.
+    // failed, it leaves what was there. It replaces only the file its
+    // destination was made with, or a stem was collected with.
     //
     // realtimeCapture (MasterMix / Stems only): instead of detaching the
     // engine, the session PLAYS live and the callback streams the capture
@@ -233,7 +229,7 @@ public:
     //
     // stems (Stems only): the files to write, as the user was asked about them.
     // Left out, they are collected from the session here.
-    bool start (const std::filesystem::path& outputFile,
+    bool start (RenderDestination destination,
                 double sampleRate = 0.0,
                 int blockSize = 1024,
                 double tailSeconds = 5.0,
@@ -244,7 +240,8 @@ public:
                 bool realtimeCapture = false,
                 std::optional<std::vector<StemDestination>> stems = std::nullopt);
 
-    bool startMasterExport (const std::filesystem::path& outputPath,
+    // Refuses to write over the mix it renders from.
+    bool startMasterExport (RenderDestination destination,
                             double sampleRate, int blockSize, double tailSeconds,
                             Format format, int mp3BitrateKbps, int wavBitDepth);
 
@@ -446,8 +443,9 @@ private:
     Session&     session;
     const int    renderOversamplingFactor;
 
-    std::filesystem::path outputFile;
-    bool outputReplaces = false;   // StemDestination::replaces, for outputFile
+    RenderDestination output;
+    std::filesystem::path masteringSource;   // Mode::MasteringChain: the mix it reads
+    std::set<std::filesystem::path> trackAudio;   // what the session's tracks play
     std::filesystem::path freezeOutput;
     // Mode::Stems: what collectStemTargets found when start() ran on the
     // message thread, before the worker exists. The worker only reads it.
@@ -478,13 +476,15 @@ private:
     void setError (std::string message);
     bool prepareRender (double sampleRate, int blockSize, double tailSeconds, Mode mode,
                         Format format, int mp3BitrateKbps, int wavBitDepth, bool realtimeCapture);
+    bool setOutput (RenderDestination destination, const char* unresolved);
     bool launchRender();
     std::int64_t computeBounceLength (double sampleRate, double tail) const;
 
     struct StagedRender;
+    // Opens renders[index]. The ones before it are open already.
     std::unique_ptr<dusk::audio::IFileWriteSink>
-        makeStagedWriter (const std::filesystem::path& path, bool replaces, std::string& errOut,
-                          StagedRender& staged) const;
+        makeStagedWriter (const RenderDestination& destination, std::string& errOut,
+                          std::vector<StagedRender>& renders, std::size_t index) const;
 
     // Puts finished renders in place of their targets, all of them or none.
     // Returns what went wrong, empty when they are all in place.

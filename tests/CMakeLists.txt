@@ -291,6 +291,8 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/session/SessionBackups.cpp
     ${CMAKE_SOURCE_DIR}/src/session/SavedLv2States.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/BounceTargets.cpp
+    render_destination.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/RenderDestination.cpp
     session_open_alerts.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/DpImporter.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/DpAligner.cpp

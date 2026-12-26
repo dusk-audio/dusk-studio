@@ -36,6 +36,14 @@ std::filesystem::path pathOf (const File& file)
     return std::filesystem::u8path (file.getFullPathName().toStdString()).lexically_normal();
 }
 
+void addRegionFiles (const AudioRegion& region, std::set<std::filesystem::path>& files)
+{
+    files.insert (pathOf (region.file));
+    // Reversing the region again plays its source forward.
+    if (region.reversedFrom)
+        files.insert (pathOf (region.reversedFrom->file));
+}
+
 bool isWavName (std::string_view name)
 {
     static constexpr std::string_view kExtension { ".wav" };
@@ -198,6 +206,23 @@ bool collectSavedCopies (const std::filesystem::path& sessionDir, std::set<std::
 }
 } // namespace
 
+std::set<std::filesystem::path> trackAudioFiles (const Session& session)
+{
+    std::set<std::filesystem::path> files;
+    for (int t = 0; t < Session::kNumTracks; ++t)
+    {
+        const auto& track = session.track (t);
+        for (const auto& region : track.regions)
+            addRegionFiles (region, files);
+        for (const auto& take : track.takes)
+            files.insert (pathOf (take.file));
+        files.insert (std::filesystem::u8path (track.frozenAudioPath.toStdString()).lexically_normal());
+        files.insert (pathOf (track.frozenRegion.file));
+    }
+    files.erase (std::filesystem::path());
+    return files;
+}
+
 UnreferencedAudio findUnreferencedAudio (const Session& session, const AudioRegion* heldRegion)
 {
     UnreferencedAudio found;
@@ -220,32 +245,14 @@ UnreferencedAudio findUnreferencedAudio (const Session& session, const AudioRegi
     }
     if (error || ! found.linkedFolder.empty()) return found;
 
-    References live;
-    const auto remember = [&] (const std::filesystem::path& path)
-    {
-        if (live.add (path) == Lookup::failed) found.referenceUnreadable = true;
-    };
-    const auto rememberRegion = [&] (const AudioRegion& region)
-    {
-        remember (pathOf (region.file));
-        // Reversing the region again plays its source forward.
-        if (region.reversedFrom)
-            remember (pathOf (region.reversedFrom->file));
-    };
-    for (int t = 0; t < Session::kNumTracks; ++t)
-    {
-        const auto& track = session.track (t);
-        for (const auto& region : track.regions)
-            rememberRegion (region);
-        for (const auto& take : track.takes)
-            remember (pathOf (take.file));
-        remember (std::filesystem::u8path (track.frozenAudioPath.toStdString()).lexically_normal());
-        remember (pathOf (track.frozenRegion.file));
-    }
+    auto inUse = trackAudioFiles (session);
     if (heldRegion != nullptr)
-        rememberRegion (*heldRegion);
+        addRegionFiles (*heldRegion, inUse);
     // A bounce loaded into the Mastering stage may live in audio/ too.
-    remember (pathOf (session.mastering().sourceFile));
+    inUse.insert (pathOf (session.mastering().sourceFile));
+    References live;
+    for (const auto& path : inUse)
+        if (live.add (path) == Lookup::failed) found.referenceUnreadable = true;
     if (found.referenceUnreadable) return found;
 
     std::set<std::string> savedNames;

@@ -3080,16 +3080,16 @@ void MainComponent::askBounceRealtime (std::function<void (bool realtime)> launc
         launch (false);
         return;
     }
-    // The confirm's callbacks fire later from the shared alert modal; launch
-    // captures raw `this` at every call site, so gate it on this component
-    // still being alive.
-    juce::Component::SafePointer<MainComponent> safe (this);
+    const auto answer = [launch, asked = std::weak_ptr<char> (loadedSession)] (bool realtime)
+    {
+        if (! asked.expired()) launch (realtime);
+    };
     showDuskConfirm (*this, "Hardware inserts in session",
                      "An offline bounce cannot run external gear, so hardware "
                      "inserts print dry. A realtime bounce plays the session "
                      "once through the interface and prints them.",
-                     "Realtime", [safe, launch] { if (safe != nullptr) launch (true); },
-                     "Offline",  [safe, launch] { if (safe != nullptr) launch (false); });
+                     "Realtime", [answer] { answer (true); },
+                     "Offline",  [answer] { answer (false); });
 }
 
 // Mixdown, Bounce and Bounce stems replace their files when they finish. A
@@ -3124,10 +3124,10 @@ void MainComponent::doMixdown()
     // auto-switch to Mastering with that file loaded. No file dialog -
     // overwrites mixdown.wav each time. The "Bounce..." button retains
     // the explicit dialog flow for ad-hoc renders.
-    const auto targetPath = toPath (session.getSessionDirectory().getChildFile ("mixdown.wav"));
-
-    askBounceRealtime ([this, targetPath] (bool realtime)
+    askBounceRealtime ([this] (bool realtime)
     {
+        // Save As works while a question is up and moves the session.
+        const auto targetPath = toPath (session.getSessionDirectory().getChildFile ("mixdown.wav"));
         auto panel = std::make_unique<BounceDialog> (engine, session,
                                                        targetPath,
                                                        BounceEngine::Mode::MasterMix,
@@ -3877,20 +3877,20 @@ void MainComponent::askToSaveAnyway (const std::filesystem::path& sessionDir,
         start = end + 1;
     }
     SafePointer<MainComponent> safe (this);
-    const int serial = sessionLoadSerial;
+    const std::weak_ptr<char> raisedFor = loadedSession;
     showDuskConfirm (*this, "Save failed",
                      "Dusk Studio could not capture plug-in state:\n" + slots + "\n\n"
                      "Save anyway saves the session with the last saved state of each plug-in "
                      "listed, so any changes made in it since are lost. Cancel saves nothing, "
                      "and the session's files and saved plug-in state stay as they are.",
-                     "Save anyway", [safe, sessionDir, failed, reply, serial]
+                     "Save anyway", [safe, sessionDir, failed, reply, raisedFor]
                      {
-                         dusk::callAsync ([safe, sessionDir, failed, reply, serial]
+                         dusk::callAsync ([safe, sessionDir, failed, reply, raisedFor]
                          {
                              auto* self = safe.getComponent();
                              // The session this prompt was raised for has been
                              // replaced; saving now would write another one.
-                             if (self == nullptr || self->sessionLoadSerial != serial)
+                             if (self == nullptr || raisedFor.expired())
                              {
                                  reply->answer (false);
                                  return;
@@ -5196,7 +5196,7 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
         return false;
     }
     const auto tAfterParse = juce::Time::getMillisecondCounterHiRes();
-    ++sessionLoadSerial;
+    loadedSession = std::make_shared<char>();
     releaseMidiJournalFolder();
 
     // The notepad is session-bound: drop any open editor from the previous
@@ -5549,34 +5549,36 @@ void MainComponent::openBounceDialog()
             const auto target = realtime ? outFile.withFileExtension ("wav") : outFile;
             const auto format = realtime ? BounceEngine::Format::Wav : fmt;
 
-            const auto targetPath = toPath (target);
-            auto launchBounce = [this, targetPath, format, realtime]
+            const RenderDestination destination (toPath (target));
+            auto launchBounce = [this, destination, format, realtime]
             {
                 auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                               targetPath,
+                                                               destination,
                                                                BounceEngine::Mode::MasterMix, format,
                                                                320, 0.0, 24, realtime,
-                                                               [this, targetPath] { releaseMasteringMixFor (targetPath); });
+                                                               [this, destination] { releaseMasteringMixFor (destination.file); });
                 panel->setSize (520, 200);
                 juce::Component::SafePointer<MainComponent> safeThis (this);
-                panel->onRequestClose = [safeThis, targetPath]
+                panel->onRequestClose = [safeThis, destination]
                 {
                     if (safeThis == nullptr) return;
                     safeThis->bounceModal.close();
-                    safeThis->reloadMasteringMixAfterRender (targetPath);
+                    safeThis->reloadMasteringMixAfterRender (destination.file);
                 };
                 bounceModal.show (*this, std::move (panel), {}, false, false);
             };
 
-            if (target.existsAsFile())
+            if (destination.replaces)
             {
-                juce::Component::SafePointer<MainComponent> safe (this);
                 showDuskConfirm (*this, savecheck::kReplaceFileTitle,
                                  savecheck::replaceFileMessage (
                                      target.getFileName().toStdString(),
                                      target != outFile ? "Realtime bounces are always written as WAV." : ""),
                                  savecheck::kReplaceFileButton,
-                                 [safe, launchBounce] { if (safe != nullptr) launchBounce(); },
+                                 [launchBounce, asked = std::weak_ptr<char> (loadedSession)]
+                                 {
+                                     if (! asked.expired()) launchBounce();
+                                 },
                                  "Cancel", {}, /*destructive*/ true);
                 return;
             }
@@ -5624,40 +5626,44 @@ void MainComponent::openBounceStemsDialog()
 
 // The base WAV is never written for stems: the files are the ones BounceEngine
 // derives from it. A control surface can arm or rename a track while either
-// question is up and so change which files those are, so the set is read again
-// after each answer, and a file the user has not agreed to replace is asked
-// about. The render gets the set that was checked.
+// question is up and so change which files those are, and another program can
+// change the files, so the set is read again after each answer, and a file the
+// user has not agreed to replace is asked about. The render gets the set that
+// was checked.
 void MainComponent::bounceStems (const std::filesystem::path& base,
-                                 std::vector<std::filesystem::path> replaceable,
+                                 std::vector<RenderDestination> agreed,
                                  std::optional<bool> realtime)
 {
     const auto stems = BounceEngine::collectStemTargets (session, base);
-    std::vector<std::filesystem::path> existing;
+    std::vector<RenderDestination> existing;
     std::string names;
     for (const auto& stem : stems)
     {
         if (! stem.replaces) continue;
-        existing.push_back (stem.file);
+        existing.push_back (stem);
         names += stem.file.filename().u8string() + "\n";
     }
 
-    juce::Component::SafePointer<MainComponent> safe (this);
-    if (std::any_of (existing.begin(), existing.end(), [&replaceable] (const std::filesystem::path& file)
-        { return std::find (replaceable.begin(), replaceable.end(), file) == replaceable.end(); }))
+    const auto isAgreed = [&agreed] (const RenderDestination& stem)
+    {
+        return std::any_of (agreed.begin(), agreed.end(), [&stem] (const RenderDestination& known)
+                            { return known.file == stem.file && known.replaces == stem.replaces; });
+    };
+    if (! std::all_of (existing.begin(), existing.end(), isAgreed))
     {
         alerts::confirm ("Overwrite stems?",
                          "These stem files already exist and will be overwritten:\n\n" + names + "\nContinue?",
                          "Overwrite",
-                         [safe, base, existing, realtime]
+                         [this, asked = std::weak_ptr<char> (loadedSession), base, existing, realtime]
                          {
-                             if (safe != nullptr) safe->bounceStems (base, existing, realtime);
+                             if (! asked.expired()) bounceStems (base, existing, realtime);
                          },
                          "Cancel", {}, /*destructive*/ true);
         return;
     }
     if (! realtime)
     {
-        askBounceRealtime ([this, base, replaceable] (bool chosen) { bounceStems (base, replaceable, chosen); });
+        askBounceRealtime ([this, base, agreed] (bool chosen) { bounceStems (base, agreed, chosen); });
         return;
     }
 
@@ -5672,6 +5678,7 @@ void MainComponent::bounceStems (const std::filesystem::path& base,
                                                    },
                                                    stems);
     panel->setSize (520, 200);
+    juce::Component::SafePointer<MainComponent> safe (this);
     panel->onRequestClose = [safe, stems]
     {
         if (safe == nullptr) return;

@@ -549,6 +549,7 @@ void MasteringView::sessionReplaced()
     // shows: its timer rests while it is hidden.
     releaseMonoWithPhaseOff();
     compPresetChoice = 0;
+    loadedSession = std::make_shared<char>();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     for (auto& module : modules)
         if (module->window != nullptr)
@@ -1165,7 +1166,7 @@ void MasteringView::dropExportForScenario()
    #endif
 }
 
-void MasteringView::beginExport (const std::filesystem::path& target, int preset)
+void MasteringView::beginExport (const RenderDestination& destination, int preset)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (exportPanel || ! shown()) return;
@@ -1190,12 +1191,12 @@ void MasteringView::beginExport (const std::filesystem::path& target, int preset
             later ([] { alerts::info ("Copy path", "The clipboard is unavailable."); });
     };
     exportPanel = std::make_unique<ms::MasterExport>();
-    if (exportPanel->open (session, engine, target, preset, shellParent, std::move (callbacks),
+    if (exportPanel->open (session, engine, destination, preset, shellParent, std::move (callbacks),
                            std::move (close), std::move (copy)))
         return;
     exportPanel.reset();
    #else
-    (void) target;
+    (void) destination;
     (void) preset;
    #endif
     alerts::info ("Export master", "The progress window could not open. The export did not start.");
@@ -1214,6 +1215,7 @@ void MasteringView::openExportBrowser (int preset)
             auto target = out;
             if (! sameExtension (target, extension))
                 target.replace_extension (extension);
+            const RenderDestination destination (target);
 
             // The render reads the mix while it writes the master, so replacing the mix
             // would destroy it; it is refused before anything asks.
@@ -1223,11 +1225,11 @@ void MasteringView::openExportBrowser (int preset)
                 return;
             }
 
-            auto launch = [this, preset, target, guard]
+            auto launch = [this, preset, destination, asked = std::weak_ptr<char> (loadedSession)]
             {
-                if (! guard.expired()) beginExport (target, preset);
+                if (! asked.expired()) beginExport (destination, preset);
             };
-            if (! isFile (target))
+            if (! destination.replaces)
             {
                 launch();
                 return;

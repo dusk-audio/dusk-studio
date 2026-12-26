@@ -135,8 +135,9 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
 
     // Export again onto that file, named without its extension: the file it
     // would really write is asked about, Cancel keeps it and Replace exports
-    // over it.
-    const auto exportOverExisting = [&host, &ctx, output]
+    // over it, over nothing else that has taken its name by then, and not from
+    // another session.
+    const auto exportOverExisting = [&host, &ctx, source, output]
     {
         std::ofstream (output, std::ios::binary | std::ios::trunc) << "not a master";
         const auto before = fileBytes (output);
@@ -169,6 +170,47 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
         {
             ctx.expect (host.modalStackEmpty(), "Cancel in the replace prompt left '" + host.modalText() + "' up");
             ctx.expect (fileBytes (output) == before, "Cancel in the replace prompt still exported");
+        } });
+        const auto song = output.parent_path() / "song.json";
+        exportAs (*again);
+        again->push_back ({ 400, [&host, &ctx, answer, song]
+        {
+            ctx.expect (SessionSerializer::save (ctx.session(), song) && host.openSession (song),
+                        "no session opened while the replace prompt was up");
+            answer ("Replace");
+        } });
+        again->push_back ({ 400, [&host, &ctx, output, before]
+        {
+            ctx.expect (host.modalStackEmpty() && host.hostedRenderCount() == 0,
+                        "Replace, answered after another session opened, raised '" + host.modalText() + "'");
+            ctx.expect (fileBytes (output) == before, "Replace, answered after another session opened, exported");
+        } });
+        // Something else takes the name while the question is up: a link to the
+        // loaded mix, or another file where this account can make no link.
+        const auto aside = output.parent_path() / "asked-about.wav";
+        const auto mix = fileBytes (source);
+        const auto taken = std::make_shared<std::string>();
+        exportAs (*again);
+        again->push_back ({ 400, [answer, source, output, aside, taken]
+        {
+            std::error_code error;
+            std::filesystem::rename (output, aside, error);
+            std::filesystem::create_symlink (source, output, error);
+            if (error) std::ofstream (output, std::ios::binary) << "another program's file";
+            *taken = fileBytes (output);
+            answer ("Replace");
+        } });
+        again->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Close"); },
+                            "the export over a file that was not asked about did not end", {}, 20000 });
+        again->push_back ({ 300, [&host, &ctx, source, output, aside, before, mix, taken]
+        {
+            ctx.expect (host.modalStackEmpty(), "Close left '" + host.modalText() + "' up");
+            ctx.expect (! mix.empty() && fileBytes (source) == mix, "Replace exported over the loaded mix");
+            ctx.expect (fileBytes (output) == *taken, "Replace exported over a file it had not asked about");
+            ctx.expect (fileBytes (aside) == before, "the file the question was about has changed");
+            std::error_code error;
+            std::filesystem::remove (output, error);
+            std::filesystem::rename (aside, output, error);
         } });
         exportAs (*again);
         again->push_back ({ 400, [answer] { answer ("Replace"); } });
@@ -758,11 +800,11 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
     };
 
     // Arming a track from a control surface while the question is up adds its
-    // stem to the bounce. That file was not in the list, so it is asked about.
+    // stem to the bounce. That file was not in the list, so it is asked about. So
+    // is one that another program changes after it was listed.
     auto steps = std::make_shared<std::vector<Step>>();
     const auto unlisted = folder / "stems" / "stems_02_Bass.wav";
     if (! writeSilence (unlisted, kStemFrames / 2)) return ScenarioResult::fail ("could not write the second stem");
-    const auto unlistedBytes = fileBytes (unlisted);
     const auto asksAbout = [&host] (const fs::path& file)
     {
         const auto text = host.confirmationText();
@@ -778,14 +820,24 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
         session.track (1).recordArmed.store (true);
         ctx.expect (host.clickModalButton ("Overwrite"), "the first question has no Overwrite button");
     } });
-    steps->push_back ({ 300, [&host, &ctx, &session, &player, asksAbout, stem, stemBytes, unlisted, unlistedBytes]
+    steps->push_back ({ 300, [&host, &ctx, asksAbout, stem, unlisted]
     {
         ctx.expect (! host.renderRunning(), "a stem that was never listed went into the bounce unasked");
         ctx.expect (asksAbout (stem) && asksAbout (unlisted),
                     "the second question is '" + host.modalText() + "', not about both stems");
-        ctx.expect (host.clickModalButton ("Cancel"), "the second question has no Cancel button");
-        ctx.expect (fileBytes (unlisted) == unlistedBytes && fileBytes (stem) == stemBytes,
-                    "a stem changed before both were agreed to");
+        std::error_code failed;
+        fs::copy_file (stem, unlisted, fs::copy_options::overwrite_existing, failed);
+        ctx.expect (! failed, "could not change the second stem: " + failed.message());
+        ctx.expect (host.clickModalButton ("Overwrite"), "the second question has no Overwrite button");
+    } });
+    steps->push_back ({ 300, [&host, &ctx, &session, &player, asksAbout, stem, stemBytes, unlisted]
+    {
+        ctx.expect (! host.renderRunning(), "a stem that changed after it was agreed to went into the bounce");
+        ctx.expect (asksAbout (stem) && asksAbout (unlisted),
+                    "the third question is '" + host.modalText() + "', not about both stems");
+        ctx.expect (host.clickModalButton ("Cancel"), "the third question has no Cancel button");
+        ctx.expect (fileBytes (unlisted) == stemBytes && fileBytes (stem) == stemBytes,
+                    "a stem was written before both were agreed to");
         ctx.expect (player.isLoaded(), "the mastering player let go of its mix for a bounce that never started");
         session.track (1).recordArmed.store (false);
         std::error_code ignored;

@@ -371,9 +371,17 @@ canonical source.
 - **Bounce stems could overwrite a file it had not asked about.** A track
   armed from a control surface while the overwrite question was open added its
   stem to the bounce, over any file of that name. The question now comes back
-  with the new file in its list. A file that another program puts under a
-  bounce's or stem's name after the question stops the render instead of being
-  replaced.
+  with the new file in its list.
+- **A render could replace a file it had not asked about.** One that another
+  program put under a bounce's, stem's or master's name after the question, or
+  changed since, was replaced all the same. So was the mix a master is rendered
+  from, when the name became a link to it, and with two stem names leading to
+  one file the second stem replaced the first. Each stops the render now, and
+  every file stays as it was. So does a bounce or export over a take that a
+  track of the session plays.
+- **An answer could go to the wrong session.** With another session opened from
+  the file manager while Dusk Studio asked about a bounce, an export or a failed
+  save, the answer acted on that one. It does nothing now.
 - **A MIDI take could shorten or drop what it was recorded over.** A take
   longer than the one recorded over it lost its end from the region's previous
   takes, and an event less than a tick from a punch that was off the grid

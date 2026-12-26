@@ -4,7 +4,6 @@
 #include "../imgui/RenderProgressView.h"
 #include "../../foundation/MessageThread.h"
 
-#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -14,6 +13,7 @@ namespace duskstudio
 class AudioEngine;
 class BounceEngine;
 class Session;
+struct RenderDestination;
 
 namespace mastering
 {
@@ -24,7 +24,7 @@ public:
     ~MasterExport() override;
 
     using Window = imgui::DuskPanelWindow;
-    bool open (Session&, AudioEngine&, const std::filesystem::path&, int preset,
+    bool open (Session&, AudioEngine&, const RenderDestination&, int preset,
                std::uintptr_t parent, Window::Callbacks, std::function<void()> close,
                std::function<void (const std::string&)> copy);
     bool isRenderRunning() const override;

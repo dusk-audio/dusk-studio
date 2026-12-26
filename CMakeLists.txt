@@ -976,6 +976,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/RealtimeScheduling.cpp
     src/engine/BounceEngine.cpp
     src/engine/BounceTargets.cpp
+    src/engine/RenderDestination.cpp
     src/engine/DpAligner.cpp
     src/engine/DpImporter.cpp
     src/engine/LameMp3Writer.cpp

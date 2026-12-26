@@ -25,7 +25,7 @@ std::string elideMiddle (const std::string& path, std::size_t budget = 64)
 
 BounceDialog::BounceDialog (AudioEngine& e,
                               Session& s,
-                              const std::filesystem::path& f,
+                              const RenderDestination& destination,
                               BounceEngine::Mode mode,
                               BounceEngine::Format format,
                               int mp3BitrateKbps,
@@ -34,7 +34,7 @@ BounceDialog::BounceDialog (AudioEngine& e,
                               bool realtime,
                               std::function<void()> beforeRender,
                               std::optional<std::vector<BounceEngine::StemDestination>> stems)
-    : outputFile (f.u8string()),
+    : outputFile (destination.file.u8string()),
       renderMode (mode),
       progressBar (progressValue)
 {
@@ -110,7 +110,7 @@ BounceDialog::BounceDialog (AudioEngine& e,
     // atomics and updates the bar / status. This dodges all the lifetime
     // complexity of marshalling callbacks back to a Component that might be
     // closing.
-    const bool started = bounceEngine->start (f, sampleRate, 1024, 5.0, renderMode, format,
+    const bool started = bounceEngine->start (destination, sampleRate, 1024, 5.0, renderMode, format,
                                              mp3BitrateKbps, bitDepth, realtime, std::move (stems));
     if (! started)
     {

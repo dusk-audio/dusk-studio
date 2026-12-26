@@ -25,6 +25,7 @@ namespace duskstudio
 {
 namespace dp { struct SongScan; }
 class NativeNotepadWindow;
+struct RenderDestination;
 
 namespace imgui
 {
@@ -149,9 +150,9 @@ private:
     void openBounceDialog();
     void openBounceStemsDialog();
     // Renders the stems named after `base` once every existing file it would
-    // replace is in `replaceable` and realtime is chosen, asking for whichever
-    // is missing.
-    void bounceStems (const std::filesystem::path& base, std::vector<std::filesystem::path> replaceable,
+    // replace is in `agreed` as it now stands and realtime is chosen, asking for
+    // whichever is missing.
+    void bounceStems (const std::filesystem::path& base, std::vector<RenderDestination> agreed,
                       std::optional<bool> realtime);
     bool toggleFullScreen();
     // Hardware inserts print dry offline; when the session has any, ask
@@ -380,9 +381,9 @@ private:
     // False while a failed recovery save leaves the recovered work, which the
     // saved baseline holds, on disk only as the autosave.
     bool savedBaselineOnDisk = true;
-    // Moves with every session load, so a prompt raised for one session can
-    // tell that another has replaced it.
-    int sessionLoadSerial = 0;
+    // Renewed by every session load, so that a prompt raised for one session can
+    // tell that another has replaced it, or that the window is gone.
+    std::shared_ptr<char> loadedSession = std::make_shared<char>();
     juce::String lastSavedSessionJson;
     juce::String lastWrittenAutosaveJson;
     std::string lastWrittenAutosaveComparisonJson;

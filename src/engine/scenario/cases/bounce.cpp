@@ -186,7 +186,7 @@ struct BounceRun
     std::string error;
 };
 
-std::shared_ptr<BounceRun> startRender (ScenarioContext& ctx, const std::filesystem::path& out,
+std::shared_ptr<BounceRun> startRender (ScenarioContext& ctx, const RenderDestination& out,
                                         const Render& render,
                                         std::function<void()> onWorkerStarted = {},
                                         std::function<void (BounceEngine&, float)> onProgress = {})
@@ -211,7 +211,7 @@ std::shared_ptr<BounceRun> startRender (ScenarioContext& ctx, const std::filesys
         ? run->bounce->startMasterExport (out, render.sampleRate, 1024, render.tailSeconds,
                                          render.format, 320, render.wavBitDepth)
         : render.mode == BounceEngine::Mode::FreezeTrack
-        ? run->bounce->startFreeze (0, out, render.freezeSamples, render.sampleRate)
+        ? run->bounce->startFreeze (0, out.file, render.freezeSamples, render.sampleRate)
         : run->bounce->start (out, render.sampleRate, 1024, render.tailSeconds,
                               render.mode, render.format, 320, render.wavBitDepth, render.realtime);
     if (! started)
@@ -223,7 +223,7 @@ std::shared_ptr<BounceRun> startRender (ScenarioContext& ctx, const std::filesys
     return run;
 }
 
-void renderThen (ScenarioContext& ctx, const std::filesystem::path& out, const Render& render,
+void renderThen (ScenarioContext& ctx, const RenderDestination& out, const Render& render,
                  std::function<void (bool ok, const std::string& error)> then)
 {
     auto run = startRender (ctx, out, render);
@@ -2005,6 +2005,140 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
             }
             if (self) (*self) (index + 1);
         }, label + ": the render never finished");
+    };
+    (*next) (0);
+    return std::nullopt;
+}
+
+// A render replaces the file it was started over and nothing else. One another
+// program changed or put there since the name was chosen stops it, and so does a
+// link that has come to lead to the loaded mix, that leads nowhere, or that
+// leads two stems to one file. No render replaces a take a track plays. Every
+// file stays as it was.
+std::optional<ScenarioResult> replacesOnlyTheFileItWasStartedOver (ScenarioContext& ctx)
+{
+    namespace fs = std::filesystem;
+    static constexpr int kLength = 4800;
+    const auto mix = ctx.tempDir() / "loaded-mix.wav";
+    auto& player = ctx.engine().getMasteringPlayer();
+    if (! writeMono (mix, sine (220.0f, 0.2f, kLength)) || ! player.loadFile (mix))
+        return ScenarioResult::fail ("could not lay out the mix");
+    ctx.cleanup ([&player] { player.unloadFile(); });
+    const auto take = ctx.sessionDir() / "takes" / "take.wav";
+    std::error_code error;
+    fs::create_directories (take.parent_path(), error);
+    if (! writeMono (take, sine (330.0f, 0.2f, kLength)))
+        return ScenarioResult::fail ("could not lay out the take");
+    for (int t = 0; t < 3; ++t)
+        placeRegion (ctx, t, t == 2 ? take : mix, 0, kLength);
+    const auto mixBytes = *fileBytes (mix);
+    const auto takeBytes = *fileBytes (take);
+
+    const std::string earlier = "an earlier render, kept byte for byte";
+    const std::string foreign = "what another program wrote there";
+    struct Leg
+    {
+        std::string label;
+        BounceEngine::Mode mode;
+        RenderDestination out;
+        std::string refusal;
+        std::vector<std::pair<fs::path, std::string>> kept;
+    };
+    auto legs = std::make_shared<std::vector<Leg>>();
+    const auto folderFor = [&ctx, &error] (const char* name)
+    {
+        const auto folder = ctx.sessionDir() / name;
+        fs::create_directories (folder, error);
+        return folder;
+    };
+    using Mode = BounceEngine::Mode;
+
+    const auto changed = folderFor ("changed") / "bounce.wav";
+    writeBytes (changed, earlier);
+    legs->push_back ({ "a file changed since it was chosen", Mode::MasterMix, changed,
+                       "Could not write bounce.wav: the file there has changed since you chose it",
+                       { { changed, foreign } } });
+    writeBytes (changed, foreign);
+
+    const auto appeared = folderFor ("appeared") / "bounce.wav";
+    legs->push_back ({ "a file put there since the name was chosen", Mode::MasterMix, appeared,
+                       "Could not write bounce.wav: " + std::make_error_code (std::errc::file_exists).message(),
+                       { { appeared, foreign } } });
+    writeBytes (appeared, foreign);
+
+    for (const auto mode : { Mode::MasterMix, Mode::MasteringChain })
+        legs->push_back ({ mode == Mode::MasterMix ? "a mix over a take it plays" : "a master over a track's take",
+                           mode, take, "Could not write take.wav: a track of this session plays it",
+                           { { take, takeBytes } } });
+
+    const auto links = folderFor ("links");
+    fs::create_symlink (mix, links / "probe", error);
+    if (error)
+        ctx.note ("this account cannot make symbolic links, so the legs that need them are not run");
+    else
+    {
+        const auto redirected = folderFor ("redirected") / "master.wav";
+        writeBytes (redirected, earlier);
+        const RenderDestination master (redirected);
+        fs::remove (redirected, error);
+        fs::create_symlink (mix, redirected, error);
+        legs->push_back ({ "a master whose name has become a link to the mix", Mode::MasteringChain, master,
+                           "Could not write master.wav: the file there has changed since you chose it",
+                           { { mix, mixBytes }, { redirected, mixBytes } } });
+
+        const auto ontoMix = folderFor ("onto-mix") / "master.wav";
+        fs::create_symlink (mix, ontoMix, error);
+        legs->push_back ({ "a master over the mix it is rendered from", Mode::MasteringChain, ontoMix,
+                           "Could not write master.wav: it is the mix the master is rendered from",
+                           { { mix, mixBytes }, { ontoMix, mixBytes } } });
+
+        const auto ontoTake = folderFor ("onto-take") / "bounce.wav";
+        fs::create_symlink (take, ontoTake, error);
+        legs->push_back ({ "a mix over a link to a take", Mode::MasterMix, ontoTake,
+                           "Could not write bounce.wav: a track of this session plays it",
+                           { { take, takeBytes }, { ontoTake, takeBytes } } });
+
+        const auto dangling = folderFor ("dangling") / "bounce.wav";
+        fs::create_symlink (dangling.parent_path() / "gone.wav", dangling, error);
+        legs->push_back ({ "a link that leads nowhere", Mode::MasterMix, dangling,
+                           "Could not write bounce.wav: it is a link to a file that is not there", {} });
+
+        const auto base = folderFor ("shared-stem") / "song.wav";
+        const auto stems = BounceEngine::collectStemTargets (ctx.session(), base);
+        if (stems.size() != 3)
+            return ScenarioResult::fail ("expected three track stems, got " + std::to_string (stems.size()));
+        writeBytes (stems[0].file, earlier);
+        fs::create_symlink (stems[0].file, stems[1].file, error);
+        writeBytes (stems[2].file, foreign);
+        legs->push_back ({ "two stems that lead to one file", Mode::Stems, base,
+                           "Could not write " + stems[1].file.filename().u8string() + ": it leads to the same file as "
+                               + stems[0].file.filename().u8string(),
+                           { { stems[0].file, earlier }, { stems[1].file, earlier }, { stems[2].file, foreign } } });
+    }
+
+    auto next = std::make_shared<std::function<void (std::size_t)>>();
+    std::weak_ptr<std::function<void (std::size_t)>> weakNext = next;
+    ctx.cleanup ([next] {});
+    *next = [&ctx, legs, weakNext] (std::size_t index)
+    {
+        if (index == legs->size()) { ctx.complete (ctx.verdict()); return; }
+        const auto& leg = (*legs)[index];
+        Render render;
+        render.mode = leg.mode;
+        render.tailSeconds = 0.1;
+        const auto folder = leg.out.file.parent_path();
+        const int before = filesIn (folder);
+        renderThen (ctx, leg.out, render,
+            [&ctx, legs, index, folder, before, advance = weakNext.lock()] (bool ok, const std::string& reason)
+            {
+                const auto& ended = (*legs)[index];
+                ctx.expect (! ok, ended.label + ": reported success");
+                ctx.expect (reason == ended.refusal, ended.label + ": reported '" + reason + "'");
+                ctx.expect (filesIn (folder) == before, ended.label + ": left a file of its own");
+                for (const auto& [file, bytes] : ended.kept)
+                    ctx.expect (fileBytes (file) == bytes, ended.label + ": changed " + file.filename().u8string());
+                (*advance) (index + 1);
+            });
     };
     (*next) (0);
     return std::nullopt;
@@ -4502,6 +4636,9 @@ const ScenarioRegistrar armedToPrintRegistrar { Scenario {
 const ScenarioRegistrar refusedRegistrar { Scenario {
     "bounce.refused_target_left_as_it_was", { "bounce", "stems", "freeze" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return refusedTargetLeftAsItWas (ctx); }, 120000 } };
+const ScenarioRegistrar startedOverRegistrar { Scenario {
+    "bounce.replaces_only_the_file_it_was_started_over", { "bounce", "stems", "mastering" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return replacesOnlyTheFileItWasStartedOver (ctx); }, 120000 } };
 const ScenarioRegistrar overwriteRegistrar { Scenario {
     "bounce.unfinished_render_keeps_previous_file", { "bounce", "stems", "freeze", "mp3" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return unfinishedRenderKeepsPrevious (ctx); }, 120000 } };

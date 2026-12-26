@@ -16,6 +16,7 @@
 #include "../foundation/AtomicFile.h"
 #include "../foundation/MessageThread.h"
 #include "../session/Session.h"
+#include "../session/UnreferencedAudio.h"
 #include "audiofile/FileWriter.h"
 #include "audiofile/ThreadedFileWriter.h"
 #include "audiofile/WriterDrainPool.h"
@@ -53,37 +54,6 @@ struct ScopedOfflineRender
     const bool savedLoop;
     bool active = true;
 };
-
-// A writer that fails may already have created or truncated its target, or it
-// may have been refused before touching it (a read-only file in a writable
-// folder). Only the first is ours to delete; when in doubt the file stays.
-struct TargetSnapshot
-{
-    bool existed = false;
-    std::uintmax_t size = 0;
-    std::filesystem::file_time_type modified {};
-};
-
-TargetSnapshot snapshotOf (const std::filesystem::path& path)
-{
-    TargetSnapshot snapshot;
-    std::error_code ec;
-    snapshot.existed = std::filesystem::exists (path, ec);
-    if (snapshot.existed)
-    {
-        snapshot.size = std::filesystem::file_size (path, ec);
-        snapshot.modified = std::filesystem::last_write_time (path, ec);
-    }
-    return snapshot;
-}
-
-bool openedSince (const TargetSnapshot& before, const std::filesystem::path& path)
-{
-    const auto now = snapshotOf (path);
-    if (! now.existed)
-        return false;
-    return ! before.existed || now.size != before.size || now.modified != before.modified;
-}
 
 std::error_code replacementAccess (const std::filesystem::path& path)
 {
@@ -257,7 +227,7 @@ const char* pendingSoundfontRefusal (const AudioEngine& engine)
 struct BounceEngine::StagedRender
 {
     std::filesystem::path destination, folder, file;
-    TargetSnapshot previous;
+    std::optional<RenderDestination::Existing> previous;
 
     StagedRender() = default;
     StagedRender (const StagedRender&) = delete;
@@ -280,15 +250,16 @@ struct BounceEngine::StagedRender
     // permissions.
     std::error_code prepareToPublish()
     {
-        if (! previous.existed) return {};
+        if (! previous) return {};
         std::error_code error;
-        if (! std::filesystem::exists (target(), error) && ! error)
+        if (! std::filesystem::exists (target(), error))
         {
             // Deleted while the render ran, so the name is free.
-            previous.existed = false;
-            return {};
+            if (! error) previous.reset();
+            return error;
         }
-        if (openedSince (previous, target())) return std::make_error_code (std::errc::file_exists);
+        if (RenderDestination::existingAt (destination) != previous)
+            return std::make_error_code (std::errc::file_exists);
         error = replacementAccess (target());
         return error ? error : copyAccessPermissions (target(), dusk::fs::nativeIOPath (file));
     }
@@ -298,22 +269,27 @@ struct BounceEngine::StagedRender
     std::error_code publish (bool inSet)
     {
         std::error_code error;
-        if (previous.existed && ! inSet)
+        if (previous && ! inSet)
         {
             std::filesystem::rename (dusk::fs::nativeIOPath (file), target(), error);
             return error;
         }
-        if (previous.existed) std::filesystem::rename (target(), setAside(), error);
-        if (! error && ! dusk::fs::publishNewFile (file, destination, error) && previous.existed)
-            takeBack();
+        if (previous) std::filesystem::rename (target(), setAside(), error);
+        if (! error && ! dusk::fs::publishNewFile (file, destination, error) && previous)
+        {
+            // Nothing here is the render's, so a file that has taken the name
+            // keeps it, and the previous one stays in the folder.
+            std::error_code ignored;
+            dusk::fs::publishNewFile (setAside(), destination, ignored);
+        }
         return error;
     }
 
     void takeBack()
     {
         std::error_code ignored;
-        if (previous.existed) std::filesystem::rename (setAside(), target(), ignored);
-        else                  std::filesystem::remove (target(), ignored);
+        if (previous) std::filesystem::rename (setAside(), target(), ignored);
+        else          std::filesystem::remove (target(), ignored);
     }
 
     void dropPrevious()
@@ -520,36 +496,55 @@ bool BounceEngine::processOfflineBlock (
 }
 
 std::unique_ptr<dusk::audio::IFileWriteSink>
-BounceEngine::makeStagedWriter (const std::filesystem::path& path, bool replaces, std::string& errOut,
-                                StagedRender& staged) const
+BounceEngine::makeStagedWriter (const RenderDestination& destination, std::string& errOut,
+                                std::vector<StagedRender>& renders, std::size_t index) const
 {
-    const auto refuse = [&] (const std::error_code& why)
+    const auto refuse = [&] (const std::string& why)
     {
-        errOut = "Could not write " + path.filename().u8string() + ": " + why.message();
+        errOut = "Could not write " + destination.file.filename().u8string() + ": " + why;
         return nullptr;
     };
 
     std::error_code error;
-    staged.destination = path;
-    staged.previous = snapshotOf (staged.target());
-    if (staged.previous.existed && ! replaces) return refuse (std::make_error_code (std::errc::file_exists));
-    if (staged.previous.existed)
+    auto& staged = renders[index];
+    staged.destination = destination.file;
+    staged.previous = RenderDestination::existingAt (destination.file);
+    const auto taken = std::make_error_code (std::errc::file_exists).message();
+    if (! staged.previous)
     {
+        if (std::filesystem::exists (staged.target(), error)) return refuse (taken);
+        if (std::filesystem::is_symlink (staged.target(), error))
+            return refuse ("it is a link to a file that is not there");
+    }
+    else
+    {
+        if (! destination.replaces) return refuse (taken);
+        if (staged.previous != destination.replaces)
+            return refuse ("the file there has changed since you chose it");
         staged.destination = std::filesystem::canonical (staged.target(), error);
         if (! error) error = replacementAccess (staged.target());
-        if (error) return refuse (error);
+        if (error) return refuse (error.message());
+        if (renderMode == Mode::MasteringChain
+            && std::filesystem::equivalent (staged.target(), dusk::fs::nativeIOPath (masteringSource), error))
+            return refuse ("it is the mix the master is rendered from");
+        if (std::any_of (trackAudio.begin(), trackAudio.end(), [&] (const auto& file)
+                         { return RenderDestination::sameName (staged.destination, file); }))
+            return refuse ("a track of this session plays it");
+        for (std::size_t i = 0; i < index; ++i)
+            if (renders[i].previous && RenderDestination::sameName (renders[i].destination, staged.destination))
+                return refuse ("it leads to the same file as " + renders[i].file.filename().u8string());
     }
     staged.folder = dusk::fs::createUniqueTempDirectory (".dusk-render-", staged.destination.parent_path(), &error);
-    if (staged.folder.empty()) return refuse (error);
-    staged.file = staged.folder / path.filename();
+    if (staged.folder.empty()) return refuse (error.message());
+    staged.file = staged.folder / destination.file.filename();
     const auto temporary = dusk::fs::nativeIOPath (staged.file);
    #if defined (_WIN32)
     // Inherited access could let someone keep a read handle after the DACL changes.
-    if (staged.previous.existed)
+    if (staged.previous)
     {
         error = createPrivateFile (temporary);
         if (! error) error = copyAccessPermissions (staged.target(), temporary);
-        if (error) return refuse (error);
+        if (error) return refuse (error.message());
     }
    #endif
     return makeWriter (temporary, errOut);
@@ -570,7 +565,7 @@ std::string BounceEngine::publish (std::vector<StagedRender>& renders)
     for (std::size_t i = 0; i < renders.size(); ++i)
         if (const auto error = renders[i].publish (inSet))
         {
-            for (std::size_t published = 0; published < i; ++published) renders[published].takeBack();
+            for (auto published = i; published-- > 0;) renders[published].takeBack();
             return refuse (renders[i], error);
         }
     if (inSet)
@@ -595,7 +590,7 @@ std::unique_ptr<dusk::audio::IFileWriteSink>
 BounceEngine::makeWriter (const std::filesystem::path& path, std::string& errOut) const
 {
     static constexpr int kNumChannels = 2;   // bounce is always stereo
-    const auto before = snapshotOf (path);
+    const auto before = RenderDestination::existingAt (path);
 
     std::string whyNot, message;
     if (renderFormat == Format::Mp3)
@@ -625,7 +620,10 @@ BounceEngine::makeWriter (const std::filesystem::path& path, std::string& errOut
 
     errOut = message.empty() ? "Could not write " + path.filename().u8string() + ": " + whyNot
                              : message;
-    if (openedSince (before, path))
+    // A writer that fails may already have created or truncated its target, or it
+    // may have been refused before touching it (a read-only file in a writable
+    // folder). Only the first is ours to delete; when in doubt the file stays.
+    if (const auto now = RenderDestination::existingAt (path); now && now != before)
     {
         std::error_code ignored;
         std::filesystem::remove (path, ignored);
@@ -658,26 +656,29 @@ std::int64_t BounceEngine::computeBounceLength (double sampleRate, double tail) 
     return maxRegionEnd + (std::int64_t) (sampleRate * tail);
 }
 
-bool BounceEngine::start (const std::filesystem::path& outFile, double sr, int bs, double tail,
+bool BounceEngine::setOutput (RenderDestination destination, const char* unresolved)
+{
+    output = std::move (destination);
+    if (output.file.is_absolute()) return true;
+    std::error_code error;
+    output.file = dusk::fs::absolutePathForInspection (output.file, error);
+    if (! error) return true;
+    setError (unresolved);
+    return false;
+}
+
+bool BounceEngine::start (RenderDestination destination, double sr, int bs, double tail,
                           Mode mode, Format format, int mp3BitrateKbps, int wavBitDepth,
                           bool realtimeCapture, std::optional<std::vector<StemDestination>> stems)
 {
     if (mode == Mode::MasteringChain)
-        return startMasterExport (outFile, sr, bs, tail, format, mp3BitrateKbps, wavBitDepth);
-    if (! prepareRender (sr, bs, tail, mode, format, mp3BitrateKbps, wavBitDepth, realtimeCapture))
+        return startMasterExport (std::move (destination), sr, bs, tail, format, mp3BitrateKbps, wavBitDepth);
+    if (! prepareRender (sr, bs, tail, mode, format, mp3BitrateKbps, wavBitDepth, realtimeCapture)
+        || ! setOutput (std::move (destination), "Could not resolve the bounce destination"))
         return false;
-    std::error_code error;
-    auto path = outFile.is_absolute() ? outFile : dusk::fs::absolutePathForInspection (outFile, error);
-    if (error)
-    {
-        setError ("Could not resolve the bounce destination");
-        return false;
-    }
-    outputFile = std::move (path);
-    outputReplaces = isFileThere (outputFile);
     if (mode == Mode::Stems)
     {
-        stemTargets = stems ? std::move (*stems) : collectStemTargets (session, outputFile);
+        stemTargets = stems ? std::move (*stems) : collectStemTargets (session, output.file);
         if (stemTargets.empty())
         {
             setError ("No tracks with content or armed for recording");
@@ -687,20 +688,13 @@ bool BounceEngine::start (const std::filesystem::path& outFile, double sr, int b
     return launchRender();
 }
 
-bool BounceEngine::startMasterExport (const std::filesystem::path& outFile, double sr, int bs, double tail,
+bool BounceEngine::startMasterExport (RenderDestination destination, double sr, int bs, double tail,
                                       Format format, int mp3BitrateKbps, int wavBitDepth)
 {
-    if (! prepareRender (sr, bs, tail, Mode::MasteringChain, format, mp3BitrateKbps, wavBitDepth, false))
+    if (! prepareRender (sr, bs, tail, Mode::MasteringChain, format, mp3BitrateKbps, wavBitDepth, false)
+        || ! setOutput (std::move (destination), "Could not resolve the master export destination"))
         return false;
-    std::error_code error;
-    auto path = outFile.is_absolute() ? outFile : dusk::fs::absolutePathForInspection (outFile, error);
-    if (error)
-    {
-        setError ("Could not resolve the master export destination");
-        return false;
-    }
-    outputFile = std::move (path);
-    outputReplaces = isFileThere (outputFile);
+    masteringSource = engine.getMasteringPlayer().getLoadedFile();
     return launchRender();
 }
 
@@ -791,6 +785,7 @@ bool BounceEngine::launchRender()
 {
     if (! claimEngine()) return false;
 
+    trackAudio = trackAudioFiles (session);
     // The progress view reads the stem count before the worker starts.
     totalStemsToRender.store ((int) stemTargets.size(), std::memory_order_relaxed);
 
@@ -849,7 +844,7 @@ void BounceEngine::run()
     constexpr int kNumChannels = 2;   // bounce is always stereo
     std::string writerErr;
     std::vector<StagedRender> staged (1);
-    auto writer = makeStagedWriter (outputFile, outputReplaces, writerErr, staged.front());
+    auto writer = makeStagedWriter (output, writerErr, staged, 0);
     if (writer == nullptr)
     {
         staged.clear();
@@ -1122,7 +1117,7 @@ bool BounceEngine::runStemsMode()
     for (size_t i = 0; i < targets.size(); ++i)
     {
         std::string writerErr;
-        auto writer = makeStagedWriter (targets[i].file, targets[i].replaces, writerErr, staged[i]);
+        auto writer = makeStagedWriter (targets[i], writerErr, staged, i);
         if (writer == nullptr)
         {
             {
@@ -1285,7 +1280,7 @@ bool BounceEngine::runRealtimeMode()
     if (renderMode == Mode::Stems)
         files = stemTargets;
     else
-        files.push_back ({ StemTarget::Kind::Mix, -1, outputFile, outputReplaces });
+        files.push_back ({ output, StemTarget::Kind::Mix, -1 });
     const int numFiles = (int) files.size();
 
     // Capture scratches sized to the live block; the callback never hands the
@@ -1312,7 +1307,7 @@ bool BounceEngine::runRealtimeMode()
     for (size_t i = 0; i < files.size(); ++i)
     {
         std::string writerErr;
-        auto writer = makeStagedWriter (files[i].file, files[i].replaces, writerErr, staged[i]);
+        auto writer = makeStagedWriter (files[i], writerErr, staged, i);
         if (writer == nullptr)
         {
             {

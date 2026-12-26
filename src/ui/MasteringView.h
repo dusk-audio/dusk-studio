@@ -22,6 +22,7 @@ namespace duskstudio
 {
 class AudioEngine;
 class Session;
+struct RenderDestination;
 namespace mastering { class MasterExport; }
 
 namespace imgui
@@ -214,7 +215,7 @@ private:
     void doLoadLatestMixdown();
     void doExport (float x, float y);
     void openExportBrowser (int preset);
-    void beginExport (const std::filesystem::path& target, int preset);
+    void beginExport (const RenderDestination& destination, int preset);
 
     Session& session;
     AudioEngine& engine;
@@ -257,5 +258,7 @@ private:
     bool windowFocused = false, uncoveredAtSync = false;
 
     std::shared_ptr<char> alive = std::make_shared<char>();
+    // Renewed when a session is loaded: Replace, asked in the one before it, then does nothing.
+    std::shared_ptr<char> loadedSession = std::make_shared<char>();
 };
 } // namespace duskstudio
