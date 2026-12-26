@@ -770,8 +770,11 @@ TEST_CASE ("LV2 missing files are named the way the user knows them",
     };
     writeText (dir / "cur" / "present.wav", "present");
     CHECK (missingName (dir / "cur" / "present.wav").empty());
-    CHECK (missingName (dir / "cur" / "takes" / "loop.wav") == "loop.wav");
-    CHECK (missingName (before / "cur" / "takes" / "loop.wav") == "loop.wav");
+    CHECK (missingName (dir / "cur" / "takes" / "loop.wav") == "takes/loop.wav");
+    CHECK (missingName (before / "cur" / "takes" / "loop.wav") == "takes/loop.wav");
+    CHECK (missingName (dir / "cur" / "loops" / "loop.wav") == "loops/loop.wav");
+    CHECK (missingName (dir / "cur" / "takes" / "cur" / "loop.wav") == "takes/cur/loop.wav");
+    CHECK (missingName (dir / "copy" / "A" / "loop.wav") != missingName (dir / "copy" / "B" / "loop.wav"));
 
     const auto external = root / "samples" / "hall.wav";
     CHECK (stdfs::path (missingName (external)) == external);

@@ -1384,10 +1384,9 @@ inline std::string toAbsolute (const std::filesystem::path& stateDir,
     return resolved.u8string();
 }
 
-// What to call a file of a restored state when it is not there: the user's own
-// file, found through the links the session holds to it, or only the name of one that
-// isState says was in a state folder. Any will do: a plug-in goes on naming the folder it
-// restored from after Save As has moved the session. Empty when the file is there.
+// The user's own file goes by its full path. A session file keeps its path
+// within the generation, so a render can tell two banks' sample.wav apart
+// even after Save As. A plug-in may itself use subfolders called cur.
 template <typename IsState>
 std::string missingFileName (const std::filesystem::path& file, IsState&& isState)
 {
@@ -1396,7 +1395,12 @@ std::string missingFileName (const std::filesystem::path& file, IsState&& isStat
         return {};
 
     const auto target = linkedFile (file);
-    return (isState (target) ? file.filename() : target).u8string();
+    if (! isState (target)) return target.u8string();
+    auto name = target;
+    for (auto parent = file.parent_path(); parent.has_relative_path() && isState (parent); parent = parent.parent_path())
+        if (parent.filename() == "cur")
+            name = file.lexically_relative (parent);
+    return name.generic_u8string();
 }
 
 // Create the leading directories of a cur/-relative request without ever

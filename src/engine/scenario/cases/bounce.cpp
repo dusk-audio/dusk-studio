@@ -2496,8 +2496,10 @@ std::optional<ScenarioResult> stopsOverAPlugInFileThatHasGone (ScenarioContext& 
     const auto hall = drive / "hall.wav";
     const auto fixture = ctx.fixture ("file_state.lv2");
     const auto trackFolder = ctx.sessionDir() / "state" / "lv2" / "track01";
+    const auto auxFolder = ctx.sessionDir() / "state" / "lv2" / "aux1_slot1";
     const auto state = std::make_shared<std::vector<std::uint8_t>>();
-    const auto load = [&ctx, drive, hall, fixture, state] (lv2::NativeLv2Slot& slot, const fs::path& folder)
+    const auto load = [&ctx, drive, hall, fixture, state] (lv2::NativeLv2Slot& slot, const fs::path& folder,
+                                                          bool twoBanks = false)
     {
         std::string error;
         if (! ctx.expect (fixture.has_value()
@@ -2507,6 +2509,15 @@ std::optional<ScenarioResult> stopsOverAPlugInFileThatHasGone (ScenarioContext& 
         slot.setStateDirectory (folder);
         const bool saved = slot.saveState (*state);
         std::error_code linkError;
+        if (twoBanks)
+        {
+            const auto cur = folder / "cur";
+            fs::create_directories (cur / "B", linkError);
+            return ctx.expect (saved && ! linkError && writeBytes (cur / "payload.txt", "dusk-lv2-two-banks")
+                                   && writeBytes (cur / "B" / "sample.wav", "bank B")
+                                   && slot.loadState (*state) && slot.missingStateFiles().size() == 1 && slot.plays(),
+                               "the plug-in did not load with only bank A missing");
+        }
         fs::create_directories (drive, linkError);
         fs::create_directories (folder / "link", linkError);
         for (const auto& link : { folder / "link" / "hall.wav", folder / "cur" / "payload.txt" })
@@ -2516,6 +2527,12 @@ std::optional<ScenarioResult> stopsOverAPlugInFileThatHasGone (ScenarioContext& 
         return ctx.expect (saved && ! linkError && writeBytes (hall, "dusk-lv2-file-state-v1")
                                && slot.loadState (*state) && slot.missingStateFiles().empty() && slot.plays(),
                            "the plug-in does not play its file before the render: " + linkError.message());
+    };
+    const auto loseSecondBank = [&ctx] (const fs::path& folder)
+    {
+        std::error_code error;
+        return ctx.expect (fs::remove (folder / "cur" / "B" / "sample.wav", error),
+                           "could not take bank B away");
     };
     const auto unplug = [&ctx, drive]
     {
@@ -2528,11 +2545,11 @@ std::optional<ScenarioResult> stopsOverAPlugInFileThatHasGone (ScenarioContext& 
         return "The plug-in on " + where + " could not find every file it uses. Put the files back and open the "
                "session again, or render again to go without them.";
     };
-    const auto namesTheFile = [&ctx, hall] (const std::string& where)
+    const auto namesTheFile = [&ctx] (const std::string& where, const fs::path& file)
     {
         const auto& failures = ctx.engine().getLastPluginLoadFailures();
         return ctx.expect (! failures.empty() && failures.back().loaded && failures.back().location == where
-                               && failures.back().reason == hall.u8string() + " not found",
+                               && failures.back().reason == file.u8string() + " not found",
                            "the alert does not name the file " + where + " lost: "
                                + (failures.empty() ? "nothing" : failures.back().location + " " + failures.back().reason));
     };
@@ -2542,7 +2559,7 @@ std::optional<ScenarioResult> stopsOverAPlugInFileThatHasGone (ScenarioContext& 
         { "a mix whose plug-in has its file", Mode::MasterMix, "",
           [=, &onTrack] { return load (onTrack, trackFolder); }, true },
         { "a mix after the file has gone", Mode::MasterMix, lacksFiles ("track 1"), unplug },
-        { "the mix after that one", Mode::MasterMix, "", [=] { return namesTheFile ("Track 1"); }, false },
+        { "the mix after that one", Mode::MasterMix, "", [=] { return namesTheFile ("Track 1", hall); }, false },
         { "a mix with the file back and the plug-in loaded again", Mode::MasterMix, "",
           [=, &onTrack] { return load (onTrack, trackFolder); }, true },
         { "a freeze after the file has gone", Mode::FreezeTrack, lacksFiles ("track 1"), unplug },
@@ -2554,19 +2571,31 @@ std::optional<ScenarioResult> stopsOverAPlugInFileThatHasGone (ScenarioContext& 
               return true;
           } },
         { "a mix with nothing sent to an aux whose plug-in's file has gone", Mode::MasterMix, "",
-          [=, &ctx, &dsp, &lane, &onAux]
+          [=, &dsp, &lane, &onAux]
           {
               dsp.unloadNativeLv2();
               lane.insertMode[0].store (AuxLaneStrip::kInsertPlugin);
-              return load (onAux, ctx.sessionDir() / "state" / "lv2" / "aux1_slot1") && unplug();
+              return load (onAux, auxFolder) && unplug();
           }, true },
         { "a mix with the track sent to that aux", Mode::MasterMix, lacksFiles ("aux 1"),
-          [=, &ctx, &send, &onAux]
+          [=, &send, &onAux]
           {
               send.store (0.0f);
-              return namesTheFile ("Aux 1 slot 1") && load (onAux, ctx.sessionDir() / "state" / "lv2" / "aux1_slot1")
-                  && unplug();
+              return namesTheFile ("Aux 1 slot 1", hall) && load (onAux, auxFolder) && unplug();
           } },
+        { "an aux loses a second sample of the same name", Mode::MasterMix, lacksFiles ("aux 1"),
+          [=, &onAux] { return load (onAux, auxFolder, true) && loseSecondBank (auxFolder); } },
+        { "a track plays bank B while bank A is already missing", Mode::MasterMix, "",
+          [=, &lane, &onTrack]
+          {
+              lane.unloadNativeLv2 (0);
+              lane.insertMode[0].store (AuxLaneStrip::kInsertEmpty);
+              return namesTheFile ("Aux 1 slot 1", "B/sample.wav") && load (onTrack, trackFolder, true);
+          }, true },
+        { "the track loses bank B too", Mode::MasterMix, lacksFiles ("track 1"),
+          [=] { return loseSecondBank (trackFolder); } },
+        { "a mix after both banks are known to be missing", Mode::MasterMix, "",
+          [=] { return namesTheFile ("Track 1", "B/sample.wav"); }, false },
     });
     return std::nullopt;
 }
