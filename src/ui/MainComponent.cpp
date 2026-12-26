@@ -3927,10 +3927,10 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     const bool sameLocation = savecheck::isSameLocation (requestedPath, oldPath);
     const auto& dir = sameLocation ? oldDir : requestedDir;
     const auto& directoryPath = sameLocation ? oldPath : requestedPath;
-    const auto oldSidecar = toFile (sidecarFolder());
-    const bool ownsOldDir = oldSidecar == oldDir;
-    if (dir == oldDir ? ! ownsOldDir
-                      : savecheck::holdsAnotherSession (directoryPath, oldPath))
+    const auto oldSidecar = sidecarFolder();
+    const bool ownsOldDir = oldSidecar == oldPath;
+    if (sameLocation ? ! ownsOldDir
+                     : savecheck::holdsAnotherSession (directoryPath, oldPath))
     {
         setStatusForPath ("A session already exists at", dir.getChildFile ("session.json"));
         showDuskAlert (*this, savecheck::kOtherSessionTitle,
@@ -3950,7 +3950,7 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     }
 
     if (! engine.preparePluginStateForSave (preparedPluginState, captureError, keepFrom,
-                                            dir == oldDir ? oldPath : std::filesystem::path {}))
+                                            sameLocation ? oldPath : std::filesystem::path {}))
     {
         saveIncomplete = true;
         setStatusForPath ("Save failed", dir);
@@ -3964,7 +3964,7 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // directory swap, so serialize below emits relative paths. Plain Ctrl+S
     // (same dir) is a no-op here. Opaque state capture has succeeded; the copy
     // runs outside its process gate, so a long copy adds no dropout.
-    const bool isSaveAs = oldDir != juce::File() && dir != oldDir;
+    const bool isSaveAs = ! oldPath.empty() && ! sameLocation;
     const bool consolidationPerformed = isSaveAs || (firstSave && ! ownedMidiRecoveryDir.empty());
     SessionSerializer::ConsolidationResult consolidated;
     const auto reportConsolidationFailure = [this, &dir, &oldPath, &consolidated]
@@ -3986,11 +3986,11 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         // written does not hold the save back, though a loop pass older than
         // its region keeps, whose take file failed too, then lives only in
         // the journal until a retry writes it.
-        engine.flushMidiRecoveryFiles (toPath (oldSidecar), ownedMidiRecoveryDir);
+        engine.flushMidiRecoveryFiles (oldSidecar, ownedMidiRecoveryDir);
         const auto statePublication = isSaveAs ? SessionSerializer::PluginStatePublication::Deferred
                                                : SessionSerializer::PluginStatePublication::Immediate;
         consolidated = SessionSerializer::consolidateInto (
-            session, dir, ownsOldDir, toPath (oldSidecar), ownedMidiRecoveryDir, statePublication);
+            session, dir, ownsOldDir, oldSidecar, ownedMidiRecoveryDir, statePublication);
         if (! consolidated.ok)
         {
             reportConsolidationFailure();
@@ -4109,11 +4109,11 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
             // The old folder's autosave still holds pre-consolidation paths -
             // without this, re-opening the old session pops a stale recovery
             // prompt.
-            deleteAutosaveFor (oldSidecar);
+            deleteAutosaveFor (toFile (oldSidecar));
         }
         if (firstSave && consolidationPerformed)
         {
-            SessionSerializer::removeCopiedMidiSources (consolidated, toPath (oldSidecar));
+            SessionSerializer::removeCopiedMidiSources (consolidated, oldSidecar);
             if (! ownedMidiRecoveryDir.empty())
                 SessionSerializer::removeCopiedMidiSources (consolidated, ownedMidiRecoveryDir);
         }
