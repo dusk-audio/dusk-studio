@@ -1355,6 +1355,10 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
     region.lengthInSamples = 4800;
     track.regions = { region };
     track.mode.store ((int) Track::Mode::Mono);
+    // The last Mixdown's file, which the next one replaces without a question.
+    const auto earlier = currentSessionDirectory (ctx.session()) / "mixdown.wav";
+    std::ofstream (earlier, std::ios::binary | std::ios::trunc) << "the last mixdown";
+    if (! ctx.expect (std::filesystem::exists (earlier), "could not write an earlier mixdown.wav")) return ctx.verdict();
     host.switchToStage (GuiHost::Stage::Mixing);
     host.startMixdown();
     ctx.waitUntil ([&host] { return host.clickModalButton ("Close"); }, 30000,

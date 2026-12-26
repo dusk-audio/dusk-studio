@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -18,6 +19,10 @@ struct NativeRestoreFailure
     // The plug-in runs with its saved settings; reason says what it lacks.
     bool loaded = false;
 };
+
+// What has become of an insert that a render plays through: it stopped playing, or it
+// was started again for the render and did not find files it had before.
+enum class InsertLoss { none, stopped, files };
 
 enum class NativeEditorFormat
 {
@@ -151,6 +156,15 @@ inline std::string missingFilesReason (const std::vector<std::string>& files)
     if (files.size() > kNamed)
         reason += " and " + std::to_string (files.size() - kNamed) + " more";
     return reason.empty() ? reason : reason + " not found";
+}
+
+// The missing files of a plug-in that has read its files again, without those it was
+// missing before.
+inline std::vector<std::string> newlyMissing (std::vector<std::string> missing, const std::vector<std::string>& before)
+{
+    missing.erase (std::remove_if (missing.begin(), missing.end(), [&before] (const std::string& file)
+                   { return std::find (before.begin(), before.end(), file) != before.end(); }), missing.end());
+    return missing;
 }
 
 // A reactivation failure is different from a failed session restore: an editor

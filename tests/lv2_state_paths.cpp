@@ -761,23 +761,41 @@ TEST_CASE ("LV2 missing files are named the way the user knows them",
            "[lv2][state][regression][issue-1102]")
 {
     TempDirectory temp ("dusk-lv2-state-generation-");
-    const auto dir = temp.path() / "track01";
+    const auto root = stdfs::canonical (temp.path());
+    const auto dir = root / "track01";
+    const auto before = root / "the session before Save As" / "track01";
+    const auto missingName = [&] (const stdfs::path& file)
+    {
+        return missingFileName (file, [&] (const auto& named) { return isWithin (dir, named) || isWithin (before, named); });
+    };
     writeText (dir / "cur" / "present.wav", "present");
-    CHECK (missingFileName (dir, dir / "cur" / "present.wav").empty());
-    CHECK (missingFileName (dir, dir / "cur" / "takes" / "loop.wav") == "loop.wav");
+    CHECK (missingName (dir / "cur" / "present.wav").empty());
+    CHECK (missingName (dir / "cur" / "takes" / "loop.wav") == "loop.wav");
+    CHECK (missingName (before / "cur" / "takes" / "loop.wav") == "loop.wav");
 
-    const auto external = temp.path() / "samples" / "hall.wav";
-    CHECK (stdfs::path (missingFileName (dir, external)) == external);
+    const auto external = root / "samples" / "hall.wav";
+    CHECK (stdfs::path (missingName (external)) == external);
 
    #if defined(__linux__) || defined(__APPLE__)
     stdfs::create_directories (dir / "link");
     stdfs::create_symlink (external, dir / "link" / "hall.wav");
     stdfs::create_symlink ("../link/hall.wav", dir / "cur" / "hall.wav");
     stdfs::create_symlink ("../copy/kick.wav", dir / "cur" / "kick.wav");
-    CHECK (missingFileName (dir, dir / "cur" / "hall.wav") == external.u8string());
-    CHECK (missingFileName (dir, dir / "cur" / "kick.wav") == "kick.wav");
+    CHECK (missingName (dir / "cur" / "hall.wav") == external.u8string());
+    CHECK (missingName (dir / "cur" / "kick.wav") == "kick.wav");
     writeText (external, "back");
-    CHECK (missingFileName (dir, dir / "cur" / "hall.wav").empty());
+    CHECK (missingName (dir / "cur" / "hall.wav").empty());
+
+    // A drive that is not there leaves the links to it, and one can be followed by "..".
+    const auto drive = root / "drive";
+    stdfs::create_directory_symlink (drive / "kits" / "snares", root / "snares");
+    stdfs::create_symlink (root / "snares" / ".." / "kicks" / "low.wav", dir / "cur" / "low.wav");
+    stdfs::create_symlink (root / "snares" / "rim.wav", dir / "cur" / "rim.wav");
+    CHECK (missingName (dir / "cur" / "low.wav") == (drive / "kits" / "kicks" / "low.wav").u8string());
+    CHECK (missingName (dir / "cur" / "rim.wav") == (root / "snares" / "rim.wav").u8string());
+    stdfs::create_directory_symlink (drive / "kits", root / "my kits");
+    stdfs::create_symlink (root / "my kits" / "snares" / ".." / "tom.wav", dir / "cur" / "tom.wav");
+    CHECK (missingName (dir / "cur" / "tom.wav") == (root / "my kits" / "tom.wav").u8string());
    #endif
 }
 
@@ -866,8 +884,9 @@ TEST_CASE ("LV2 state in another session's folder is copied and nothing there ch
         CHECK (stdfs::read_symlink (cur / "hall.wav") == samples / "hall.wav");
         CHECK (stdfs::read_symlink (cur / "unplugged.wav") == samples / "unplugged.wav");
         CHECK_FALSE (stdfs::is_symlink (cur / "lost.wav"));
-        CHECK (missingFileName (copy, cur / "lost.wav") == "lost.wav");
-        CHECK (missingFileName (copy, cur / "unplugged.wav") == (samples / "unplugged.wav").u8string());
+        const auto isState = [&copy] (const auto& file) { return isWithin (copy, file); };
+        CHECK (missingFileName (cur / "lost.wav", isState) == "lost.wav");
+        CHECK (missingFileName (cur / "unplugged.wav", isState) == (samples / "unplugged.wav").u8string());
     }
     SECTION ("a state none of its saves has")
     {

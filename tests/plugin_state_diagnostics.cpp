@@ -111,6 +111,17 @@ TEST_CASE ("a plug-in that runs without some of its files names the first few",
            == "a.wav, b.wav, c.wav, d.wav and 2 more not found");
 }
 
+TEST_CASE ("a plug-in that reads its files again has lost those it was not missing before",
+           "[session][native][diagnostics]")
+{
+    using duskstudio::hosting::newlyMissing;
+    using Files = std::vector<std::string>;
+    CHECK (newlyMissing ({}, {}).empty());
+    CHECK (newlyMissing ({}, { "kick.wav" }).empty());
+    CHECK (newlyMissing ({ "kick.wav" }, { "kick.wav" }).empty());
+    CHECK (newlyMissing ({ "kick.wav", "snare.wav", "tom.wav" }, { "snare.wav" }) == Files { "kick.wav", "tom.wav" });
+}
+
 TEST_CASE ("native editor attach failures always log and alert with format identity",
            "[ui][native][regression][issue-396]")
 {

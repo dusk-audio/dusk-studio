@@ -412,9 +412,11 @@ canonical source.
 - **A bounce finished without a plug-in that dropped out.** One that crashed in
   its sandbox, refused the render's sample rate or block size, failed while it
   played, or was bypassed for being slow part way through was left out of the
-  rest of the file without a word. The render stops now and names the track. An
-  offline render waits for a slow plug-in instead of bypassing it, and no render
-  starts while a plug-in is still loading.
+  rest of the file without a word. So was what an LV2 plug-in plays from a file,
+  such as an impulse response, once that file had gone. The render stops now and
+  names the track, and an alert names the file. An offline render waits for a
+  slow plug-in instead of bypassing it, and no render starts while a plug-in is
+  still loading.
 - **Clearing a soundfont could freeze the window.** With a sample still being
   read from a drive that had stopped answering, Clear and unload waited for
   it. They no longer do.

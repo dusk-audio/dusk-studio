@@ -345,19 +345,23 @@ bool BounceEngine::takeEngineOffline()
 
 bool BounceEngine::audioLost()
 {
-    const auto insertLost = [this] (const char* where, int index)
+    const auto insertLost = [this] (hosting::InsertLoss loss, const char* where, int index)
     {
+        if (loss == hosting::InsertLoss::none) return false;
         setError ("The plug-in on " + std::string (where) + ' ' + std::to_string (index + 1)
-                  + " stopped during the render. Load it again, or bypass or remove it to render without it.");
+                  + (loss == hosting::InsertLoss::files
+                         ? " could not find every file it uses. Put the files back and open the session again, "
+                           "or render again to go without them."
+                         : " stopped during the render. Load it again, or bypass or remove it to render without it."));
         return true;
     };
     // A freeze prints its track before the sends.
     for (int a = 0; a < Session::kNumAuxLanes && renderMode != Mode::FreezeTrack; ++a)
-        if (engine.getAuxLaneStrip (a).insertWasLost()) return insertLost ("aux", a);
+        if (insertLost (engine.getAuxLaneStrip (a).insertLoss(), "aux", a)) return true;
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         const auto& strip = engine.getChannelStrip (t);
-        if (strip.insertWasLost()) return insertLost ("track", t);
+        if (insertLost (strip.insertLoss(), "track", t)) return true;
         const bool sample = strip.soundfontFailuresSinceMark() != 0;
         if (! sample && strip.takeFailuresSinceMark() == 0) continue;
         setError ((sample ? "A sample of the soundfont on track " : "An audio file on track ")

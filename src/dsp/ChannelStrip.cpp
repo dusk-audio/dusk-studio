@@ -190,6 +190,7 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     {
         const auto pluginName = hosting::nativePluginName (nativeLv2Slot.getPath(),
                                                            nativeLv2Slot.getPluginId());
+        const auto missingBefore = nativeLv2Slot.missingStateFiles();
         std::string err;
         const bool loaded = nativeLv2Slot.reactivate (
             preparedSampleRate, preparedBlockSize, err);
@@ -201,6 +202,9 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
             ! reason.empty(), std::memory_order_relaxed);
         if (! reason.empty() && ! wasFailed)
             nativeRestoreFailures.push_back ({ "LV2", pluginName, reason });
+        // It is started afresh and reads its files again.
+        if (reason.empty())
+            noteFilesGone (pluginName, hosting::newlyMissing (nativeLv2Slot.missingStateFiles(), missingBefore));
     }
     else if (! pendingLv2Path.empty())
     {
@@ -223,8 +227,8 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
             lv2ReloadFailed.store (! reason.empty(), std::memory_order_relaxed);
             if (! reason.empty())
                 nativeRestoreFailures.push_back ({ "LV2", pluginName, reason });
-            else if (auto missing = hosting::missingFilesReason (nativeLv2Slot.missingStateFiles()); ! missing.empty())
-                nativeRestoreFailures.push_back ({ "LV2", pluginName, std::move (missing), -1, true });
+            else
+                noteFilesGone (pluginName, nativeLv2Slot.missingStateFiles());
         }
         // Consumed either way - a CLAP-suppressed pending must not replay on a
         // later prepare() once the CLAP is unloaded.
@@ -1229,11 +1233,19 @@ bool ChannelStrip::insertRestorePending() const noexcept
         ;
 }
 
+void ChannelStrip::noteFilesGone (std::string pluginName, const std::vector<std::string>& files)
+{
+    if (files.empty()) return;
+    nativeRestoreFailures.push_back ({ "LV2", std::move (pluginName), hosting::missingFilesReason (files), -1, true });
+    insertLacksFiles = true;
+}
+
 void ChannelStrip::expectInsert (bool beforePrepare) noexcept
 {
     insertExpected = insertPlays() || (beforePrepare && insertRestorePending());
     insertSounding = false;
-    insertLost.store (false, std::memory_order_relaxed);
+    insertLacksFiles = false;
+    insertLost.store (hosting::InsertLoss::none, std::memory_order_relaxed);
 }
 
 template <typename HadInput>
@@ -1241,8 +1253,9 @@ void ChannelStrip::noteInsertPlayed (HadInput&& hadInput, const float* left, con
 {
     if (! insertExpected) return;
     const bool failed = anyInsert ([] (const auto& slot) { return slot.lastBlockFailed(); });
-    if (heard && (! insertPlays() || (failed && (insertSounding || hadInput()))))
-        insertLost.store (true, std::memory_order_relaxed);
+    if (heard && (insertLacksFiles || ! insertPlays() || (failed && (insertSounding || hadInput()))))
+        insertLost.store (insertLacksFiles ? hosting::InsertLoss::files : hosting::InsertLoss::stopped,
+                          std::memory_order_relaxed);
     if (! failed)
         insertSounding = endsExceeding (left, numSamples, kInsertSound) || endsExceeding (right, numSamples, kInsertSound);
 }
@@ -1939,6 +1952,10 @@ void ChannelStrip::processAndAccumulate (const float* inL,
     }
     else if (silentSkipEligible)
     {
+        // An instrument that the render's own prepare could not keep has left a MIDI
+        // track nothing to run, and what follows would take that for silence.
+        if (isMidi && ! isFrozen && insertExpected && heard)
+            insertLost.store (hosting::InsertLoss::stopped, std::memory_order_relaxed);
         const auto peakAbs = [] (const float* buf, int n) -> float
         {
             if (buf == nullptr || n <= 0) return 0.0f;

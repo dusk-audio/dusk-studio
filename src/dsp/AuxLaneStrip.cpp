@@ -74,6 +74,7 @@ void AuxLaneStrip::prepare (double sampleRate, int blockSize)
         if (nls.isLoaded())
         {
             const auto pluginName = hosting::nativePluginName (nls.getPath(), nls.getPluginId());
+            const auto missingBefore = nls.missingStateFiles();
             std::string err;
             const bool loaded = nls.reactivate (preparedSampleRate, preparedBlockSize, err);
             const auto reason = hosting::enforceReactivationPolicy (
@@ -84,6 +85,9 @@ void AuxLaneStrip::prepare (double sampleRate, int blockSize)
                 ! reason.empty(), std::memory_order_relaxed);
             if (! reason.empty() && ! wasFailed)
                 nativeRestoreFailures.push_back ({ "LV2", pluginName, reason, s });
+            // It is started afresh and reads its files again.
+            if (reason.empty())
+                noteFilesGone ((size_t) s, pluginName, hosting::newlyMissing (nls.missingStateFiles(), missingBefore));
         }
         else if (! pendingLv2Path[(size_t) s].empty())
         {
@@ -108,8 +112,8 @@ void AuxLaneStrip::prepare (double sampleRate, int blockSize)
                                                    std::memory_order_relaxed);
                 if (! reason.empty())
                     nativeRestoreFailures.push_back ({ "LV2", pluginName, reason, s });
-                else if (auto missing = hosting::missingFilesReason (nls.missingStateFiles()); ! missing.empty())
-                    nativeRestoreFailures.push_back ({ "LV2", pluginName, std::move (missing), s, true });
+                else
+                    noteFilesGone ((size_t) s, pluginName, nls.missingStateFiles());
             }
             // Consumed either way - a CLAP-suppressed pending must not replay on a
             // later prepare() once the CLAP is unloaded.
@@ -553,13 +557,21 @@ bool AuxLaneStrip::insertRestorePending (std::size_t slot) const noexcept
         ;
 }
 
+void AuxLaneStrip::noteFilesGone (std::size_t slot, std::string pluginName, const std::vector<std::string>& files)
+{
+    if (files.empty()) return;
+    nativeRestoreFailures.push_back ({ "LV2", std::move (pluginName), hosting::missingFilesReason (files), (int) slot, true });
+    insertLacksFiles[slot] = true;
+}
+
 void AuxLaneStrip::expectInserts (bool beforePrepare) noexcept
 {
     for (std::size_t slot = 0; slot < insertExpected.size(); ++slot)
         insertExpected[slot] = insertPlays (slot) || (beforePrepare && insertRestorePending (slot));
     insertUsed.fill (false);
     insertSounding.fill (false);
-    insertLost.store (false, std::memory_order_relaxed);
+    insertLacksFiles.fill (false);
+    insertLost.store (hosting::InsertLoss::none, std::memory_order_relaxed);
 }
 
 void AuxLaneStrip::noteInsertPlayed (std::size_t slot, const float* left, const float* right,
@@ -572,8 +584,9 @@ void AuxLaneStrip::noteInsertPlayed (std::size_t slot, const float* left, const 
                   || dusk::audio::exceeds (insertScratchR.data(), numSamples, kSound);
     const bool cutsOff = fed || insertSounding[slot];
     insertUsed[slot] = insertUsed[slot] || cutsOff;
-    if (heard && (insertPlays (slot) ? failed && cutsOff : insertUsed[slot]))
-        insertLost.store (true, std::memory_order_relaxed);
+    if (heard && (insertPlays (slot) && ! insertLacksFiles[slot] ? failed && cutsOff : insertUsed[slot]))
+        insertLost.store (insertLacksFiles[slot] ? hosting::InsertLoss::files : hosting::InsertLoss::stopped,
+                          std::memory_order_relaxed);
     if (! failed)
         insertSounding[slot] = dusk::audio::endsExceeding (left, numSamples, kSound)
                             || dusk::audio::endsExceeding (right, numSamples, kSound);

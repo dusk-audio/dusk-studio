@@ -1375,17 +1375,18 @@ inline std::string toAbsolute (const std::filesystem::path& stateDir,
 }
 
 // What to call a file of a restored state when it is not there: the user's own
-// file, found through the links the session holds to it, or the name of one the
-// session had itself. Empty when the file is there.
-inline std::string missingFileName (const std::filesystem::path& stateDir,
-                                    const std::filesystem::path& file)
+// file, found through the links the session holds to it, or only the name of one that
+// isState says was in a state folder. Any will do: a plug-in goes on naming the folder it
+// restored from after Save As has moved the session. Empty when the file is there.
+template <typename IsState>
+std::string missingFileName (const std::filesystem::path& file, IsState&& isState)
 {
     std::error_code ec;
     if (std::filesystem::status (file, ec).type() != std::filesystem::file_type::not_found)
         return {};
 
     const auto target = linkedFile (file);
-    return (isWithin (stateDir, target) ? file.filename() : target).u8string();
+    return (isState (target) ? file.filename() : target).u8string();
 }
 
 // Create the leading directories of a cur/-relative request without ever

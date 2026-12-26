@@ -306,14 +306,14 @@ public:
 #endif
         takeFailuresMark.store (takeReadFailures.load (std::memory_order_relaxed), std::memory_order_relaxed);
     }
-    // Notes whether the strip has a plug-in that plays, for insertWasLost. A
+    // Notes whether the strip has a plug-in that plays, for insertLoss. A
     // render that prepares the engine does so before that, as a plug-in can refuse
     // its rate or block size, and counts one the prepare is to restore. With the
     // engine detached, or without beforePrepare on the audio thread between blocks.
     void expectInsert (bool beforePrepare) noexcept;
-    // Whether that plug-in has since failed to play a block of the strip that
-    // was heard (setHeard). Any thread.
-    bool insertWasLost() const noexcept { return insertLost.load (std::memory_order_relaxed); }
+    // What has since become of that plug-in, in a block of the strip that was
+    // heard (setHeard). Any thread.
+    hosting::InsertLoss insertLoss() const noexcept { return insertLost.load (std::memory_order_relaxed); }
 
     // Built-in unit rung - same contract as the CLAP block above, with a
     // registry id in place of a bundle path. Never compile-gated: the suite
@@ -851,9 +851,13 @@ private:
     // or the sound its last block ended with.
     template <typename HadInput>
     void noteInsertPlayed (HadInput&& hadInput, const float* left, const float* right, int numSamples) noexcept;
+    // Files that a plug-in started just now did not find, for the user to be told of
+    // and for insertLoss.
+    void noteFilesGone (std::string pluginName, const std::vector<std::string>& files);
     bool insertExpected = false;
     bool insertSounding = false;
-    std::atomic<bool> insertLost { false };
+    bool insertLacksFiles = false;
+    std::atomic<hosting::InsertLoss> insertLost { hosting::InsertLoss::none };
     const float* keyOutL = nullptr;
     const float* keyOutR = nullptr;
     const float* busKeyOutL = nullptr;

@@ -437,6 +437,14 @@ TEST_CASE ("A read says when a region's file gave it no audio", "[playback]")
             CHECK_FALSE (cutShortAt (at));
         }
     }
+    SECTION ("A region that reaches past the end of its file is silent there and loses nothing")
+    {
+        regions.back().lengthInSamples = kLong + 48000;
+        engine.preparePlayback();
+        CHECK_FALSE (cutShortAt (5000 + kLong - 100));
+        CHECK_FALSE (cutShortAt (5000 + kLong + 1000));
+        CHECK_THAT (out.back(), WithinAbs (0.0f, 1e-6));
+    }
     SECTION ("A region whose file is gone is lost wherever a block reaches it")
     {
         std::filesystem::remove (otherPath);

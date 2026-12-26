@@ -94,7 +94,8 @@ public:
 
     // After an accepted loadState: the files its state uses that are not there,
     // by the name or path the user knows them under. The plug-in has its
-    // settings and runs without them.
+    // settings and runs without them. One of the user's that is there again when
+    // the state is saved, or when the editor is given a file, is left out from then.
     const std::vector<std::string>& missingStateFiles() const noexcept;
 
     int getLatencySamples() const noexcept override;

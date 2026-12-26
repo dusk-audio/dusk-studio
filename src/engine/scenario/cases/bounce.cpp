@@ -2255,6 +2255,81 @@ std::optional<ScenarioResult> stopsOverATakeItCannotRead (ScenarioContext& ctx)
     return std::nullopt;
 }
 
+#if DUSKSTUDIO_HAS_NATIVE_CLAP || DUSKSTUDIO_HAS_NATIVE_LV2
+// One render through a plug-in, over an earlier file, of a region of kLegLength.
+constexpr int kLegLength = 24000;
+struct RenderLeg
+{
+    std::string label;
+    BounceEngine::Mode mode;
+    std::string error;   // what stops the render, which leaves the earlier file; empty where it finishes
+    std::function<bool()> prepare;
+    std::optional<bool> sounds {};   // whether a mix that finished has the track in it
+    bool realtime = false;
+    std::function<void()> drop {};   // called once the render is past dropAt
+    float dropAt = 0.0f;
+    double tailSeconds = 0.1;
+};
+
+// Runs the legs one after the other and completes the scenario after the last.
+void renderLegs (ScenarioContext& ctx, std::vector<RenderLeg> legsInTurn)
+{
+    namespace fs = std::filesystem;
+    auto next = std::make_shared<std::function<void (std::size_t)>>();
+    std::weak_ptr<std::function<void (std::size_t)>> weakNext = next;
+    ctx.cleanup ([next] {});
+    *next = [&ctx, legs = std::make_shared<const std::vector<RenderLeg>> (std::move (legsInTurn)), weakNext] (std::size_t index)
+    {
+        if (index == legs->size()) { ctx.complete (ctx.verdict()); return; }
+        const auto& leg = (*legs)[index];
+        const std::string earlier = "an earlier render, kept byte for byte";
+        const auto folder = ctx.sessionDir() / ("render-" + std::to_string (index));
+        std::error_code folderError;
+        fs::create_directories (folder, folderError);
+        const auto out = folder / "song.wav";
+        const bool freeze = leg.mode == BounceEngine::Mode::FreezeTrack;
+        const auto printed = leg.mode == BounceEngine::Mode::Stems
+            ? BounceEngine::collectStemTargets (ctx.session(), out).front().file : out;
+        if (! leg.prepare() || ! (freeze || writeBytes (printed, earlier))) { ctx.complete (ctx.verdict()); return; }
+
+        Render render;
+        render.mode = leg.mode;
+        render.tailSeconds = leg.tailSeconds;
+        render.quality = OfflineRenderQuality::MatchPlayback;
+        render.realtime = leg.realtime;
+        render.freezeSamples = kLegLength;
+        auto run = startRender (ctx, out, render, {}, [drop = leg.drop, at = leg.dropAt] (BounceEngine&, float progress)
+        {
+            if (drop && progress > at) drop();
+        });
+        if (run == nullptr) return;
+        ctx.waitUntil ([&ctx, run, realtime = leg.realtime]
+        {
+            if (realtime) ctx.pump (8);
+            return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering();
+        }, kRenderTimeoutMs,
+        [&ctx, legs, index, run, earlier, folder, printed, freeze, self = weakNext.lock()]
+        {
+            const auto& ended = (*legs)[index];
+            ctx.note (ended.label + ": " + (run->ok ? "finished" : run->error));
+            ctx.expect (run->ok == ended.error.empty() && run->error == ended.error,
+                        ended.label + (run->ok ? ": reported success" : ": reported '" + run->error + "'"));
+            if (! ended.error.empty())
+                ctx.expect (freeze ? filesIn (folder) == 0 : fileBytes (printed) == earlier,
+                            ended.label + ": did not leave the folder as it was");
+            else if (ended.sounds)
+            {
+                const auto mix = readBack (printed);
+                ctx.expect (mix && (mix->peak() > 0.05f) == *ended.sounds,
+                            ended.label + (*ended.sounds ? ": printed silence" : ": printed the track"));
+            }
+            if (self) (*self) (index + 1);
+        }, leg.label + ": the render never finished");
+    };
+    (*next) (0);
+}
+#endif
+
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
 constexpr const char* kLatencyFixtureId = "studio.dusk.test.latency";
 
@@ -2265,11 +2340,10 @@ constexpr const char* kLatencyFixtureId = "studio.dusk.test.latency";
 std::optional<ScenarioResult> stopsOverAPlugInThatDropsOut (ScenarioContext& ctx)
 {
     namespace fs = std::filesystem;
-    static constexpr int kLength = 24000;
     const auto source = ctx.tempDir() / "tone.wav";
-    if (! writeMono (source, sine (440.0f, 0.25f, kLength)))
+    if (! writeMono (source, sine (440.0f, 0.25f, kLegLength)))
         return ScenarioResult::fail ("could not write the source take");
-    placeRegion (ctx, 0, source, 0, kLength);
+    placeRegion (ctx, 0, source, 0, kLegLength);
     auto& track = ctx.session().track (0);
     auto& strip = track.strip;
     ctx.keep (track.mode);
@@ -2307,26 +2381,28 @@ std::optional<ScenarioResult> stopsOverAPlugInThatDropsOut (ScenarioContext& ctx
         return ctx.expect (slot.flushPendingWrites() && slot.plays(), "the plug-in does not play before the render");
     };
 
-    using Mode = BounceEngine::Mode;
-    struct Leg
+    const auto losesInstrument = [&ctx, &dsp]
     {
-        std::string label;
-        Mode mode;
-        std::string lostOn;   // empty where the render finishes
-        std::function<bool()> prepare;
-        bool realtime = false;
-        // This slot's plug-in is taken offline once the render is past dropsAt.
-        clap::NativeClapSlot* drops = nullptr;
-        float dropsAt = 0.0f;
-        double tailSeconds = 0.1;
+        dsp.unloadNativeClap();
+        dsp.setPendingNativeClap (ctx.tempDir() / "gone.clap", {}, kLatencyFixtureId);
+        return true;
     };
-    const auto legs = std::make_shared<const std::vector<Leg>> (std::vector<Leg> {
+
+    const auto lostOn = [] (const std::string& where)
+    {
+        return "The plug-in on " + where + " stopped during the render. Load it again, or bypass or remove it "
+               "to render without it.";
+    };
+    const auto takeOffline = [] (clap::NativeClapSlot& slot) { return [&slot] { slot.quarantineAfterFailedReactivation(); }; };
+
+    using Mode = BounceEngine::Mode;
+    renderLegs (ctx, {
         { "a mix through a plug-in that plays", Mode::MasterMix, "", [=, &onTrack] { return load (onTrack); } },
-        { "a mix whose plug-in refuses the render", Mode::MasterMix, "track 1",
+        { "a mix whose plug-in refuses the render", Mode::MasterMix, lostOn ("track 1"),
           [=, &onTrack] { return load (onTrack, refuses); } },
         { "a mix whose plug-in was offline before it", Mode::MasterMix, "",
           [&ctx, &onTrack] { return ctx.expect (! onTrack.plays(), "the plug-in that refused is not offline"); } },
-        { "a mix whose plug-in fails the blocks it has to play", Mode::MasterMix, "track 1",
+        { "a mix whose plug-in fails the blocks it has to play", Mode::MasterMix, lostOn ("track 1"),
           [=, &onTrack] { return load (onTrack, fails (1.0)); } },
         { "a mix whose plug-in fails the blocks with nothing in them", Mode::MasterMix, "",
           [=, &onTrack] { return load (onTrack, fails (2.0)); } },
@@ -2335,100 +2411,163 @@ std::optional<ScenarioResult> stopsOverAPlugInThatDropsOut (ScenarioContext& ctx
         { "a mix with the track muted", Mode::MasterMix, "",
           [=, &onTrack, &strip]
           { strip.insertBypassed.store (false); strip.mute.store (true); return load (onTrack, refuses); } },
-        { "stems through a plug-in that refuses the render", Mode::Stems, "track 1",
+        { "stems through a plug-in that refuses the render", Mode::Stems, lostOn ("track 1"),
           [=, &onTrack, &strip] { strip.mute.store (false); return load (onTrack, refuses); } },
-        { "a freeze through a plug-in that refuses the render", Mode::FreezeTrack, "track 1",
+        { "a freeze through a plug-in that refuses the render", Mode::FreezeTrack, lostOn ("track 1"),
           [=, &onTrack] { return load (onTrack, refuses); } },
         { "a realtime mix through a plug-in that plays", Mode::MasterMix, "",
-          [=, &onTrack] { return load (onTrack); }, true },
-        { "a realtime mix whose plug-in goes offline part way", Mode::MasterMix, "track 1",
-          [=, &onTrack] { return load (onTrack); }, true, &onTrack },
+          [=, &onTrack] { return load (onTrack); }, {}, true },
+        { "a realtime mix whose plug-in goes offline part way", Mode::MasterMix, lostOn ("track 1"),
+          [=, &onTrack] { return load (onTrack); }, {}, true, takeOffline (onTrack) },
         { "a mix with nothing sent to an aux whose plug-in refuses the render", Mode::MasterMix, "",
           [=, &onTrack, &onAux, &lane]
           { onTrack.unload(); lane.insertMode[0].store (AuxLaneStrip::kInsertPlugin); return load (onAux, refuses); } },
-        { "a mix whose aux plug-in sounds with nothing sent to it, until it goes offline", Mode::MasterMix, "aux 1",
-          [=, &onAux] { return load (onAux, { { "Ring on", 2.0 } }); }, false, &onAux, 0.5f },
-        { "a mix with the track sent to that aux", Mode::MasterMix, "aux 1",
+        { "a mix whose aux plug-in sounds with nothing sent to it, until it goes offline", Mode::MasterMix, lostOn ("aux 1"),
+          [=, &onAux] { return load (onAux, { { "Ring on", 2.0 } }); }, {}, false, takeOffline (onAux), 0.5f },
+        { "a mix with the track sent to that aux", Mode::MasterMix, lostOn ("aux 1"),
           [=, &onAux, &strip] { strip.auxSendDb[0].store (0.0f); return load (onAux, refuses); } },
         { "a freeze of the track sent to that aux", Mode::FreezeTrack, "",
           [=, &onAux] { return load (onAux, refuses); } },
         // Past the end of the take, where a reverb there would still sound.
-        { "a mix whose aux plug-in goes offline in the tail", Mode::MasterMix, "aux 1",
-          [=, &onAux] { return load (onAux); }, false, &onAux, 0.9f },
-        { "a mix whose aux plug-in fails its tail alone", Mode::MasterMix, "aux 1",
+        { "a mix whose aux plug-in goes offline in the tail", Mode::MasterMix, lostOn ("aux 1"),
+          [=, &onAux] { return load (onAux); }, {}, false, takeOffline (onAux), 0.9f },
+        { "a mix whose aux plug-in fails its tail alone", Mode::MasterMix, lostOn ("aux 1"),
           [=, &onAux] { return load (onAux, { { "Ring on", 1.0 }, { "Fail blocks", 3.0 } }); },
-          false, nullptr, 0.0f, 0.5 },
-        { "a mix whose plug-in cannot be restored for it", Mode::MasterMix, "track 1",
+          {}, false, nullptr, 0.0f, 0.5 },
+        { "a mix whose plug-in cannot be restored for it", Mode::MasterMix, lostOn ("track 1"),
           [=, &ctx, &onAux, &dsp]
           {
               onAux.unload();
               dsp.setPendingNativeClap (ctx.tempDir() / "gone.clap", {}, kLatencyFixtureId);
               return true;
           } },
-        { "a mix whose instrument fails the blocks its note sounds in", Mode::MasterMix, "track 1",
+        { "a mix whose instrument fails the blocks its note sounds in", Mode::MasterMix, lostOn ("track 1"),
           [=, &track, &onTrack]
           {
+              // The take would keep the strip running once its instrument has gone.
+              track.regions.clear();
               MidiRegion region;
-              region.lengthInSamples = kLength;
+              region.lengthInSamples = kLegLength;
               region.lengthInTicks = 960;
               region.notes.push_back ({ 1, 60, 100, 0, 480 });
               track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (1, region));
               track.mode.store ((int) Track::Mode::Midi);
               return load (onTrack, fails (1.0));
           } },
-        { "a mix whose instrument fails once its note sounds", Mode::MasterMix, "track 1",
+        { "a mix whose instrument fails once its note sounds", Mode::MasterMix, lostOn ("track 1"),
           [=, &onTrack] { return load (onTrack, fails (3.0)); } },
+        { "a mix whose instrument cannot be restored for it", Mode::MasterMix, lostOn ("track 1"), losesInstrument },
+        { "a freeze whose instrument cannot be restored for it", Mode::FreezeTrack, lostOn ("track 1"), losesInstrument },
+        { "a mix of the track once its instrument is gone", Mode::MasterMix, "", [] { return true; } },
     });
 
-    auto next = std::make_shared<std::function<void (std::size_t)>>();
-    std::weak_ptr<std::function<void (std::size_t)>> weakNext = next;
-    ctx.cleanup ([next] {});
-    *next = [&ctx, legs, weakNext] (std::size_t index)
-    {
-        if (index == legs->size()) { ctx.complete (ctx.verdict()); return; }
-        const auto& leg = (*legs)[index];
-        const std::string earlier = "an earlier render, kept byte for byte";
-        const auto folder = ctx.sessionDir() / ("render-" + std::to_string (index));
-        std::error_code folderError;
-        fs::create_directories (folder, folderError);
-        const auto out = folder / "song.wav";
-        const bool freeze = leg.mode == Mode::FreezeTrack;
-        const auto printed = leg.mode == Mode::Stems
-            ? BounceEngine::collectStemTargets (ctx.session(), out).front().file : out;
-        if (! leg.prepare() || ! (freeze || writeBytes (printed, earlier))) { ctx.complete (ctx.verdict()); return; }
+    return std::nullopt;
+}
+#endif
 
-        Render render;
-        render.mode = leg.mode;
-        render.tailSeconds = leg.tailSeconds;
-        render.quality = OfflineRenderQuality::MatchPlayback;
-        render.realtime = leg.realtime;
-        render.freezeSamples = kLength;
-        auto run = startRender (ctx, out, render, {}, [drops = leg.drops, at = leg.dropsAt] (BounceEngine&, float progress)
-        {
-            if (drops != nullptr && progress > at) drops->quarantineAfterFailedReactivation();
-        });
-        if (run == nullptr) return;
-        ctx.waitUntil ([&ctx, run, realtime = leg.realtime]
-        {
-            if (realtime) ctx.pump (8);
-            return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering();
-        }, kRenderTimeoutMs,
-        [&ctx, legs, index, run, earlier, folder, printed, freeze, self = weakNext.lock()]
-        {
-            const auto& ended = (*legs)[index];
-            ctx.note (ended.label + ": " + (run->ok ? "finished" : run->error));
-            const auto expected = ended.lostOn.empty() ? std::string()
-                : "The plug-in on " + ended.lostOn + " stopped during the render. Load it again, or bypass or "
-                  "remove it to render without it.";
-            ctx.expect (run->ok == ended.lostOn.empty() && run->error == expected,
-                        ended.label + (run->ok ? ": reported success" : ": reported '" + run->error + "'"));
-            if (! ended.lostOn.empty())
-                ctx.expect (freeze ? filesIn (folder) == 0 : fileBytes (printed) == earlier,
-                            ended.label + ": did not leave the folder as it was");
-            if (self) (*self) (index + 1);
-        }, leg.label + ": the render never finished");
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+// An offline render starts an LV2 plug-in afresh, which then reads its files again. One
+// that has gone since it last did stops the render, and the earlier file stays. The next
+// render goes without it, as the user has been told by then.
+std::optional<ScenarioResult> stopsOverAPlugInFileThatHasGone (ScenarioContext& ctx)
+{
+    namespace fs = std::filesystem;
+    static constexpr const char* kFixtureId = "urn:duskstudio:test:file-state";
+    const auto source = ctx.tempDir() / "tone.wav";
+    if (! writeMono (source, sine (440.0f, 0.25f, kLegLength)))
+        return ScenarioResult::fail ("could not write the source take");
+    placeRegion (ctx, 0, source, 0, kLegLength);
+    auto& send = ctx.session().track (0).strip.auxSendDb[0];
+    ctx.keep (send);
+    auto& dsp = ctx.engine().getChannelStrip (0);
+    auto& lane = ctx.engine().getAuxLaneStrip (0);
+    auto& onTrack = dsp.getNativeLv2Slot();
+    auto& onAux = lane.getNativeLv2Slot (0);
+    ctx.cleanup ([&dsp, &lane]
+    {
+        dsp.unloadNativeLv2();
+        lane.unloadNativeLv2 (0);
+        lane.insertMode[0].store (AuxLaneStrip::kInsertEmpty);
+    });
+
+    // The fixture passes audio while it has read its file, here one of the user's
+    // own on a drive, that the session holds a link to.
+    const auto drive = ctx.tempDir() / "drive";
+    const auto hall = drive / "hall.wav";
+    const auto fixture = ctx.fixture ("file_state.lv2");
+    const auto trackFolder = ctx.sessionDir() / "state" / "lv2" / "track01";
+    const auto state = std::make_shared<std::vector<std::uint8_t>>();
+    const auto load = [&ctx, drive, hall, fixture, state] (lv2::NativeLv2Slot& slot, const fs::path& folder)
+    {
+        std::string error;
+        if (! ctx.expect (fixture.has_value()
+                              && slot.load (*fixture, kRate, ScenarioContext::kBlockSize, error, kFixtureId),
+                          "the file fixture did not load: " + error))
+            return false;
+        slot.setStateDirectory (folder);
+        const bool saved = slot.saveState (*state);
+        std::error_code linkError;
+        fs::create_directories (drive, linkError);
+        fs::create_directories (folder / "link", linkError);
+        for (const auto& link : { folder / "link" / "hall.wav", folder / "cur" / "payload.txt" })
+            fs::remove (link, linkError);
+        if (! linkError) fs::create_symlink (hall, folder / "link" / "hall.wav", linkError);
+        if (! linkError) fs::create_symlink ("../link/hall.wav", folder / "cur" / "payload.txt", linkError);
+        return ctx.expect (saved && ! linkError && writeBytes (hall, "dusk-lv2-file-state-v1")
+                               && slot.loadState (*state) && slot.missingStateFiles().empty() && slot.plays(),
+                           "the plug-in does not play its file before the render: " + linkError.message());
     };
-    (*next) (0);
+    const auto unplug = [&ctx, drive]
+    {
+        std::error_code error;
+        fs::remove_all (drive, error);
+        return ctx.expect (! error, "the drive could not be taken away: " + error.message());
+    };
+    const auto lacksFiles = [] (const std::string& where)
+    {
+        return "The plug-in on " + where + " could not find every file it uses. Put the files back and open the "
+               "session again, or render again to go without them.";
+    };
+    const auto namesTheFile = [&ctx, hall] (const std::string& where)
+    {
+        const auto& failures = ctx.engine().getLastPluginLoadFailures();
+        return ctx.expect (! failures.empty() && failures.back().loaded && failures.back().location == where
+                               && failures.back().reason == hall.u8string() + " not found",
+                           "the alert does not name the file " + where + " lost: "
+                               + (failures.empty() ? "nothing" : failures.back().location + " " + failures.back().reason));
+    };
+
+    using Mode = BounceEngine::Mode;
+    renderLegs (ctx, {
+        { "a mix whose plug-in has its file", Mode::MasterMix, "",
+          [=, &onTrack] { return load (onTrack, trackFolder); }, true },
+        { "a mix after the file has gone", Mode::MasterMix, lacksFiles ("track 1"), unplug },
+        { "the mix after that one", Mode::MasterMix, "", [=] { return namesTheFile ("Track 1"); }, false },
+        { "a mix with the file back and the plug-in loaded again", Mode::MasterMix, "",
+          [=, &onTrack] { return load (onTrack, trackFolder); }, true },
+        { "a freeze after the file has gone", Mode::FreezeTrack, lacksFiles ("track 1"), unplug },
+        { "a mix whose plug-in is restored for it without its file", Mode::MasterMix, lacksFiles ("track 1"),
+          [=, &dsp]
+          {
+              dsp.unloadNativeLv2();
+              dsp.setPendingNativeLv2 (*fixture, *state, kFixtureId, trackFolder);
+              return true;
+          } },
+        { "a mix with nothing sent to an aux whose plug-in's file has gone", Mode::MasterMix, "",
+          [=, &ctx, &dsp, &lane, &onAux]
+          {
+              dsp.unloadNativeLv2();
+              lane.insertMode[0].store (AuxLaneStrip::kInsertPlugin);
+              return load (onAux, ctx.sessionDir() / "state" / "lv2" / "aux1_slot1") && unplug();
+          }, true },
+        { "a mix with the track sent to that aux", Mode::MasterMix, lacksFiles ("aux 1"),
+          [=, &ctx, &send, &onAux]
+          {
+              send.store (0.0f);
+              return namesTheFile ("Aux 1 slot 1") && load (onAux, ctx.sessionDir() / "state" / "lv2" / "aux1_slot1")
+                  && unplug();
+          } },
+    });
     return std::nullopt;
 }
 #endif
@@ -4932,6 +5071,16 @@ const ScenarioRegistrar sunsetOversamplingRegistrar { Scenario {
 const ScenarioRegistrar lostPlugInRegistrar { Scenario {
     "bounce.stops_over_a_plug_in_that_drops_out", { "bounce", "stems", "freeze", "clap" }, Needs::Engine,
     { "latency.clap" }, DUSK_CLAP_CASE (stopsOverAPlugInThatDropsOut), 120000 } };
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+const ScenarioRegistrar goneFileRegistrar { Scenario {
+    "bounce.stops_over_a_plug_in_file_that_has_gone", { "bounce", "freeze", "lv2", "state" }, Needs::Engine,
+    { "file_state.lv2" }, stopsOverAPlugInFileThatHasGone, 120000 } };
+#else
+const ScenarioRegistrar goneFileRegistrar { Scenario {
+    "bounce.stops_over_a_plug_in_file_that_has_gone", { "bounce", "freeze", "lv2", "state" }, Needs::Engine,
+    { "file_state.lv2" }, [] (ScenarioContext&) -> std::optional<ScenarioResult>
+    { return ScenarioResult::skip ("built without the native LV2 host"); } } };
+#endif
 const ScenarioRegistrar latencyBridgeRegistrar { Scenario {
     "mix.latency_rise_drops_bridged_note", { "mix", "midi", "clap" }, Needs::Engine, { "latency.clap" },
     DUSK_CLAP_CASE (latencyRiseDropsBridgedNote), 120000 } };

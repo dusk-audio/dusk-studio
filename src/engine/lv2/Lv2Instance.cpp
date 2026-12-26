@@ -260,6 +260,19 @@ struct Lv2Instance::Impl
     unsigned refusedPathSerial = 0;
     // Files the last restore asked for that are not there, named for the user.
     std::vector<std::string> missingStateFiles;
+    // One of the user's that has been put back is news when it goes again. One the
+    // session had itself goes by its name alone, and only a restore finds it.
+    void dropFilesThatAreBack()
+    {
+        const auto isBack = [] (const std::string& name)
+        {
+            const auto file = std::filesystem::u8path (name);
+            std::error_code unknown;
+            return file.is_absolute() && std::filesystem::exists (file, unknown);
+        };
+        missingStateFiles.erase (std::remove_if (missingStateFiles.begin(), missingStateFiles.end(), isBack),
+                                 missingStateFiles.end());
+    }
 
     // lv2/state.h documents no NULL return from the path callbacks, and plugins
     // fopen what they get back unchecked, so a refusal has to hand over a path
@@ -291,7 +304,8 @@ struct Lv2Instance::Impl
         // directory and read a file outside the session entirely.
         if (absolute.empty()) return self->refusedStatePath();
         auto& missing = self->missingStateFiles;
-        auto name = statepaths::missingFileName (self->restoreDir, std::filesystem::u8path (absolute));
+        auto name = statepaths::missingFileName (std::filesystem::u8path (absolute),
+                                                 [] (const auto& file) { return stateFolders().hold (file); });
         if (! name.empty() && std::find (missing.begin(), missing.end(), name) == missing.end())
             missing.push_back (std::move (name));
         const auto lasting = stateFolders().lastingPath (std::filesystem::u8path (absolute), self->stateDir);
@@ -1562,6 +1576,7 @@ bool Lv2Instance::saveState (std::vector<uint8_t>& out) const
         return false;
     }
 
+    impl->dropFilesThatAreBack();
     out = std::move (serialized);
     return true;
 }
@@ -1952,6 +1967,11 @@ void Lv2Instance::forwardUiAtomEvent (const void* atomData, uint32_t sizeBytes) 
                     const auto known = impl->patchShadow.find (prop);
                     changesState = known == impl->patchShadow.end() || ! sameValue (known->second, value);
                     impl->patchShadow[prop] = value;
+                }
+                else
+                {
+                    // A file the user picks comes as its path.
+                    impl->dropFilesThatAreBack();
                 }
             }
         }
