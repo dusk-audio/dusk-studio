@@ -670,6 +670,20 @@ std::optional<ScenarioResult> runFreezeRefusedWhileRolling (GuiHost& host, Scena
    #endif
 }
 
+#if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_MULTISAMPLE
+bool takeSoundfontOffline (AudioEngine& engine, int track)
+{
+    auto& strip = engine.getChannelStrip (track);
+    auto& slot = strip.getNativeMultisampleSlot();
+    slot.prepareReplacement();
+    engine.suspendProcessing();
+    auto outgoing = slot.detach();
+    engine.resumeProcessing();
+    strip.markNativeMultisampleRestoreFailed();
+    return static_cast<bool> (outgoing);
+}
+#endif
+
 // PRINT and Mixdown over a track whose soundfont was loaded without one of its samples
 // ask before they render, naming the track and the file, and Cancel starts nothing. So
 // does PRINT on a track whose compressor that one keys, while the compressor is on.
@@ -849,11 +863,10 @@ std::optional<ScenarioResult> runMissingSoundfontFiles (GuiHost& host, ScenarioC
     load();
     steps->push_back ({ 100, [&track, mix] { track.strip.mute.store (true); mix(); } });
     mixed ("Mixdown with the soundfont's track muted");
-    steps->push_back ({ 0, [&track, strip = &engine.getChannelStrip (0)]
+    steps->push_back ({ 0, [&track, &engine, &ctx]
     {
         track.strip.mute.store (false);
-        strip->unloadNativeMultisample();
-        strip->markNativeMultisampleRestoreFailed();
+        ctx.expect (takeSoundfontOffline (engine, 0), "Keys had no soundfont to take offline");
     } });
     answer ("Mixdown over an offline soundfont", mix, "Render without them", kOffline);
     mixed ("Mixdown without the offline soundfont");
@@ -957,12 +970,6 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     };
     static constexpr const char* kKeys = "\nTrack 1 (Keys): the whole soundfont (offline)";
     static constexpr const char* kPad  = "\nTrack 2 (Pad): the whole soundfont (offline)";
-    const auto takeOffline = [&engine] (int track)
-    {
-        auto& strip = engine.getChannelStrip (track);
-        strip.unloadNativeMultisample();
-        strip.markNativeMultisampleRestoreFailed();
-    };
 
     const auto steps = std::make_shared<std::vector<Step>>();
     const auto answer = [&host, &ctx, &engine, steps] (const std::string& what, const Question& question,
@@ -984,11 +991,11 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     };
     // Nothing is known about a soundfont while another one loads, so the question about
     // hardware comes first, and the load ends under it.
-    const auto beginWhileLoading = [&ctx, &engine, &keys, steps, held, soundfont, takeOffline] (const std::function<void()>& start)
+    const auto beginWhileLoading = [&ctx, &engine, &keys, steps, held, soundfont] (const std::function<void()>& start)
     {
-        steps->push_back ({ 300, [&ctx, &engine, &keys, held, soundfont, takeOffline, start]
+        steps->push_back ({ 300, [&ctx, &engine, &keys, held, soundfont, start]
         {
-            takeOffline (0);
+            takeSoundfontOffline (engine, 0);
             keys.hardwareInsert.enabled.store (true);
             engine.setAssetRenderActive (true);
             *held = true;
@@ -1060,10 +1067,10 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     { ctx.expect (fileBytes (bounce) != kFinished, "Bounce with every question answered did not write Mix.wav"); },
        [&host] { return host.clickModalButton ("Close"); }, "Bounce with every question answered did not finish", {}, kFreezeBoundMs });
 
-    steps->push_back ({ 300, [&host, &keys, takeOffline]
+    steps->push_back ({ 300, [&host, &keys, &engine, &ctx]
     {
         keys.hardwareInsert.enabled.store (false);
-        takeOffline (1);
+        ctx.expect (takeSoundfontOffline (engine, 1), "Pad had no soundfont to take offline");
         host.pressStripPrint (0);
     } });
     answer ("PRINT", offline (kKeys), "Render without them", [&ctx, &session, &keys]

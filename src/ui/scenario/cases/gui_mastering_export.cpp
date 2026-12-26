@@ -1338,18 +1338,30 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
     auto& player = ctx.engine().getMasteringPlayer();
     auto& track = ctx.session().track (0);
     if (! ctx.expect (! player.isLoaded(), "the fixture already has a mastering source")) return ctx.verdict();
+    const auto& scratch = ctx.tempDir();
+    if (scratch.empty()) return ScenarioResult::fail ("could not make the scratch folder");
+    const auto folder = scratch / "session";
+    std::error_code error;
+    if (! std::filesystem::create_directory (folder, error)) return ScenarioResult::fail ("could not make the mixdown folder");
+    const auto originalDir = currentSessionDirectory (ctx.session());
     ctx.keep (track.mode);
     keepStage (host, ctx);
-    ctx.cleanup ([&host, &ctx, &track, &player, regions = track.regions,
+    ctx.cleanup ([&host, &ctx, &track, &player, originalDir, regions = track.regions,
                   source = ctx.session().mastering().sourceFile]
     {
-        drainModals (host);
         player.stop();
         player.unloadFile();
         ctx.session().mastering().sourceFile = source;
         track.regions = regions;
+        applySessionDirectory (ctx.session(), originalDir);
+        host.refreshMasteringSource();
     });
-    const auto input = ctx.tempDir() / "bounce-source.wav";
+    ctx.cleanupOnceSettled ([&host] { return ! host.mixdownRunning(); }, 5000, "the mixdown was still stopping");
+    ctx.cleanup ([&host] { drainModals (host); });
+    applySessionDirectory (ctx.session(), folder);
+    if (! std::filesystem::equivalent (currentSessionDirectory (ctx.session()), folder, error))
+        return ScenarioResult::fail ("Mixdown would write outside the fixture");
+    const auto input = folder / "bounce-source.wav";
     auto writer = dusk::audio::FileWriter::create (input, { 48000.0, 1, 24 });
     if (! ctx.expect (writer != nullptr, "could not create the bounce fixture")) return ctx.verdict();
     std::vector<float> silence (4800, 0.0f);
@@ -1362,18 +1374,25 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
     track.regions = { region };
     track.mode.store ((int) Track::Mode::Mono);
     // The last Mixdown's file, which the next one replaces without a question.
-    const auto earlier = currentSessionDirectory (ctx.session()) / "mixdown.wav";
-    std::ofstream (earlier, std::ios::binary | std::ios::trunc) << "the last mixdown";
-    if (! ctx.expect (std::filesystem::exists (earlier), "could not write an earlier mixdown.wav")) return ctx.verdict();
+    const auto earlier = folder / "mixdown.wav";
+    if (! dusk::fs::writeStringToFile (earlier, "the last mixdown"))
+        return ScenarioResult::fail ("could not write an earlier mixdown.wav");
     host.switchToStage (GuiHost::Stage::Mixing);
     host.startMixdown();
     ctx.waitUntil ([&host] { return host.clickModalButton ("Close"); }, 30000,
-        [&host, &ctx, &player]
+        [&host, &ctx, &player, folder]
         {
             ctx.waitUntil ([&host, &player]
             { return host.stageViewMatches (GuiHost::Stage::Mastering) && player.isLoaded(); }, 5000,
-                [&host, &ctx, &player]
+                [&host, &ctx, &player, folder]
                 {
+                    std::error_code unknown;
+                    if (! ctx.expect (std::filesystem::equivalent (currentSessionDirectory (ctx.session()), folder, unknown),
+                                      "the session moved out of the fixture during Mixdown"))
+                    {
+                        ctx.complete (ctx.verdict());
+                        return;
+                    }
                     const auto expected = ctx.session().getSessionDirectory().getChildFile ("mixdown.wav");
                     ctx.expect (player.getLoadedFile() == std::filesystem::u8path (expected.getFullPathName().toStdString()),
                                 "Mastering loaded a different file than mixdown.wav");
@@ -1391,11 +1410,6 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
                         ctx.complete (ctx.verdict());
                         return;
                     }
-                    ctx.cleanup ([expected, fallback]
-                    {
-                        if (! expected.existsAsFile()) fallback.moveFileTo (expected);
-                        else fallback.deleteFile();
-                    });
                     auto steps = std::make_shared<std::vector<Step>>();
                     steps->push_back ({ 100, [&host, &ctx, &player, expected, fallback]
                     {
