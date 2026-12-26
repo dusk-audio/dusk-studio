@@ -4,8 +4,10 @@
 #include "../imgui/RenderProgressView.h"
 #include "../../foundation/MessageThread.h"
 
+#include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace duskstudio
@@ -32,6 +34,8 @@ public:
     const char* renderName() const override { return "master export"; }
     void cancelRender() override;
     bool clickForScenario (const std::string& label);
+    // That button's middle in the dialog's own pixels, once the dialog takes the pointer.
+    std::optional<std::array<float, 2>> controlForScenario (const std::string& label) const;
     void setShown (bool shown);
 
 private:

@@ -1157,6 +1157,21 @@ bool MasteringView::clickExportForScenario (const std::string& label)
    #endif
 }
 
+std::optional<std::array<float, 2>> MasteringView::exportControlForScenario (const std::string& label) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    auto at = exportPanel ? exportPanel->controlForScenario (label) : std::nullopt;
+    if (! at) return std::nullopt;
+    const auto area = exportArea();
+    (*at)[0] += (float) area.x;
+    (*at)[1] += (float) area.y;
+    return at;
+   #else
+    (void) label;
+    return std::nullopt;
+   #endif
+}
+
 void MasteringView::dropExportForScenario()
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -1166,19 +1181,22 @@ void MasteringView::dropExportForScenario()
    #endif
 }
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ms::Rect MasteringView::exportArea() const
+{
+    const auto size = shell.size();
+    const int width = std::min (size[0], imgui::RenderProgressView::kWidth);
+    const int height = std::min (size[1], imgui::RenderProgressView::kHeight);
+    return { (size[0] - width) / 2, (size[1] - height) / 2, width, height };
+}
+#endif
+
 void MasteringView::beginExport (const RenderDestination& destination, int preset)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (exportPanel || ! shown()) return;
     imgui::DuskPanelWindow::Callbacks callbacks;
-    callbacks.geometry = [this]
-    {
-        const auto size = shell.size();
-        const int width = std::min (size[0], imgui::RenderProgressView::kWidth);
-        const int height = std::min (size[1], imgui::RenderProgressView::kHeight);
-        return toWindowGeometry (geometryFor ({ (size[0] - width) / 2, (size[1] - height) / 2,
-                                                width, height }).bounds);
-    };
+    callbacks.geometry = [this] { return toWindowGeometry (geometryFor (exportArea()).bounds); };
     callbacks.shortcut = shell.shortcut;
     auto close = [this]
     {

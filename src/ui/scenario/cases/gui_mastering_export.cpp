@@ -132,6 +132,12 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
     } });
     steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Save"); },
                         "export destination was not accepted", {}, kSettleBoundMs });
+    steps->push_back ({ 150, [] {}, [&host]
+    {
+        return host.panelFrames ("render").value_or (0) > 0 && host.panelFrames ("mastering-comp").value_or (0) > 0;
+    }, "the modules did not open again under the export's progress", {}, kSettleBoundMs });
+    steps->push_back ({ 150, [&host, &ctx]
+    { ctx.expect (topmostOrUnknown (host, "render"), "a module covers the export's progress"); } });
 
     // Export again onto that file, named without its extension: the file it
     // would really write is asked about, Cancel keeps it and Replace exports

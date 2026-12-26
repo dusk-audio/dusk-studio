@@ -43,6 +43,8 @@ bool MasterExport::open (Session& session, AudioEngine& engine, const RenderDest
 
     panel = std::make_unique<Window> ("dusk-studio-render", "render", "Export master");
     panel->setShellKeys (imgui::PanelShellKeys::dialog);
+    // The file browser that names the master closes the modules, and they open again after this.
+    panel->setKeepOnTop (true);
     panel->setCoversPanels (0.82f);
     const auto guard = std::weak_ptr<char> (alive);
     auto& bridge = panel->accessibility();
@@ -184,6 +186,14 @@ bool MasterExport::clickForScenario (const std::string& label)
 {
     return ! lost && panel->isShown() && panel->takesPointerForScenario()
            && panel->clickControlForScenario (label);
+}
+
+std::optional<std::array<float, 2>> MasterExport::controlForScenario (const std::string& label) const
+{
+    if (lost || ! panel->isShown() || ! panel->takesPointerForScenario()) return std::nullopt;
+    const auto point = panel->controlAtForScenario (label);
+    if (! point) return std::nullopt;
+    return std::array<float, 2> { point->x, point->y };
 }
 
 void MasterExport::setShown (bool shown)

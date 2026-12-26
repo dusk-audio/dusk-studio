@@ -1674,6 +1674,13 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     std::vector<int> modalButtonPoint (const std::string& label) const override
     {
+        if (EmbeddedModal::activeModalStack().empty() && owner.masteringView != nullptr)
+        {
+            const auto at = owner.masteringView->exportControlForScenario (label);
+            if (! at) return {};
+            const auto page = owner.masteringPageArea();
+            return { page[0] + (int) std::lround ((*at)[0]), page[1] + (int) std::lround ((*at)[1]) };
+        }
         auto* button = modalButtonLabelled (label);
         if (button == nullptr) return {};
         const auto point = owner.getTopLevelComponent()->getLocalPoint (button, button->getLocalBounds().getCentre());

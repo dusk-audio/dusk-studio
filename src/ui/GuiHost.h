@@ -858,7 +858,8 @@ public:
     virtual int modalCount() const = 0;
     virtual std::string modalText() const = 0;
     virtual bool clickModalButton (const std::string& label) = 0;
-    // That button of the top modal in the main window's pixels; empty while there is none.
+    // That button of the top modal, or of the master export's progress, in the main
+    // window's pixels; empty while there is none.
     virtual std::vector<int> modalButtonPoint (const std::string& label) const = 0;
     virtual void openAbout() = 0;
     virtual bool shortcutsOpen() const = 0;
