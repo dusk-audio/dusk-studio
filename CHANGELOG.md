@@ -435,7 +435,7 @@ canonical source.
   file. A key held then, on a keyboard or in the piano roll, silenced every
   note of an instrument that plays only the first of overlapping notes, and a
   pedal held or a wheel moved after **Stop** went into the file. A render starts
-  with nothing sounding and every controller at rest now.
+  with no note sounding and every controller at rest now.
 - **Stop put a soundfont's own knobs back to where its file has them.** They
   went on showing your settings. Now they keep them.
 - **Stop could drop out with a large soundfont loaded.** The reset it sends took

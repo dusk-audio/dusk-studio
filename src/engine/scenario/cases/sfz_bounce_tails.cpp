@@ -585,7 +585,8 @@ std::optional<ScenarioResult> bounceStartsFromRest (ScenarioContext& ctx)
     const auto run = std::make_shared<Run>();
     ctx.cleanup ([run] { run->bounce.reset(); });
     const std::string instrument = "<control> set_cc11=127 set_cc20=127\n"
-                                   "<global> loop_mode=one_shot amplitude_oncc11=100 amplitude_oncc20=100\n"
+                                   "<global> loop_mode=one_shot amplitude_oncc11=100 amplitude_oncc20=100 "
+                                   "amplitude_smoothcc20=200\n"
                                    "<group> trigger=legato lokey=" + std::to_string (kFirstKey) + " hikey="
                                    + std::to_string (kFirstKey + kNotes - 1) + "\n<region> sample=*saw\n"
                                    "<group> trigger=first transpose=48";
