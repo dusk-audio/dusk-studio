@@ -154,12 +154,27 @@ void retain (const stdfs::path& sessionDir, const stdfs::path& folder, Result& r
     }
 }
 
+// The session whose backups folder a link makes this one's too. Empty when there is none.
+stdfs::path otherSessionKeeping (const stdfs::path& sessionDir)
+{
+    std::error_code error;
+    const auto session = stdfs::canonical (dusk::fs::nativeIOPath (sessionDir), error);
+    if (error) return {};
+    const auto route = dusk::fs::routeOf (session / kFolder);
+    if (! route.linked) return {};
+    for (const auto& folder : route.passed)
+        if (holdsAnotherSession (folder, session)
+            && dusk::fs::isSamePlace (dusk::fs::routeOf (folder / kFolder).end, route.end))
+            return folder;
+    return {};
+}
+
 // Keep filename order monotonic even if the wall clock moved backwards.
-void writeNew (Result& result, const stdfs::path& sessionDir, std::chrono::system_clock::time_point savedAt,
+bool writeNew (Result& result, const stdfs::path& sessionDir, std::chrono::system_clock::time_point savedAt,
                std::string_view bytes, std::string_view newest)
 {
     const auto folder = sessionDir / kFolder;
-    if (! makeFolder (sessionDir, folder, result)) return;
+    if (! makeFolder (sessionDir, folder, result)) return false;
 
     auto filenameTime = std::chrono::floor<std::chrono::seconds> (savedAt);
     int firstCopy = 1;
@@ -182,19 +197,36 @@ void writeNew (Result& result, const stdfs::path& sessionDir, std::chrono::syste
         {
             if (! error) continue;
             result.failures.push_back ({ target, error });
-            return;
+            return false;
         }
         if (! dusk::fs::writeFileAtomically (target, bytes.data(), bytes.size(), error, dusk::fs::AtomicWriteMode::CreateNew))
         {
             if (error == std::errc::file_exists) continue;
             result.failures.push_back ({ target, error });
-            return;
+            return false;
         }
         result.written.push_back (target);
         retain (sessionDir, folder, result);
-        return;
+        return true;
     }
     result.failures.push_back ({ folder, std::make_error_code (std::errc::file_exists) });
+    return false;
+}
+
+// Keeps bytes in a backup of their own unless the newest one holds them.
+void keep (Result& result, const stdfs::path& sessionDir, std::chrono::system_clock::time_point at,
+           std::string_view bytes)
+{
+    result.unkept = true;
+    const auto folder = sessionDir / kFolder;
+    if (! otherSessionKeeping (sessionDir).empty())
+    {
+        result.failures.push_back ({ folder, std::make_error_code (std::errc::operation_not_permitted) });
+        return;
+    }
+    const auto names = backupsIn (folder, &result);
+    result.unkept = (names.empty() || ! holds (folder / stdfs::u8path (names.back()), bytes))
+                 && ! writeNew (result, sessionDir, at, bytes, names.empty() ? std::string_view {} : names.back());
 }
 
 template <typename Work>
@@ -298,23 +330,14 @@ Result keepCurrent (const std::filesystem::path& sessionDir, std::chrono::system
         }
         // Named by the save, not by the file's own time: a copy that sorted
         // among old backups could fall to retention before the save lands.
-        const auto folder = sessionDir / kFolder;
-        const auto names = backupsIn (folder, &result);
-        if (! names.empty() && holds (folder / stdfs::u8path (names.back()), content)) return;
-        writeNew (result, sessionDir, keptAt, content, names.empty() ? std::string_view {} : names.back());
+        keep (result, sessionDir, keptAt, content);
     });
 }
 
 Result keepSaved (const std::filesystem::path& sessionDir, std::chrono::system_clock::time_point savedAt,
                   std::string_view bytes) noexcept
 {
-    return guarded (sessionDir, [&] (Result& result)
-    {
-        const auto folder = sessionDir / kFolder;
-        const auto names = backupsIn (folder, &result);
-        if (! names.empty() && holds (folder / stdfs::u8path (names.back()), bytes)) return;
-        writeNew (result, sessionDir, savedAt, bytes, names.empty() ? std::string_view {} : names.back());
-    });
+    return guarded (sessionDir, [&] (Result& result) { keep (result, sessionDir, savedAt, bytes); });
 }
 
 std::vector<std::string> namesToRemove (std::vector<std::string> names, std::chrono::system_clock::time_point now)
@@ -388,6 +411,7 @@ std::optional<std::filesystem::path> newest (const std::filesystem::path& sessio
     try
     {
         const auto folder = sessionDir / kFolder;
+        if (! otherSessionKeeping (sessionDir).empty()) return std::nullopt;
         auto names = backupsIn (folder, nullptr);
         const auto beforeName = before.filename().u8string();
         if (! before.empty() && isBackupName (beforeName) && isBackupFolderOf (before.parent_path(), sessionDir))

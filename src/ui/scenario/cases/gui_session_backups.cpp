@@ -583,6 +583,112 @@ const ScenarioRegistrar openBackupFromFileMenu { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runOpenBackupFromFileMenu (host, ctx); }
 } };
 
+// A backup or an autosave that is opened is saved as session.json, but never over one
+// that no backup holds. Here none can, as backups/ leads to another session's, which
+// gets nothing and offers nothing.
+std::optional<ScenarioResult> runRecoveryKeepsWhatItReplaces (GuiHost& host, ScenarioContext& ctx)
+{
+    if (auto early = beginBackupCase (host, ctx)) return early;
+    auto& session = ctx.session();
+    const auto folder = ctx.tempDir() / "Went back";
+    const auto sessionJson = folder / "session.json";
+    const auto backups = folder / "backups";
+    const auto other = ctx.tempDir() / "Another session";
+    const auto older = fs::path ("backups") / "20261101-090000Z_session.json";
+    if (! saveFixture (folder, sessionJson, -4.0f) || ! saveFixture (other, other / "session.json", -6.0f)
+        || ! saveFixture (other, other / older, -8.0f) || ! linkFolder (other / "backups", backups))
+        return ScenarioResult::fail ("could not write the session with a link to another one's backups");
+    const auto newerSave = fileBytes (sessionJson);
+    const std::string damaged = "{ damaged";
+    const auto autosave = folder / "session.json.autosave";
+    const auto othersBackup = fileBytes (other / older);
+    const auto expectSpared = [&host, &ctx, sessionJson, backups, other, older, othersBackup]
+        (const std::string& what, const std::string& bytes)
+    {
+        ctx.expect (host.modalText() == alertText (openalert::kNotSavedYetTitle,
+                                                   openalert::notSavedYetMessage (backups.u8string())),
+                    what + " raised '" + host.modalText() + "'");
+        ctx.expect (host.statusMessage() == "Save failed: Went back",
+                    what + " reported '" + host.statusMessage() + "'");
+        ctx.expect (fileBytes (sessionJson) == bytes, what + " replaced a session.json that no backup holds");
+        ctx.expect (backupsIn (other) == std::vector<std::string> { older.filename().u8string() }
+                        && fileBytes (other / older) == othersBackup && faderIs (other / "session.json", -6.0f),
+                    what + " changed the other session");
+        ctx.expect (host.clickModalButton ("OK"), "the alert " + what + " raised has no OK");
+    };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 100, [&host, folder, older] { host.openSession (folder / older); } });
+    steps->push_back ({ 0, [&ctx, &session, folder, expectSpared, newerSave]
+    {
+        expectSpared ("opening the backup", newerSave);
+        ctx.expect (currentSessionDirectory (session) == folder, "the backup did not open in the session folder");
+        ctx.expect (std::abs (session.track (0).strip.faderDb.load() + 8.0f) < 1.0e-4f, "the backup did not open");
+    },
+    [&host] { return ! host.modalStackEmpty(); }, "opening the backup raised no alert" });
+    pushFileMenuSteps (host, ctx, *steps, "Save");
+    steps->push_back ({ 0, [expectSpared, newerSave] { expectSpared ("File > Save", newerSave); },
+                        [&host] { return host.modalText().rfind ("Save failed\n", 0) == 0; }, "File > Save raised no alert" });
+
+    // With a folder of its own the newer save is kept there first.
+    const auto ownBackups = [&ctx, backups]
+    {
+        std::error_code error;
+        ctx.expect (fs::remove (backups, error) && fs::create_directory (backups, error),
+                    "could not give the session a backups folder of its own");
+    };
+    steps->push_back ({ 300, ownBackups });
+    pushFileMenuSteps (host, ctx, *steps, "Save");
+    steps->push_back ({ 500, [&host, &ctx, folder, sessionJson, backups, other, autosave, newerSave, damaged]
+    {
+        ctx.expect (host.statusMessage() == "Saved: Went back", "Save reported '" + host.statusMessage() + "'");
+        ctx.expect (faderIs (sessionJson, -8.0f), "session.json does not hold the backup that was opened");
+        ctx.expect (anyBackupHolds (folder, newerSave), "the newer save is not in backups/");
+
+        // Nothing there is this session's to go back to.
+        std::error_code error;
+        fs::remove_all (backups, error);
+        if (! ctx.expect (linkFolder (other / "backups", backups) && writeText (sessionJson, damaged),
+                          "could not damage the session"))
+            return;
+        openalert::WontOpen report;
+        report.file = sessionJson.u8string();
+        report.keepsFile = true;
+        ctx.expect (! host.openSession (sessionJson), "the damaged session.json reported a load");
+        ctx.expect (host.modalText() == alertText (openalert::kWontOpenTitle, openalert::wontOpenMessage (report)),
+                    "the damaged session.json raised '" + host.modalText() + "'");
+        ctx.expect (host.clickModalButton ("OK"), "the damaged session.json's alert has no OK");
+
+        // The autosave is, and it takes the damaged file's place on the same terms.
+        ctx.expect (saveFixture (folder, autosave, -2.0f), "could not write the autosave");
+        ctx.expect (host.openSession (sessionJson) && host.answerRecovery (GuiHost::Recovery::Recover),
+                    "the autosave was not offered for recovery");
+    } });
+    steps->push_back ({ 0, [&ctx, &session, autosave, expectSpared, damaged]
+    {
+        expectSpared ("Recover autosave", damaged);
+        ctx.expect (std::abs (session.track (0).strip.faderDb.load() + 2.0f) < 1.0e-4f, "the autosave did not open");
+        ctx.expect (faderIs (autosave, -2.0f), "the autosave is gone before it was saved");
+    },
+    [&host] { return host.modalText().rfind ("Save failed\n", 0) == 0; }, "Recover autosave raised no alert" });
+    steps->push_back ({ 300, ownBackups });
+    pushFileMenuSteps (host, ctx, *steps, "Save");
+    steps->push_back ({ 500, [&host, &ctx, folder, sessionJson, autosave, damaged]
+    {
+        ctx.expect (host.statusMessage() == "Saved: Went back", "Save reported '" + host.statusMessage() + "'");
+        ctx.expect (faderIs (sessionJson, -2.0f) && absent (autosave), "session.json did not take the autosave's place");
+        ctx.expect (anyBackupHolds (folder, damaged), "the damaged session.json is not in backups/");
+    } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+const ScenarioRegistrar recoveryKeepsWhatItReplaces { Scenario {
+    "gui.recovery_keeps_what_it_replaces", { "gui", "session", "autosave" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runRecoveryKeepsWhatItReplaces (host, ctx); }
+} };
+
 #if DUSKSTUDIO_HAS_NATIVE_LV2
 constexpr int kLv2BackupTrack = 2;
 constexpr int kLv2BackupLane = 1;

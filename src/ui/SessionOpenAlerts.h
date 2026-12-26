@@ -11,6 +11,7 @@ inline constexpr const char* kOpenAutosave      = "Open Autosave";
 inline constexpr const char* kOpenNewestBackup  = "Open Newest Backup";
 inline constexpr const char* kOpenOlderBackup   = "Open Older Backup";
 inline constexpr const char* kNewerVersionTitle = "Session needs a newer Dusk Studio";
+inline constexpr const char* kNotSavedYetTitle  = "Save failed";
 
 enum class Problem
 {
@@ -76,5 +77,13 @@ inline std::string newerVersionMessage (const std::string& file, int fileVersion
     return "This session was saved by a newer version of Dusk Studio:\n\n    " + file + "\n\n"
            "It is in session format " + std::to_string (fileVersion) + ", and this version reads formats up to "
            + std::to_string (supportedVersion) + ". Upgrade Dusk Studio to open it. Nothing was changed.";
+}
+
+inline std::string notSavedYetMessage (const std::string& backupsFolder)
+{
+    return "The autosave or backup you opened is not saved as session.json yet. A copy of the session.json it would "
+           "replace has to be kept first, and could not be written to:\n\n    " + backupsFolder + "\n\n"
+           "Check that the disk has space, that you can write in that folder and that it is not a link to "
+           "another session's, then save again. Or use Save As to keep this version in another folder.";
 }
 } // namespace duskstudio::openalert

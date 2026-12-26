@@ -381,7 +381,8 @@ private:
     // keeps its recovery file until a save or load succeeds.
     bool saveIncomplete = false;
     // False while a failed recovery save leaves the recovered work, which the
-    // saved baseline holds, on disk only as the autosave.
+    // saved baseline holds, on disk only as the autosave or the backup it came
+    // from. session.json is then still the file that this save would replace.
     bool savedBaselineOnDisk = true;
     // Renewed by every session load, so that a prompt raised for one session can
     // tell that another has replaced it, or that the window is gone.

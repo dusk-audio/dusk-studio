@@ -115,6 +115,15 @@ TEST_CASE ("The alert for a session from a newer Dusk Studio names both formats"
               "Upgrade Dusk Studio to open it. Nothing was changed.");
 }
 
+TEST_CASE ("The alert for an opened autosave or backup that could not be saved says what to do", "[session][alerts]")
+{
+    CHECK (openalert::notSavedYetMessage ("/music/Song/backups")
+           == "The autosave or backup you opened is not saved as session.json yet. A copy of the session.json it would "
+              "replace has to be kept first, and could not be written to:\n\n    /music/Song/backups\n\n"
+              "Check that the disk has space, that you can write in that folder and that it is not a link to "
+              "another session's, then save again. Or use Save As to keep this version in another folder.");
+}
+
 TEST_CASE ("A time in an alert reads as the local date and minute", "[session][alerts]")
 {
     const auto text = localMinuteText (1794148205);

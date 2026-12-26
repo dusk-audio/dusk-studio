@@ -4067,8 +4067,12 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // One time for both, so the file this save replaces sorts just ahead of
     // the save's own copy.
     const auto savedAt = std::chrono::system_clock::now();
-    reportSessionBackups (sessionbackups::keepCurrent (directoryPath, savedAt));
-    const bool saveOk = SessionSerializer::writeAtomic (target, json);
+    const auto replaced = sessionbackups::keepCurrent (directoryPath, savedAt);
+    reportSessionBackups (replaced);
+    // Any other save replaces the state it goes on from. The first one of a recovered
+    // autosave or backup replaces a file that nothing else may hold.
+    const bool wouldLoseFile = ! savedBaselineOnDisk && replaced.unkept;
+    const bool saveOk = ! wouldLoseFile && SessionSerializer::writeAtomic (target, json);
 
     if (saveOk)
     {
@@ -4146,6 +4150,12 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // goes there.
     if (! isSaveAs) engine.queueMidiTrackFiles();
     setStatusForPath ("Save failed", target);
+    if (wouldLoseFile)
+    {
+        alerts::info (openalert::kNotSavedYetTitle,
+                      openalert::notSavedYetMessage ((directoryPath / "backups").u8string()));
+        return false;
+    }
     // Status-label-only feedback is too easy to miss on a critical
     // operation. Pop a modal so the user knows the session WASN'T
     // saved and can act before losing more work.
@@ -5410,7 +5420,8 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
     // stale session.json. saveSessionTo persists it and (only on
     // success) deletes the autosave; on failure the autosave survives
     // and the save-failed alert fires. A backup opened is recovered the
-    // same way, and the save keeps the session.json it replaces in backups/.
+    // same way. Either save keeps the session.json it replaces in backups/,
+    // or leaves it where it is.
     if (loadedFromAutosave || loadedFromBackup)
     {
         // Until a save lands, the recovered work is on disk only as the

@@ -23,7 +23,9 @@
 // that removes files there, and only files with backup names: it keeps the 20
 // newest and the newest of each of the last 30 days (UTC), today included, and
 // any backup a Pin holds. It removes nothing when backups/ is a link to another
-// folder.
+// folder, and when that is another session's backups/ nothing is kept in it or
+// offered from it: that session's own saves would thin out this one's backups, and
+// take one of them for its last save.
 //
 // Nothing here throws. The session folder must exist; backups/ is made in it
 // when needed, and a session folder that has gone is never made again.
@@ -56,6 +58,7 @@ struct Failure
 
 struct Result
 {
+    bool unkept = false;   // no backup holds the bytes there were to keep
     std::vector<std::filesystem::path> written;
     std::vector<std::filesystem::path> removed;
     std::vector<Failure>               failures;
@@ -66,7 +69,7 @@ bool isBackupName (std::string_view name) noexcept;
 
 // Before a save replaces session.json: keeps a copy of it named keptAt, the
 // save's own time, unless the newest backup already holds its bytes. Nothing
-// when there is no session.json.
+// when there is no session.json, or none that can be read.
 Result keepCurrent (const std::filesystem::path& sessionDir, std::chrono::system_clock::time_point keptAt) noexcept;
 
 // After a save wrote bytes to session.json: keeps a copy named savedAt, unless
@@ -95,7 +98,8 @@ std::vector<std::filesystem::path> savedCopies (const std::filesystem::path& ses
 bool holdsAnotherSession (const std::filesystem::path& folder, const std::filesystem::path& sessionDir);
 
 // The newest backup of the session, or, when before is a backup in its
-// backups folder, the newest one older than that.
+// backups folder, the newest one older than that. None when the folder is
+// another session's.
 std::optional<std::filesystem::path> newest (const std::filesystem::path& sessionDir,
                                              const std::filesystem::path& before = {});
 
