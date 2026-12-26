@@ -37,6 +37,8 @@ protected:
     // A strip forwards to its parent. The shell itself supplies a check that
     // the sending page is still active when the posted key arrives.
     void forwardKeyToShell (const std::string& description, std::function<bool()> handleHere = {});
+    // A covering surface answers its own keys, so the child under it sends none.
+    virtual bool keysReachShell() const;
     // Posts the keyboard's return to the shell: a press on a child moves the
     // system's focus into it, and the shell's shortcuts stop until it comes back.
     void returnFocusToShell();

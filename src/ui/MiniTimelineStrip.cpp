@@ -48,12 +48,14 @@ void NativeChildHost::forwardKeyToShell (const std::string& description, std::fu
    #endif
     dusk::callAsync ([this, guard = std::weak_ptr<char> (alive), key, handleHere = std::move (handleHere)]
     {
-        if (guard.expired() || ! isShowing() || PluginEditorHider::hasActiveSurface()) return;
+        if (guard.expired() || ! isShowing() || ! keysReachShell()) return;
         if (handleHere && ! handleHere()) return;
         if (juce::Component* shell = handleHere ? this : getParentComponent())
             shell->keyPressed (key);
     });
 }
+
+bool NativeChildHost::keysReachShell() const { return ! PluginEditorHider::hasActiveSurface(); }
 
 void NativeChildHost::returnFocusToShell()
 {

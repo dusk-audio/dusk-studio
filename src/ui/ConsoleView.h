@@ -213,6 +213,10 @@ public:
     void setOnStripFocusRequested (std::function<void (int)> cb);
 
 private:
+    // The keyboard stays with the shell under an editor opened from the console. Its
+    // keys still land in the console's window: after the opening click on Windows, and
+    // on X11 and Wayland for as long as the pointer rests there.
+    bool keysReachShell() const override;
     bool rebuildTrackStrips (const TrackMovePlan& plan);
 
 

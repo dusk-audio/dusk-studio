@@ -109,6 +109,7 @@ public:
     ~PluginEditorHider() { restore(); }
 
     static bool hasActiveSurface() noexcept { return activeSurfaces != 0; }
+    bool isOnlyActiveSurface() const noexcept { return registered && activeSurfaces == 1; }
 
     // The default filter below: a covering surface is in every editor's way.
     struct EveryEditor
