@@ -435,12 +435,39 @@ struct Lv2Instance::Impl
     // of the plug-in round off, so nobody has edited anything.
     bool answeringRestore = false;
 
-    // What the plug-in itself last asked each input for, and after which reading of
-    // the queued writes, 0 for never. The audio thread, or the message thread with
-    // no block in flight.
-    struct OwnRequest { std::uint64_t reading = 0; float value = 0.0f; };
-    std::vector<OwnRequest> ownRequests;
-    std::uint64_t writeReadings = 1;   // applyQueuedPortWrites, before every run
+    // How many presets had been sent when each input was last written: a preset
+    // replaces what the user set before it and nothing they set after it.
+    std::vector<std::atomic<std::uint64_t>> writtenAfter;
+    std::uint64_t presetsQueued = 0;   // message thread
+
+    // The rest of this belongs to whoever runs the plug-in: the audio thread, or
+    // the message thread with no block in flight.
+    std::uint64_t presetsDelivered = 0;
+
+    // A preset changes the controls behind the ports. In the first run after its
+    // worker is done with one, a DAF plug-in asks for the values it has now. On the
+    // ports they would overwrite another preset that got in meanwhile, so they stay
+    // off until the last one a run brought is answered for. The run after that shows
+    // them, and until then the next preset waits. A restored state is answered the
+    // same way.
+    enum class Recall { settled, answered, working, delivered };
+    Recall recall = Recall::settled;
+    std::uint64_t recallWork = 0;   // Lv2Worker::requestsSoFar, the preset's included
+
+    // By port index, for the inputs.
+    struct Input
+    {
+        float has = 0.0f;     // its value in the plug-in since the last run
+        float shown = 0.0f;   // what that run found on the port
+    };
+    std::vector<Input> inputs;
+    bool portsWritten = false;   // since the last run
+
+    bool needsRunFor (uint32_t port) const noexcept
+    {
+        return inputControlPorts[port] != 0
+            && ! sameValue (inputs[port].has, controlTargets[port].load (std::memory_order_relaxed));
+    }
 
     static ControlChangeRequest::Status requestControlChange (void* handle, uint32_t port, float value) noexcept
     {
@@ -450,14 +477,20 @@ struct Lv2Instance::Impl
         double requested = value;
         if (! self.normalizeRestoredControlValue (port, requested))
             return ControlChangeRequest::declined;
-        // Decline a request for an input the user moved during this run, but not one
-        // for an input the plug-in has moved in it already.
-        auto& own = self.ownRequests[port];
-        float current = own.reading == self.writeReadings ? own.value : self.portValues[port];
-        if (! self.controlTargets[port].compare_exchange_strong (current, (float) requested))
+        const auto wanted = (float) requested;
+        float current = std::exchange (self.inputs[port].has, wanted);
+        // The answer to a preset names every control, also one the user has moved
+        // since they chose it.
+        const bool movedSincePreset = self.recall == Recall::working && ! self.answeringRestore
+            && self.writtenAfter[port].load (std::memory_order_relaxed) >= self.presetsDelivered;
+        // Decline a request for an input the user moved since the plug-in had it
+        // last. Theirs goes back to the plug-in, which has its own by now.
+        if (movedSincePreset || ! self.controlTargets[port].compare_exchange_strong (current, wanted))
+        {
+            self.controlsPending.store (true, std::memory_order_release);
             return ControlChangeRequest::declined;
-        own = { self.writeReadings, (float) requested };
-        if (! sameValue (current, (float) requested))
+        }
+        if (! sameValue (current, wanted))
         {
             self.controlsPending.store (true, std::memory_order_release);
             if (! self.answeringRestore) self.markStateChanged();
@@ -467,9 +500,24 @@ struct Lv2Instance::Impl
 
     void runInstance (uint32_t numFrames) noexcept
     {
+        if (portsWritten)
+            for (const auto idx : controlPorts)
+                if (inputControlPorts[idx] && ! sameValue (portValues[idx], inputs[idx].shown))
+                    inputs[idx] = { portValues[idx], portValues[idx] };
+        portsWritten = false;
+        const bool answers = recall == Recall::working && worker.hasFinished (recallWork);
         worker.beginRun();
         lilv_instance_run (instance, numFrames);
         answeringRestore = false;
+        if (recall == Recall::delivered)
+        {
+            recall = Recall::working;
+            recallWork = worker.requestsSoFar();
+        }
+        else if (answers)
+            recall = Recall::answered;
+        else if (recall == Recall::answered)
+            recall = Recall::settled;
     }
 
     // Input control ports + patch:writable float properties as a parameter
@@ -500,7 +548,6 @@ struct Lv2Instance::Impl
     };
     std::array<QueuedAtom, 256> atoms;
     dusk::SpscIndexFifo atomRing { (int) atoms.size() };
-    bool presetDelivered = false;
 
     // Message thread: what the ring has no room for. An editor goes on sending while
     // its insert is bypassed or asleep and runs no blocks. The limit keeps one that
@@ -600,6 +647,7 @@ struct Lv2Instance::Impl
         }
         catch (const std::bad_alloc&) { return false; }
         waitingBytes += waitingAtoms.back().size();
+        if (waitingAtoms.back().isPreset) ++presetsQueued;
         replaceEarlierValue();
         moveWaitingAtoms();
         return true;
@@ -789,13 +837,51 @@ struct Lv2Instance::Impl
     // The block runners below are shared by processBlock and the capture flush:
     // the audio thread, or the message thread with no block in flight.
 
+    // DAF and DPF plug-ins take a control for moved when its port has changed since the
+    // last run, by more than a float's epsilon. A value of the user's that was on the
+    // port all along, while the plug-in went on to one of its own, would pass for
+    // untouched. So would any after a restore, since nobody knows what the plug-in
+    // compares the first run's ports with. Its own value goes there for one run then,
+    // and the user's after it.
     void applyQueuedPortWrites() noexcept
     {
-        ++writeReadings;
         if (! controlsPending.exchange (false, std::memory_order_acquire)) return;
+        bool goesOn = false;
         for (const auto idx : controlPorts)
-            if (inputControlPorts[idx])
-                portValues[idx] = controlTargets[idx].load (std::memory_order_relaxed);
+        {
+            if (! inputControlPorts[idx]) continue;
+            const auto [has, shown] = inputs[idx];
+            const float target = controlTargets[idx].load (std::memory_order_relaxed);
+            float next = target;
+            if (sameValue (has, target))
+            {
+                if (recall >= Recall::working) next = shown;   // see Recall
+            }
+            else if (answeringRestore || (! sameValue (has, shown)
+                                          && std::abs (shown - target) <= std::numeric_limits<float>::epsilon()))
+                next = has;
+            goesOn = goesOn || ! sameValue (next, target);
+            portValues[idx] = next;
+        }
+        if (goesOn) controlsPending.store (true, std::memory_order_relaxed);
+        portsWritten = true;
+    }
+
+    // How many of the queued presets the next run may bring. None while the last one
+    // is unsettled, or a value the user set before them unseen: the plug-in reads its
+    // ports after its messages, and could put that value on top of the preset. And
+    // none past one the user has set a control after, whose answer comes first.
+    std::uint64_t presetsForNextRun() const noexcept
+    {
+        if (recall != Recall::settled) return 0;
+        auto last = std::numeric_limits<std::uint64_t>::max();
+        for (const auto idx : controlPorts)
+        {
+            const auto after = writtenAfter[idx].load (std::memory_order_relaxed);
+            if (after > presetsDelivered) last = std::min (last, after);
+            else if (needsRunFor (idx)) return 0;
+        }
+        return last - presetsDelivered;
     }
 
     void resetAtomInputs() noexcept
@@ -829,10 +915,10 @@ struct Lv2Instance::Impl
         return true;
     }
 
-    struct DeliveredAtoms { bool changesState = false, requestsValues = false; };
+    struct DeliveredAtoms { bool changesState = false, requestsValues = false, noRoom = false; };
 
     // The queued host and editor atoms open the block at frame 0, leaving
-    // `reserved` bytes of the buffer free.
+    // `reserved` bytes of the buffer free. noRoom: not even the first fits.
     DeliveredAtoms appendQueuedAtoms (size_t reserved) noexcept
     {
         DeliveredAtoms delivered;
@@ -841,22 +927,36 @@ struct Lv2Instance::Impl
         int at, count, second, rest;
         atomRing.prepareToRead ((int) atoms.size(), at, count, second, rest);
         int consumed = 0;
+        std::uint64_t presets = 0, presetsAllowed = 0;
         for (; consumed < count + rest; ++consumed)
         {
             const auto& blob = atoms[(size_t) (consumed < count ? at + consumed : second + consumed - count)];
+            if (blob.isPreset)
+            {
+                if (presets == 0) presetsAllowed = presetsForNextRun();
+                if (presets == presetsAllowed) break;
+            }
             const auto* atom = reinterpret_cast<const LV2_Atom*> (blob.data.data());
             const size_t request = sizeof (uint32_t) + blob.data.size();
             if (request > workerRoom || ! appendControlEvent (0, atom->type, blob.data.data() + sizeof (LV2_Atom),
                                                               atom->size, limit))
+            {
+                delivered.noRoom = consumed == 0;
                 break;
+            }
             workerRoom -= request;
-            presetDelivered = presetDelivered || blob.isPreset;
+            if (blob.isPreset) ++presets;
             delivered.changesState = delivered.changesState || blob.changesState;
             delivered.requestsValues = delivered.requestsValues
                 || (atom->type == uridObject
                     && reinterpret_cast<const LV2_Atom_Object*> (atom)->body.otype == uridPatchGet);
         }
         if (consumed != 0) atomRing.finishedRead (consumed);
+        if (presets != 0)
+        {
+            presetsDelivered += presets;
+            recall = Recall::delivered;
+        }
         return delivered;
     }
 
@@ -903,6 +1003,7 @@ struct Lv2Instance::Impl
     // Persistent per-port float storage; control ports are connected to these once
     // and hold their (default) value across blocks. Sized to the port count.
     std::vector<float> portValues;
+    float savedPortValue = 0.0f;   // getPortValue's, which lilv copies at once
 
     // One atom buffer per atom port: inputs first (empty sequences), then outputs
     // (chunk-capacity buffers). atomChunkType re-advertises output capacity per block.
@@ -994,9 +1095,9 @@ struct Lv2Instance::Impl
         { *size = 0; *type = 0; return nullptr; }
         *size = sizeof (float);
         *type = self->uridFloat;
-        if (self->inputControlPorts[(size_t) idx])
-            self->portValues[(size_t) idx] = self->controlTargets[(size_t) idx].load();
-        return &self->portValues[(size_t) idx];
+        self->savedPortValue = self->inputControlPorts[(size_t) idx]
+            ? self->controlTargets[(size_t) idx].load() : self->portValues[(size_t) idx];
+        return &self->savedPortValue;
     }
 
     static void setPortValue (const char* symbol, void* userData,
@@ -1019,7 +1120,10 @@ struct Lv2Instance::Impl
         if (! std::isfinite (restoredValue)) return;
         self->portValues[(size_t) idx] = restoredValue;
         if (self->inputControlPorts[(size_t) idx])
+        {
             self->controlTargets[(size_t) idx].store (restoredValue);
+            self->inputs[(size_t) idx] = { restoredValue, restoredValue };
+        }
     }
 };
 
@@ -1357,9 +1461,13 @@ bool Lv2Instance::activate (double sampleRate, int maxBlockFrames, std::string& 
 
     const bool firstActivation = impl->controlTargets.size() != numPorts;
     if (firstActivation)
+    {
         impl->controlTargets = std::vector<std::atomic<float>> (numPorts);
+        impl->writtenAfter = std::vector<std::atomic<std::uint64_t>> (numPorts);
+    }
     impl->portValues.assign ((size_t) numPorts, 0.0f);
-    impl->ownRequests.assign ((size_t) numPorts, {});
+    impl->inputs.assign ((size_t) numPorts, {});
+    impl->recall = Impl::Recall::settled;
     lilv_plugin_get_port_ranges_float (impl->plugin, nullptr, nullptr, impl->portValues.data());
     for (uint32_t idx : impl->controlPorts)
     {
@@ -1370,6 +1478,7 @@ bool Lv2Instance::activate (double sampleRate, int maxBlockFrames, std::string& 
                 impl->controlTargets[idx].store (impl->portValues[idx]);
             else
                 impl->portValues[idx] = impl->controlTargets[idx].load();
+            impl->inputs[idx] = { impl->portValues[idx], impl->portValues[idx] };
         }
         lilv_instance_connect_port (impl->instance, idx, &impl->portValues[(size_t) idx]);
     }
@@ -1532,9 +1641,6 @@ void Lv2Instance::processBlock (const hosting::PortBuffers& io) noexcept
     for (int c = 0; c < nout; ++c)
         lilv_instance_connect_port (impl->instance, impl->audioOutPorts[(size_t) c], io.mainOut[c]);
 
-    // Drain the UI's staged control-port writes (single consumer - this thread).
-    impl->applyQueuedPortWrites();
-
     impl->resetAtomInputs();
     if (io.transport != nullptr && ! impl->timeAtomInPositions.empty())
     {
@@ -1577,6 +1683,8 @@ void Lv2Instance::processBlock (const hosting::PortBuffers& io) noexcept
                 });
     }
 
+    // Drain the UI's staged control-port writes (single consumer - this thread).
+    impl->applyQueuedPortWrites();
     impl->readyAtomOutputs();
 
     impl->runInstance ((uint32_t) numFrames);
@@ -1878,6 +1986,8 @@ bool Lv2Instance::loadStateInternal (const std::vector<uint8_t>& in,
                             0, feats.data());
     }
     impl->answeringRestore = true;
+    impl->recall = Impl::Recall::working;
+    impl->recallWork = 0;
     restoreRan = true;
     lilv_state_free (state);
     // Not every plug-in asks the host for the files it wants.
@@ -1907,6 +2017,7 @@ void Lv2Instance::setControlPortValue (uint32_t portIndex, float value) noexcept
     if (idx >= impl->controlTargets.size()
         || idx >= impl->inputControlPorts.size() || impl->inputControlPorts[idx] == 0)
         return;
+    impl->writtenAfter[idx].store (impl->presetsQueued, std::memory_order_relaxed);
     if (! sameValue (impl->controlTargets[idx].exchange (value), value))
     {
         impl->controlsPending.store (true, std::memory_order_release);
@@ -2113,13 +2224,19 @@ bool Lv2Instance::flushPendingWrites()
     // An inactive instance retains its queued editor messages for activation.
     if (d.instance == nullptr || ! d.active)
         return ! d.hasQueuedAtoms();
-    d.applyQueuedPortWrites();
     d.worker.flushForSave();
-    while ((d.hasQueuedAtoms() || d.presetDelivered) && ! d.atomInPorts.empty())
+    // A plug-in with a state of its own saves the controls as its last run left them.
+    const bool savesState = lilv_instance_get_extension_data (d.instance, LV2_STATE__interface) != nullptr;
+    const auto needsRun = [&d, savesState]
+    {
+        return (d.hasQueuedAtoms() && ! d.atomInPorts.empty())
+            || (d.recall >= Impl::Recall::working && ! d.answeringRestore)
+            || (savesState && std::any_of (d.controlPorts.begin(), d.controlPorts.end(),
+                                           [&d] (uint32_t port) { return d.needsRunFor (port); }));
+    };
+    while (needsRun())
     {
         d.moveWaitingAtoms();
-        // The plug-in moves the controls of a preset on the run after its worker finishes.
-        d.presetDelivered = false;
         // LV2 core allows run (0): the plug-in only updates its control outputs
         // and must not crash. Its audio ports still point at the last block's
         // buffers, so give it our own scratch instead.
@@ -2128,14 +2245,14 @@ bool Lv2Instance::flushPendingWrites()
         for (const auto idx : d.audioOutPorts)
             lilv_instance_connect_port (d.instance, idx, d.audioSink.data());
         d.resetAtomInputs();
-        const auto pending = d.atomRing.getNumReady();
-        const auto delivered = d.appendQueuedAtoms (0);
-        if (pending != 0 && pending == d.atomRing.getNumReady()) return false;
+        Impl::DeliveredAtoms delivered;
+        if (! d.atomInPorts.empty()) delivered = d.appendQueuedAtoms (0);
+        if (delivered.noRoom) return false;
+        d.applyQueuedPortWrites();
         d.readyAtomOutputs();
         d.runInstance (0);
         d.worker.finishRun (true);
         d.worker.flushForSave();
-        d.applyQueuedPortWrites();
         if (d.collectPluginMessages (delivered.requestsValues) || delivered.changesState)
             d.markStateChanged();
     }

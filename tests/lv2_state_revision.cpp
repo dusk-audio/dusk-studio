@@ -16,13 +16,16 @@
 #include <lv2/patch/patch.h>
 #include <lv2/urid/urid.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -48,6 +51,31 @@ struct Lv2Probe
     }
 
     void process() { adapter.process (instance, left.data(), right.data(), kFrames); }
+    // Blocks that wait for the plug-in's worker, as those of a render do.
+    void play (int blocks)
+    {
+        for (int block = 0; block < blocks; ++block)
+            adapter.process (instance, left.data(), right.data(), kFrames, nullptr, nullptr, nullptr, nullptr, true);
+        instance.drainPatchFeedback();
+    }
+    // Blocks of an insert that plays, which wait for nothing, until the plug-in has
+    // taken so many presets, and then some.
+    void playLive (int presets)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+        double taken = 0.0;
+        while (taken >= 0.0 && taken < presets && std::chrono::steady_clock::now() < deadline)
+        {
+            send (announce (Probe::ReportPresets));
+            process();
+            instance.drainPatchFeedback();
+            taken = level();
+            std::this_thread::sleep_for (std::chrono::microseconds (100));
+        }
+        REQUIRE_THAT (taken, WithinAbs (presets, 1e-7));
+        for (int block = 0; block < 16; ++block) process();
+        instance.drainPatchFeedback();
+    }
     std::uint64_t revision() const { return instance.stateRevision(); }
     double level() const
     {
@@ -60,6 +88,13 @@ struct Lv2Probe
         double value = -1.0;
         REQUIRE (instance.getParamValue (Probe::kGainPort, value));
         return value;
+    }
+    // The gain the plug-in has, which a run may be yet to bring it.
+    double pluginGain()
+    {
+        send (announce (Probe::ReportGain));
+        play (1);
+        return level();
     }
     LV2_URID urid (const char* uri) const { return map->map (map->handle, uri); }
 
@@ -239,7 +274,7 @@ TEST_CASE ("Lv2Instance revisions follow persistent edits from the host, the UI 
         restored.instance.drainPatchFeedback();
         CHECK (restored.revision() == loaded);
         CHECK_THAT (restored.level(), WithinAbs (0.6, 1e-7));
-        // The plug-in answered the restore with a value the text had rounded.
+        // The plug-in answered the restore with the value as it rounds it.
         CHECK (restored.gain() > kSmallGain);
         restored.send (restored.announce (Probe::MoveGain));
         restored.process();
@@ -398,6 +433,91 @@ TEST_CASE ("LV2 editor presets reach the worker and survive an immediate save",
     Lv2Probe reopened;
     REQUIRE (reopened.instance.loadState (saved));
     CHECK_THAT (reopened.gain(), WithinAbs (expected, 1e-7));
+}
+
+// What the user sets while an insert is bypassed or asleep reaches the plug-in all
+// at once, or not until it is saved.
+TEST_CASE ("An LV2 plug-in ends with the gain the user set last, from the knob or a preset",
+           "[lv2][instance][state][regression][ipc]")
+{
+    // [ipc]: the live blocks run against the plug-in's worker thread, so it runs serially.
+    static constexpr float kStart = 0.01f;
+    static constexpr double kRounding = 1.0 / 128.0;   // the plug-in's, of a gain this small
+    // k5 turns the knob to 0.5, kd to its default and kb back to where it was. p7 is
+    // a preset with a gain of 0.7, P7 one that two of are too much for a block, r7 one
+    // the plug-in takes from its worker's reply, and x a state without a gain. s saves.
+    const auto [edits, expected] = GENERATE (table<std::string, float> (
+        { { "k5", 0.5f }, { "kd", Probe::kDefaultGain }, { "p7", 0.7f }, { "k5 p7", 0.7f }, { "p7 k5", 0.5f },
+          { "p7 kb", kStart }, { "p7 s kb", kStart }, { "k5 s kb", kStart }, { "p7 k5 x", 0.5f }, { "p7 kb x", kStart },
+          { "p7 k5 p3", 0.3f }, { "p7 k6 p3 k5", 0.5f }, { "p7 p3", 0.3f }, { "p7 p3 k5", 0.5f }, { "p7 p3 k7", 0.7f },
+          { "p7 p3 kb", kStart }, { "P7 P3", 0.3f }, { "k5 r7", 0.7f }, { "r7 k5", 0.5f }, { "r7 kb", kStart },
+          { "r7 r3", 0.3f }, { "r7 r3 kb", kStart } }));
+    enum class Taken { ByBlocks, Live, BySave, ByRestart };
+    const auto taken = GENERATE (Taken::ByBlocks, Taken::Live, Taken::BySave, Taken::ByRestart);
+    const bool played = GENERATE (true, false);
+    CAPTURE (edits, (int) taken, played);
+
+    std::vector<std::uint8_t> saved;
+    {
+        Lv2Probe first;
+        first.instance.setControlPortValueFromUi (Probe::kGainPort, kStart);
+        REQUIRE (first.instance.flushPendingWrites());
+        REQUIRE (first.instance.saveState (saved));
+    }
+    Lv2Probe probe;
+    REQUIRE (probe.instance.loadState (saved));
+    if (played) probe.play (4);
+    const auto start = (float) probe.gain();
+    int presets = 0;
+    for (std::size_t at = 0; at < edits.size(); at = std::min (edits.find (' ', at), edits.size() - 1) + 1)
+    {
+        const char kind = edits[at], value = at + 1 < edits.size() ? edits[at + 1] : ' ';
+        if (kind == 'k')
+            probe.instance.setControlPortValueFromUi (Probe::kGainPort,
+                value == 'b' ? start : value == 'd' ? Probe::kDefaultGain : (float) (value - '0') / 10.0f);
+        if (kind == 'p' || kind == 'P')
+            probe.sendPreset (value, kind == 'P' ? 40000 : 2119, taken == Taken::Live ? "between" : "worker");
+        if (kind == 'r') probe.sendPreset (value);
+        presets += kind == 'p' || kind == 'P' || kind == 'r';
+        if (kind == 'x') probe.sendPreset ('9', 32, "other");
+        if (kind == 's') REQUIRE (probe.instance.flushPendingWrites());
+    }
+
+    if (taken == Taken::ByBlocks) probe.play (16);
+    if (taken == Taken::Live) probe.playLive (presets);
+    if (taken == Taken::BySave) REQUIRE (probe.instance.flushPendingWrites());
+    if (taken == Taken::ByRestart) REQUIRE (probe.instance.reactivate (96000.0, kFrames, probe.error));
+    REQUIRE (probe.instance.saveState (saved));
+    CHECK_THAT (probe.gain(), WithinAbs (expected, kRounding));
+    CHECK_THAT (probe.pluginGain(), WithinAbs (expected, kRounding));
+    // Nothing goes on moving it.
+    probe.play (4);
+    const auto settled = probe.revision();
+    probe.play (4);
+    CHECK (probe.revision() == settled);
+    CHECK_THAT (probe.gain(), WithinAbs (expected, kRounding));
+
+    Lv2Probe reopened;
+    REQUIRE (reopened.instance.loadState (saved));
+    CHECK_THAT (reopened.pluginGain(), WithinAbs (expected, kRounding));
+    reopened.play (4);
+    CHECK_THAT (reopened.gain(), WithinAbs (expected, kRounding));
+}
+
+TEST_CASE ("An LV2 plug-in that moves its control in every run still sees the user's",
+           "[lv2][instance][state][regression]")
+{
+    const bool byBlocks = GENERATE (true, false);
+    CAPTURE (byBlocks);
+    Lv2Probe probe;
+    probe.send (probe.announce (Probe::KeepMovingGain));
+    probe.play (4);
+    REQUIRE (probe.gain() > 0.5);
+    probe.instance.setControlPortValueFromUi (Probe::kGainPort, 0.1f);
+    if (byBlocks) probe.play (4);
+    else REQUIRE (probe.instance.flushPendingWrites());
+    CHECK_THAT (probe.gain(), WithinAbs (0.1, 1e-7));
+    CHECK_THAT (probe.pluginGain(), WithinAbs (0.1, 1e-7));
 }
 
 TEST_CASE ("NativeLv2Slot flushes bindings and bypassed edits before a capture",

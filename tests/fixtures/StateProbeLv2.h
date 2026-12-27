@@ -7,6 +7,7 @@ namespace duskstudio::test::stateprobelv2
 {
 constexpr const char* kPluginUri = "urn:duskstudio:test:state-probe";
 constexpr const char* kLevelUri = "urn:duskstudio:test:state-probe#level";
+constexpr const char* kGainUri = "urn:duskstudio:test:state-probe#gain";
 constexpr const char* kAnnounceUri = "urn:duskstudio:test:state-probe#Announce";
 constexpr const char* kWhatUri = "urn:duskstudio:test:state-probe#what";
 constexpr const char* kOwnStateUri = "urn:duskstudio:test:state-probe#KeyValueState";
@@ -25,6 +26,9 @@ enum Announcement : std::int32_t
     ChangeLevel = 2,
     RepeatLevel = 3,
     MoveGain = 4,
-    MoveGainTwice = 5   // in one run, to kAnnouncedGain and on to kSecondGain
+    MoveGainTwice = 5,    // in one run, to kAnnouncedGain and on to kSecondGain
+    KeepMovingGain = 6,   // between the two, in every run until its port brings a third
+    ReportGain = 7,       // as the level: the gain it has, whatever its port says
+    ReportPresets = 8     // as the level: how many presets it has taken, -1 once a wait of its own timed out
 };
 } // namespace duskstudio::test::stateprobelv2

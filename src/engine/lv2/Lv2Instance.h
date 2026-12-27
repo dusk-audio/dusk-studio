@@ -77,7 +77,8 @@ public:
     // changed (outside a patch:Get answer), and a restore.
     std::uint64_t stateRevision() const noexcept override;
 
-    // Delivers queued patch and UI atoms in zero-frame runs, and folds what
+    // Delivers queued patch and UI atoms in zero-frame runs, and with them the
+    // control ports to a plug-in that saves a state of its own, and folds what
     // the plug-in reported back into the read-back before returning. Without a
     // live plug-in instance the atoms wait for the next one and this is false.
     bool flushPendingWrites() override;

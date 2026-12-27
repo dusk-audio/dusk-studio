@@ -168,6 +168,12 @@ public:
     void beginRun() noexcept { runThread.store (std::this_thread::get_id(), std::memory_order_relaxed); }
     void finishRun (bool offlineRender, const std::atomic<bool>* renderCancelled = nullptr) noexcept;
 
+    // Same thread: the requests made from run() so far, and whether that many are
+    // done and the plug-in has the replies to them. Once the thread has stopped
+    // there is nothing left to wait for.
+    std::uint64_t requestsSoFar() const noexcept { return requestsQueued; }
+    bool hasFinished (std::uint64_t count) const noexcept { return ! isRunning() || requestsFinished >= count; }
+
 private:
     static constexpr int kOfflineWaitMs = 10;
 
@@ -209,6 +215,7 @@ private:
 
     std::uint64_t              requestsQueued = 0;   // ring producer
     std::atomic<std::uint64_t> requestsDone { 0 };   // ring consumer
+    std::uint64_t              requestsFinished = 0; // whoever consumes `responses`
 
     std::mutex                        otherLock;       // never taken on the audio thread
     std::deque<std::vector<uint8_t>>  otherRequests;   // otherLock

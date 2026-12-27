@@ -189,7 +189,7 @@ void Lv2Worker::stop() noexcept
     joinThread();
     requests.reset();
     responses.reset();
-    requestsQueued = 0;
+    requestsQueued = requestsFinished = 0;
     requestsDone.store (0, std::memory_order_relaxed);
     othersDone.store (0, std::memory_order_relaxed);
     const std::lock_guard<std::mutex> lock (otherLock);
@@ -326,6 +326,8 @@ LV2_Worker_Status Lv2Worker::runSynchronously (uint32_t size, const void* data)
 
 void Lv2Worker::deliverResponses() noexcept
 {
+    // Read first: the replies to these are all in the ring by now.
+    requestsFinished = requestsDone.load (std::memory_order_acquire);
     responses.drain (responseScratch.data(), (uint32_t) responseScratch.size(),
                      [this] (const uint8_t* data, uint32_t size)
                      {
