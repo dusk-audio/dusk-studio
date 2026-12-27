@@ -627,8 +627,9 @@ void AudioEngine::printPerfTable()
 // audio thread's binding apply can't touch the instances' single-producer param
 // rings directly). Built-in slots exist in every build, so the drain does too; each
 // native format's calls stay behind its own flag. 30 Hz matches PluginSlot's own
-// drain cadence; a tick over empty rings is one atomic load per slot. A CLAP insert
-// no block is running also gets its plug-in's flush requests and queued writes here.
+// drain cadence; a tick over empty rings is a few atomic operations per slot. A CLAP
+// insert no block is running also gets its plug-in's flush requests and queued writes
+// here. An LV2 or VST3 one that runs again gets what its ring had no room for.
 void AudioEngine::serviceNativeParamQueues()
 {
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
@@ -648,6 +649,7 @@ void AudioEngine::serviceNativeParamQueues()
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
         strip.getNativeVst3Slot().drainQueuedParamBindings();
+        strip.getNativeVst3Slot().moveWaitingChanges();
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_AU
         strip.getNativeAuSlot().drainQueuedParamBindings();
@@ -670,6 +672,7 @@ void AudioEngine::serviceNativeParamQueues()
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
             lane.getNativeVst3Slot (s).drainQueuedParamBindings();
+            lane.getNativeVst3Slot (s).moveWaitingChanges();
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_AU
             lane.getNativeAuSlot (s).drainQueuedParamBindings();

@@ -105,7 +105,8 @@ public:
     // Queue a parameter change. SINGLE PRODUCER: call from the message thread only
     // (the ring has no inter-producer synchronisation). Applied on the next process()
     // block - i.e. the next audio buffer while the device runs - or the next flush
-    // outside process(). Silently dropped only if the ring overflows (pathological flood).
+    // outside process(). A block the plug-in fails leaves it queued for the one after.
+    // Silently dropped only if the ring overflows (pathological flood).
     void setParamValue (clap_id id, double value) noexcept;
 
     // Message thread, outside process(): hands host writes still queued for the
@@ -220,8 +221,10 @@ private:
     uint32_t             eventCount = 0;
     clap_input_events_t  inEvents {};
 
-    // Refills eventScratch[0..eventCount) from the param ring. Audio-thread role.
-    bool drainParamRing() noexcept;
+    // Refills eventScratch[0..eventCount) from the param ring and returns how many
+    // changes that took. The caller discards them from the ring once the plug-in has
+    // taken them. Audio-thread role.
+    uint32_t stageParamChanges() noexcept;
 
     // Whoever calls the plug-in's [audio-thread] functions holds this: the
     // block in processBlock, or the message thread flushing outside process().

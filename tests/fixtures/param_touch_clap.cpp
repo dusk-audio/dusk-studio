@@ -78,6 +78,7 @@ struct Instance
     bool markDirtyOnSave = false;
     bool failSaves = false;
     bool refuseActivation = false;
+    bool failBlocks = false;
     HostProbe probe;
 };
 
@@ -380,6 +381,8 @@ struct HostControl
     // Whether every state save writes its bytes and then reports a failure.
     void (CLAP_ABI *failSaves) (const clap_plugin_t*, bool fail);
     void (CLAP_ABI *refuseActivation) (const clap_plugin_t*, bool refuse);
+    // Whether every block fails before it reads its input events.
+    void (CLAP_ABI *failBlocks) (const clap_plugin_t*, bool fail);
 };
 
 bool CLAP_ABI controlMarkDirty (const clap_plugin_t* plugin)
@@ -451,10 +454,15 @@ void CLAP_ABI controlRefuseActivation (const clap_plugin_t* plugin, bool refuse)
     self (plugin).refuseActivation = refuse;
 }
 
+void CLAP_ABI controlFailBlocks (const clap_plugin_t* plugin, bool fail)
+{
+    self (plugin).failBlocks = fail;
+}
+
 const HostControl kHostControl {
     controlMarkDirty, controlRequestFlush, controlRescan, controlClear,
     controlEditFromGui, controlReenter, controlMarkDirtyOnDestroy, controlProbe,
-    controlMarkDirtyOnSave, controlFailSaves, controlRefuseActivation
+    controlMarkDirtyOnSave, controlFailSaves, controlRefuseActivation, controlFailBlocks
 };
 
 bool CLAP_ABI pluginInit (const clap_plugin_t* plugin)
@@ -508,6 +516,7 @@ clap_process_status CLAP_ABI pluginProcess (const clap_plugin_t* plugin,
     auto& instance = self (plugin);
     auto& probe = instance.probe;
     ++probe.processCalls;
+    if (instance.failBlocks) return CLAP_PROCESS_ERROR;
     probe.processOnAudioThread = onHostAudioThread (instance);
     probe.overlapped = probe.overlapped || instance.inProcess || instance.inFlush;
     instance.inProcess = true;

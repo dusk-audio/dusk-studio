@@ -53,6 +53,8 @@ struct HostControl
     const HostProbe* (CLAP_ABI *probe) (const clap_plugin_t*);
     void (CLAP_ABI *markDirtyOnSave) (const clap_plugin_t*);
     void (CLAP_ABI *failSaves) (const clap_plugin_t*, bool fail);
+    void (CLAP_ABI *refuseActivation) (const clap_plugin_t*, bool refuse);
+    void (CLAP_ABI *failBlocks) (const clap_plugin_t*, bool fail);
 };
 
 const HostControl& hostControl (const clap_plugin_t* plugin)
@@ -293,6 +295,34 @@ TEST_CASE ("ClapInstance answers request_flush with process() when it runs and f
     f.instance->serviceIdleParams (running + 5s);
     CHECK (f.probe().flushCalls == 2);
     CHECK_FALSE (f.probe().overlapped);
+}
+
+// A plug-in may fail a block before it reads the events that came with it, while it
+// loads a preset for one.
+TEST_CASE ("ClapInstance hands the changes of a failed block over again",
+           "[clap][instance][params][regression]")
+{
+    Fixture f;
+    f.instance->setParamValue (kAlpha, 0.25);
+    f.instance->setParamValue (kBeta, 0.75);
+    f.control->failBlocks (f.plugin, true);
+    f.process();
+    CHECK (f.instance->lastBlockFailed());
+    CHECK_THAT (f.value (kBeta), WithinAbs (0.0, 1e-12));
+    f.instance->setParamValue (kAlpha, 0.5);
+    f.process();
+    f.control->failBlocks (f.plugin, false);
+    const auto failed = f.instance->stateRevision();
+
+    SECTION ("with the next block") { f.process(); }
+    SECTION ("when it is saved") { REQUIRE (f.instance->flushPendingWrites()); }
+
+    CHECK_THAT (f.value (kAlpha), WithinAbs (0.5, 1e-12));
+    CHECK_THAT (f.value (kBeta), WithinAbs (0.75, 1e-12));
+    const auto applied = f.instance->stateRevision();
+    CHECK (applied > failed);
+    f.process();
+    CHECK (f.instance->stateRevision() == applied);
 }
 
 TEST_CASE ("ClapInstance answers is_audio_thread on whichever thread runs the block",

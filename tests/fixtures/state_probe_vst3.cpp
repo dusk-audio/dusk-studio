@@ -53,6 +53,8 @@ public:
         // names a parameter by its place in that host's list, which goes unit by unit.
         parameters.addParameter (STR16 ("State Answer"), nullptr, 3, 0.0,
                                  ParameterInfo::kNoFlags, Probe::kStateAnswer, kB);
+        parameters.addParameter (STR16 ("Late Gain"), nullptr, 0, 0.0,
+                                 ParameterInfo::kNoFlags, Probe::kLateGain, kB);
         return kResultOk;
     }
 
@@ -93,8 +95,11 @@ public:
         {
             if (data.numInputs != 0 || data.numOutputs != 0) ++queueErrors;
             ++flushes;
-            if (refuseFlushes) return kResultFalse;
+            if (refuseFlushes) return refuse();
         }
+        else if (data.numInputs == 1 && data.inputs[0].numChannels == 2
+                 && data.inputs[0].channelBuffers32[0][0] == Probe::kRefuseBlock)
+            return refuse();
         if (auto* changes = data.inputParameterChanges)
             for (int32 i = 0; i < changes->getParameterCount(); ++i)
             {
@@ -167,6 +172,14 @@ public:
     }
 
 private:
+    // Turns a call down before it reads anything the call brought.
+    tresult refuse()
+    {
+        const auto late = SingleComponentEffect::getParamNormalized (Probe::kLateGain);
+        if (late > 0.0) performEdit (Probe::kGain, late);
+        return kResultFalse;
+    }
+
     // Writes one point, then reads the collector back as a plug-in may.
     void report (IParameterChanges& changes, ParamID id, int32 offset, double value)
     {

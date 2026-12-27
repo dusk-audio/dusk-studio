@@ -483,14 +483,14 @@ void ClapInstance::setParamValue (clap_id id, double value) noexcept
         }
 }
 
-bool ClapInstance::drainParamRing() noexcept
+uint32_t ClapInstance::stageParamChanges() noexcept
 {
-    // Drain queued parameter changes into this block's CLAP event list (the
+    // Put queued parameter changes into this block's CLAP event list (the
     // audio-thread role = single consumer). All at time 0 - sample-accurate
     // automation is a later step.
     eventCount = 0;
     const bool passCookies = ! hostObj.paramCookiesRevoked();
-    return paramRing.drain ([this, passCookies] (const ParamChange& pc)
+    return paramRing.peek ([this, passCookies] (const ParamChange& pc)
     {
         auto& ev = eventScratch[(size_t) eventCount++].param;
         ev.header.size     = sizeof (clap_event_param_value_t);
@@ -505,7 +505,7 @@ bool ClapInstance::drainParamRing() noexcept
         ev.channel         = -1;
         ev.key             = -1;
         ev.value           = pc.value;
-    }, (uint32_t) eventScratch.size()) != 0;
+    }, (uint32_t) eventScratch.size());
 }
 
 bool ClapInstance::claimAudioRole (bool wait) noexcept
@@ -527,8 +527,8 @@ bool ClapInstance::flushParamsOutsideProcess() noexcept
     const bool requested = hostObj.consumeFlushRequest();
     if (paramsExt == nullptr || paramsExt->flush == nullptr)
         return paramRing.empty();
-    const bool queued = drainParamRing();
-    if (queued || requested)
+    const auto queued = stageParamChanges();
+    if (queued != 0 || requested)
     {
         // params.flush is [active ? audio-thread : main-thread].
         if (active)
@@ -540,7 +540,8 @@ bool ClapInstance::flushParamsOutsideProcess() noexcept
         else
             paramsExt->flush (plugin, &inEvents, &emptyOut);
         eventCount = 0;
-        if (queued)
+        paramRing.discard (queued);
+        if (queued != 0)
             hostObj.markStateChanged();
     }
     return paramRing.empty();
@@ -752,7 +753,7 @@ void ClapInstance::processBlock (const hosting::PortBuffers& io) noexcept
         processing = true;
     }
 
-    const bool paramsApplied = drainParamRing();
+    const auto paramChanges = stageParamChanges();
     if (io.midiIn != nullptr)
         appendMidiEvents (*io.midiIn);
 
@@ -876,9 +877,14 @@ void ClapInstance::processBlock (const hosting::PortBuffers& io) noexcept
     (void) hostObj.consumeFlushRequest();
     processCalls.store (processCalls.load (std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     blockFailed = plugin->process (plugin, &p) == CLAP_PROCESS_ERROR;
-    if (blockFailed) clearOutputs();
+    if (blockFailed)
+    {
+        clearOutputs();
+        return;
+    }
+    paramRing.discard (paramChanges);
     // A capture between enqueue and application must not make this edit clean.
-    if (paramsApplied)
+    if (paramChanges != 0)
         hostObj.markStateChanged();
 }
 } // namespace duskstudio::clap

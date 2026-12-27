@@ -3,6 +3,7 @@
 // parameter changes delivered to process().
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "engine/hosting/InsertAdapter.h"
@@ -360,6 +361,60 @@ TEST_CASE ("Vst3Instance flushes queued parameter changes into the state Save ca
         CHECK_THAT (restoredGain (saved), WithinAbs (0.6, 1e-12));
     }
 
+    SECTION ("so does one refusing more than the queue holds")
+    {
+        probe.instance.setParamValue (Probe::kRefuseFlushes, 1.0);
+        for (int i = 0; i <= 1000; ++i)
+            probe.handler().performEdit (Probe::kGain, 0.6 * i / 1000);
+        CHECK_FALSE (probe.instance.flushPendingWrites());
+        CHECK (probe.counter (Probe::kFlushes) == 1);
+        probe.process();
+        probe.instance.moveWaitingChanges();
+        probe.process();
+        std::vector<std::uint8_t> saved;
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (0.6, 1e-12));
+    }
+
+    SECTION ("an edit made while it refuses stays the newest")
+    {
+        // One that leaves room in the queue, and one that does not.
+        const int moves = GENERATE (3, 1000);
+        CAPTURE (moves);
+        probe.instance.setParamValue (Probe::kRefuseFlushes, 1.0);
+        probe.instance.setParamValue (Probe::kLateGain, 0.9);
+        for (int i = 0; i <= moves; ++i)
+            probe.handler().performEdit (Probe::kGain, 0.6 * i / moves);
+        CHECK_FALSE (probe.instance.flushPendingWrites());
+        for (int block = 0; block < 3; ++block)
+        {
+            probe.process();
+            probe.instance.moveWaitingChanges();
+        }
+        std::vector<std::uint8_t> saved;
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (0.9, 1e-12));
+    }
+
+    SECTION ("one refusing a block gets its changes again")
+    {
+        probe.instance.setParamValue (Probe::kGain, 0.6);
+        probe.process (Probe::kRefuseBlock);
+        CHECK (probe.instance.lastBlockFailed());
+        std::vector<std::uint8_t> saved;
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (Probe::kDefaultGain, 1e-12));
+        const auto refused = probe.instance.stateRevision();
+        SECTION ("with the next one") { probe.process(); }
+        SECTION ("when it is saved") { REQUIRE (probe.instance.flushPendingWrites()); }
+        const auto taken = probe.instance.stateRevision();
+        CHECK (taken > refused);
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (0.6, 1e-12));
+        probe.process();
+        CHECK (probe.instance.stateRevision() == taken);
+    }
+
     SECTION ("an instance that was never set up keeps its changes queued")
     {
         duskstudio::vst3::Vst3Instance fresh;
@@ -372,6 +427,57 @@ TEST_CASE ("Vst3Instance flushes queued parameter changes into the state Save ca
         REQUIRE (fresh.saveState (saved));
         CHECK_THAT (restoredGain (saved), WithinAbs (0.9, 1e-12));
     }
+}
+
+// A bypassed, sleeping or offline insert runs no blocks while its editor goes on
+// sending, far more than the ring between the threads holds.
+TEST_CASE ("VST3 edits that outrun the blocks reach the plug-in and the save",
+           "[vst3][instance][state][regression]")
+{
+    enum class Taken { BySave, ByBlocks, ByRestart };
+    const auto taken = GENERATE (Taken::BySave, Taken::ByBlocks, Taken::ByRestart);
+    CAPTURE ((int) taken);
+    ProbeInstance probe;
+    probe.process();
+    static constexpr int kMoves = 1000;
+    for (int i = 0; i <= kMoves; ++i)
+        probe.handler().performEdit (Probe::kGain, 0.8 * i / kMoves);
+    double expected = 0.8;
+    SECTION ("a long drag") {}
+    SECTION ("a MIDI-bound control behind it")
+    {
+        probe.instance.setParamValue (Probe::kGain, 0.3);
+        expected = 0.3;
+    }
+    SECTION ("another long drag, then the first knob again")
+    {
+        for (int i = 0; i <= kMoves; ++i)
+            probe.handler().performEdit (Probe::kGroupA1, (double) i / kMoves);
+        probe.handler().performEdit (Probe::kGain, 0.2);
+        expected = 0.2;
+    }
+    if (taken == Taken::BySave)
+        REQUIRE (probe.instance.flushPendingWrites());
+    // A render runs its blocks faster than the timer comes round.
+    if (taken == Taken::ByRestart)
+        REQUIRE (probe.instance.reactivate (96000.0, kFrames, probe.error));
+    if (taken == Taken::ByBlocks)
+        for (int block = 0; block < 4; ++block)
+        {
+            probe.process();
+            // The engine's timer comes round between the blocks.
+            probe.instance.moveWaitingChanges();
+        }
+    std::vector<std::uint8_t> saved;
+    REQUIRE (probe.instance.saveState (saved));
+    CHECK_THAT (restoredGain (saved), WithinAbs (expected, 1e-12));
+    CHECK (probe.counter (Probe::kQueueErrors) == 0);
+
+    // Nothing is left behind that would make a saved session count as changed.
+    const auto settled = probe.instance.stateRevision();
+    probe.instance.moveWaitingChanges();
+    probe.process();
+    CHECK (probe.instance.stateRevision() == settled);
 }
 
 // A Save asks about a state it could not read, and must not about a plug-in that has
@@ -471,29 +577,72 @@ TEST_CASE ("NativeVst3Slot flushes bindings and queued edits before a capture",
 }
 
 #if defined(DUSKSTUDIO_MANY_PARAMS_VST3_FIXTURE_PATH)
+namespace
+{
+namespace Many = duskstudio::test::manyparamsvst3;
+
+struct ManyParamsInstance
+{
+    ManyParamsInstance()
+    {
+        std::string error;
+        REQUIRE (bundle.load (DUSKSTUDIO_MANY_PARAMS_VST3_FIXTURE_PATH, error));
+        REQUIRE (bundle.plugins().size() == 1);
+        REQUIRE (instance.create (bundle, bundle.plugins().front().id, error));
+        REQUIRE (instance.activate (48000.0, kFrames, error));
+        adapter.prepare (instance.portLayout(), kFrames);
+    }
+    void process (float trigger = 0.0f)
+    {
+        std::array<float, kFrames> left {}, right {};
+        left[0] = trigger;
+        adapter.process (instance, left.data(), right.data(), kFrames);
+    }
+    long counter (std::uint32_t id) const
+    {
+        double result = -1.0;
+        REQUIRE (instance.getParamValue (id, result));
+        return std::lround (result * Many::kCounterScale);
+    }
+
+    duskstudio::vst3::Vst3Bundle bundle;
+    duskstudio::vst3::Vst3Instance instance;
+    duskstudio::hosting::InsertAdapter adapter;
+};
+} // namespace
+
 // A plug-in may report every parameter it has in one block, as one echoing its
 // values after a preset load does. A queue the host refuses is a null pointer
 // the plug-in may dereference, so every declared parameter needs one however
 // many there are.
 TEST_CASE ("Vst3Instance gives every declared parameter an output queue", "[vst3][instance][state]")
 {
-    namespace Many = duskstudio::test::manyparamsvst3;
-    duskstudio::vst3::Vst3Bundle bundle;
-    duskstudio::vst3::Vst3Instance instance;
-    duskstudio::hosting::InsertAdapter adapter;
-    std::string error;
-    REQUIRE (bundle.load (DUSKSTUDIO_MANY_PARAMS_VST3_FIXTURE_PATH, error));
-    REQUIRE (bundle.plugins().size() == 1);
-    REQUIRE (instance.create (bundle, bundle.plugins().front().id, error));
-    REQUIRE (instance.activate (48000.0, kFrames, error));
-    adapter.prepare (instance.portLayout(), kFrames);
+    ManyParamsInstance plugin;
+    plugin.process (Many::kReportAll);
+    CHECK (plugin.counter (Many::kRefusedQueues) == 0);
+}
 
-    std::array<float, kFrames> left {}, right {};
-    left[0] = Many::kReportAll;
-    adapter.process (instance, left.data(), right.data(), kFrames);
+// An editor that loads a preset sends every parameter it moves, all of them at once.
+TEST_CASE ("Vst3Instance hands over every parameter of a preset larger than its queue",
+           "[vst3][instance][state][regression]")
+{
+    ManyParamsInstance plugin;
+    auto& handler = *static_cast<Steinberg::Vst::IComponentHandler*> (
+        plugin.instance.getHost().componentHandler());
+    // Two presets, one tried after the other.
+    for (const double value : { 0.5, Many::kPresetValue })
+        for (std::uint32_t id = 0; id < Many::kParameterCount; ++id)
+            handler.performEdit (id, value);
 
-    double refused = -1.0;
-    REQUIRE (instance.getParamValue (Many::kRefusedQueues, refused));
-    CHECK (std::lround (refused * Many::kCounterScale) == 0);
+    SECTION ("when it is saved") { REQUIRE (plugin.instance.flushPendingWrites()); }
+    SECTION ("while it plays")
+    {
+        for (int block = 0; block < 20; ++block)
+        {
+            plugin.process();
+            plugin.instance.moveWaitingChanges();
+        }
+    }
+    CHECK (plugin.counter (Many::kPresetValues) == (long) Many::kParameterCount);
 }
 #endif

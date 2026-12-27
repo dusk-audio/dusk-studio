@@ -15,8 +15,7 @@ template <typename T, uint32_t Capacity>
 class SpscRing
 {
 public:
-    // Single producer. False when full - the caller drops the item (only under a
-    // pathological flood; the next block drains up to Capacity-1 items).
+    // Single producer. False when full; the next block drains up to Capacity-1 items.
     bool push (const T& v) noexcept
     {
         const uint32_t w    = writeIdx.load (std::memory_order_relaxed);
@@ -29,9 +28,9 @@ public:
     }
 
     // Single consumer (audio thread): fn(item) per queued item, oldest first, at
-    // most maxItems. Returns the number consumed.
+    // most maxItems. They stay queued until discard(). Returns how many there were.
     template <typename Fn>
-    uint32_t drain (Fn&& fn, uint32_t maxItems = Capacity) noexcept
+    uint32_t peek (Fn&& fn, uint32_t maxItems = Capacity) const noexcept
     {
         uint32_t r = readIdx.load (std::memory_order_relaxed);
         const uint32_t w = writeIdx.load (std::memory_order_acquire);
@@ -42,7 +41,22 @@ public:
             r = (r + 1u) % Capacity;
             ++n;
         }
-        readIdx.store (r, std::memory_order_release);
+        return n;
+    }
+
+    // Single consumer: drops the oldest items, no more of them than peek() last saw.
+    void discard (uint32_t count) noexcept
+    {
+        readIdx.store ((readIdx.load (std::memory_order_relaxed) + count) % Capacity,
+                       std::memory_order_release);
+    }
+
+    // Both at once. Returns the number consumed.
+    template <typename Fn>
+    uint32_t drain (Fn&& fn, uint32_t maxItems = Capacity) noexcept
+    {
+        const uint32_t n = peek (fn, maxItems);
+        discard (n);
         return n;
     }
 

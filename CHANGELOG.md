@@ -403,8 +403,14 @@ canonical source.
 - **An LV2 editor could show a preset that was never heard.** Picking one in
   the plug-in's own editor, DuskVerb 2's for one, sent a message too long for
   Dusk Studio to pass on. It arrives now and counts as an edit, and a save
-  right after it keeps it. A long drag while the insert was bypassed or asleep
-  lost its last moves, and those arrive too.
+  right after it keeps it.
+- **A plug-in could fall back to an earlier setting.** An LV2 or VST3 insert
+  that is bypassed or asleep takes nothing in while its editor goes on sending.
+  A long drag, or presets tried one after the other on a quiet aux, could send
+  more than Dusk Studio kept waiting. The newest moves were lost, and the
+  plug-in played and saved the older ones. The last value of every control
+  arrives now. A VST3 or CLAP plug-in also lost a change made at the moment it
+  failed to process, and is given that one again.
 - **A save could leave out a plug-in's change without a word.** A CLAP, VST3,
   LV2 or Audio Unit plug-in that failed to return its settings was saved with
   the earlier ones, and the change counted as saved. So did a change the plug-in

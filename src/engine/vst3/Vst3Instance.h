@@ -66,9 +66,9 @@ public:
     // processor-reported change to a writable parameter, and a restore.
     std::uint64_t stateRevision() const noexcept override;
 
-    // Hands the queued parameter changes to the processor in a zero-sample
-    // process call. An inactive instance is activated for that call alone; one
-    // never set up keeps them queued and returns false.
+    // Hands the queued parameter changes to the processor in zero-sample process
+    // calls. An inactive instance is activated for them alone; one never set up
+    // keeps them queued and returns false.
     bool flushPendingWrites() override;
 
     // Parameters (message thread). Enumerated once at create().
@@ -80,13 +80,18 @@ public:
     bool getParamValue (uint32_t id, double& out) const;
     bool paramValueToText (uint32_t id, double value, std::string& out) const;
 
-    // Queue a normalized parameter change. SINGLE PRODUCER: message thread only.
+    // Queue a normalized parameter change. Message thread.
     // Reaches the processor via IParameterChanges on the next audio block, and the
     // controller immediately so an open editor tracks the move. Editor-originated
-    // edits (IComponentHandler::performEdit) feed the same ring - without that a
+    // edits (IComponentHandler::performEdit) join the same queue - without that a
     // spec-compliant plugin's knob moves never reach its processor. A read-only
     // parameter is left alone.
     void setParamValue (uint32_t id, double value) noexcept;
+
+    // Message thread, from the engine's drain timer. An insert that runs no blocks
+    // takes no changes in, so more can be queued than its next block takes: the rest
+    // follows from here.
+    void moveWaitingChanges();
 
     // The editor asked to resize through IPlugFrame (message thread). The active
     // Vst3Editor installs a handler returning whether the host honoured it.

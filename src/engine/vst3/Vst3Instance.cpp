@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <set>
 #include <utility>
 
@@ -107,10 +108,47 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
     std::uint16_t pendingMidiPanicChannels = 0;
     std::uint16_t pendingMidiParameterResetChannels = 0;
 
-    // Parameters: snapshot at create(); UI->RT ring drained into inParams each block.
+    // Parameters: snapshot at create(); UI->RT ring handed over in inParams each block.
+    // A change leaves the ring once the plug-in has accepted the call it came with, so
+    // one it refuses goes out again, ahead of newer ones.
     std::vector<ParamInfo> params;
     struct ParamChange { uint32_t id; double value; };
     hosting::SpscRing<ParamChange, detail::kEditorParameterRingSize> paramRing;
+
+    // What the ring has no room for, because a bypassed, sleeping or offline insert
+    // runs no blocks while its editor goes on sending: the newest value of each
+    // parameter, in the order they were set.
+    std::vector<ParamChange> waitingChanges;
+    // Held to queue a change, and over params, because the editor of a bridged plug-in
+    // may send its edits from a thread of its own. processBlock never takes it.
+    std::mutex queueLock;
+
+    // With the lock held.
+    void queueChange (uint32_t id, double value)
+    {
+        if (waitingChanges.empty() && paramRing.push ({ id, value })) return;
+        const auto older = std::find_if (waitingChanges.begin(), waitingChanges.end(),
+                                         [id] (const ParamChange& change) { return change.id == id; });
+        if (older != waitingChanges.end()) waitingChanges.erase (older);
+        waitingChanges.push_back ({ id, value });
+        fillRing();
+    }
+
+    // With the lock held.
+    void fillRing()
+    {
+        auto next = waitingChanges.begin();
+        while (next != waitingChanges.end() && paramRing.push (*next)) ++next;
+        waitingChanges.erase (waitingChanges.begin(), next);
+    }
+
+    // How many blocks, or zero-sample calls, take everything queued now.
+    std::size_t blocksToDeliver()
+    {
+        const std::lock_guard<std::mutex> lock (queueLock);
+        static constexpr auto perBlock = detail::kEditorParameterRingSize - 1;
+        return (paramRing.empty() ? 0u : 1u) + (waitingChanges.size() + perBlock - 1) / perBlock;
+    }
 
     // setupProcessing succeeded, so the component may be activated again.
     bool setupDone = false;
@@ -234,10 +272,9 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
 
     void snapshotParams()
     {
-        params.clear();
-        if (! controller) return;
-        const int32 numParams = controller->getParameterCount();
-        params.reserve ((size_t) std::max<int32> (0, numParams));
+        std::vector<ParamInfo> current;
+        const int32 numParams = controller ? controller->getParameterCount() : 0;
+        current.reserve ((size_t) std::max<int32> (0, numParams));
         for (int32 i = 0; i < numParams; ++i)
         {
             Vst::ParameterInfo pi {};
@@ -250,8 +287,10 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
             p.stepCount    = (int) pi.stepCount;
             p.canAutomate  = (pi.flags & Vst::ParameterInfo::kCanAutomate) != 0;
             p.isReadOnly   = (pi.flags & Vst::ParameterInfo::kIsReadOnly)  != 0;
-            params.push_back (std::move (p));
+            current.push_back (std::move (p));
         }
+        const std::lock_guard<std::mutex> lock (queueLock);
+        params.swap (current);
     }
 
     std::vector<ReadBus> readAudioBuses (Vst::BusDirection direction) const
@@ -398,9 +437,10 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
         // The controller already holds the new value (the edit came from its own
         // editor); the processor hears it through the ring -> IParameterChanges.
         // An id the snapshot lacks may be one announced since; it still counts.
+        const std::lock_guard<std::mutex> lock (queueLock);
         const auto* param = findParam (paramId);
         if (param != nullptr && param->isReadOnly) return;
-        paramRing.push ({ paramId, normalised });
+        queueChange (paramId, normalised);
         lastTouchedParamId.store ((int64_t) paramId, std::memory_order_relaxed);
         markStateChanged();
     }
@@ -593,8 +633,15 @@ void Vst3Instance::setParamValue (uint32_t id, double value) noexcept
     // through the ring -> IParameterChanges on the next block.
     if (impl->controller)
         impl->controller->setParamNormalized ((Vst::ParamID) id, value);
-    if (impl->paramRing.push ({ id, value }))   // full => drop (pathological flood only)
-        impl->markStateChanged();
+    const std::lock_guard<std::mutex> lock (impl->queueLock);
+    impl->queueChange (id, value);
+    impl->markStateChanged();
+}
+
+void Vst3Instance::moveWaitingChanges()
+{
+    const std::lock_guard<std::mutex> lock (impl->queueLock);
+    impl->fillRing();
 }
 
 std::uint64_t Vst3Instance::stateRevision() const noexcept
@@ -605,7 +652,8 @@ std::uint64_t Vst3Instance::stateRevision() const noexcept
 bool Vst3Instance::flushPendingWrites()
 {
     auto& d = *impl;
-    if (! d.created || d.paramRing.empty()) return true;
+    auto calls = d.created ? d.blocksToDeliver() : 0;
+    if (calls == 0) return true;
     // The SDK allows a parameter flush only between setActive (true) and
     // setActive (false), and setActive (true) only after setupProcessing. The
     // processing bracket matches the SDK validator's flush test.
@@ -617,38 +665,34 @@ bool Vst3Instance::flushPendingWrites()
         d.processor->setProcessing (true);
     }
 
-    d.inParams.beginBlock (0);
-    std::uint64_t order = 0;
-    d.paramRing.drain ([&d, &order] (const Impl::ParamChange& pc)
+    // Counted beforehand: a plug-in may answer each call with a change of its own.
+    bool taken = true;
+    for (; calls > 0 && taken; --calls)
     {
-        d.inParams.append (pc.id, 0, pc.value, order++, detail::ParameterPointPriority::Chase);
-    });
-    d.inParams.finalize();
-    d.outParams.beginBlock();
-    d.inEvents.clear();
-    d.outEvents.clear();
-
-    // No audio buses: the SDK's flush form, valid even while a bus change is pending.
-    Vst::ProcessData data;
-    data.processMode = Vst::kRealtime;
-    data.symbolicSampleSize = Vst::kSample32;
-    data.inputParameterChanges = &d.inParams;
-    data.outputParameterChanges = &d.outParams;
-    data.inputEvents = &d.inEvents;
-    data.outputEvents = &d.outEvents;
-    const bool taken = d.processor->process (data) == kResultOk;
-    d.publishProcessedChanges (taken);
-    // A plug-in refusing the flush gets the latest value of each change again
-    // with its next block, rather than losing it.
-    if (! taken)
-        for (int32 i = 0; i < d.inParams.getParameterCount(); ++i)
+        moveWaitingChanges();
+        d.inParams.beginBlock (0);
+        std::uint64_t order = 0;
+        const auto queued = d.paramRing.peek ([&d, &order] (const Impl::ParamChange& pc)
         {
-            auto* queue = d.inParams.getParameterData (i);
-            int32 offset = 0;
-            double value = 0.0;
-            if (queue != nullptr && queue->getPoint (queue->getPointCount() - 1, offset, value) == kResultTrue)
-                d.paramRing.push ({ queue->getParameterId(), value });
-        }
+            d.inParams.append (pc.id, 0, pc.value, order++, detail::ParameterPointPriority::Chase);
+        });
+        d.inParams.finalize();
+        d.outParams.beginBlock();
+        d.inEvents.clear();
+        d.outEvents.clear();
+
+        // No audio buses: the SDK's flush form, valid even while a bus change is pending.
+        Vst::ProcessData data;
+        data.processMode = Vst::kRealtime;
+        data.symbolicSampleSize = Vst::kSample32;
+        data.inputParameterChanges = &d.inParams;
+        data.outputParameterChanges = &d.outParams;
+        data.inputEvents = &d.inEvents;
+        data.outputEvents = &d.outEvents;
+        taken = d.processor->process (data) == kResultOk;
+        if (taken) d.paramRing.discard (queued);
+        d.publishProcessedChanges (taken);
+    }
 
     if (temporarilyActive)
     {
@@ -877,6 +921,11 @@ bool Vst3Instance::reactivate (double sampleRate, int maxBlockFrames, std::strin
 {
     if (! impl->created) { errorOut = "not created"; return false; }
 
+    // The blocks of a render outrun the timer that refills the ring, so changes the
+    // first block has no room for go in now, before the restart reads the latency
+    // they lead to.
+    if (impl->blocksToDeliver() > 1) flushPendingWrites();
+
     // VST3 renegotiates rate/block through setupProcessing on the SAME instance,
     // so state and any open editor survive without a re-instantiate.
     deactivate();
@@ -1020,10 +1069,10 @@ void Vst3Instance::processBlock (const hosting::PortBuffers& io) noexcept
                 queueCcParam (channel, Vst::kAfterTouch, 0.0, 0, Priority::Reset);
             return true;
         });
-    const bool hostWritesApplied = impl->paramRing.drain ([&] (const Impl::ParamChange& pc)
+    const auto hostWrites = impl->paramRing.peek ([&] (const Impl::ParamChange& pc)
     {
         impl->inParams.append (pc.id, 0, pc.value, parameterOrder++, Priority::Chase);
-    }) != 0;
+    });
 
     // Notes -> the event bus; CCs / pitch bend / channel pressure -> the
     // IMidiMapping-assigned parameters (VST3 has no CC events by design).
@@ -1206,8 +1255,9 @@ void Vst3Instance::processBlock (const hosting::PortBuffers& io) noexcept
     impl->inParams.finalize();
     impl->blockFailed = impl->processor->process (impl->processData) != kResultOk;
     if (impl->blockFailed) clearOutputs();
+    else impl->paramRing.discard (hostWrites);
     // A capture taken between a write and this block must not leave it clean.
-    impl->publishProcessedChanges (hostWritesApplied);
+    impl->publishProcessedChanges (hostWrites != 0 && ! impl->blockFailed);
 }
 
 namespace
