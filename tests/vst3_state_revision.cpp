@@ -554,6 +554,7 @@ TEST_CASE ("Vst3Instance tells a state it could not read from a plug-in that kee
     ProbeInstance probe;
     std::vector<std::uint8_t> saved { 1, 2, 3 };
     const auto answer = [&probe] (double value) { probe.instance.setParamValue (Probe::kStateAnswer, value); };
+    const auto editorState = [] (ProbeInstance& of, double value) { of.instance.setParamValue (Probe::kEditorState, value); };
 
     SECTION ("one that has never had a state keeps none")
     {
@@ -595,6 +596,46 @@ TEST_CASE ("Vst3Instance tells a state it could not read from a plug-in that kee
         ProbeInstance reopened;
         REQUIRE (reopened.instance.loadState (saved));
         reopened.instance.setParamValue (Probe::kStateAnswer, Probe::kAnswerFalse);
+        CHECK_FALSE (reopened.instance.saveState (saved));
+    }
+
+    SECTION ("an edit controller that has never given a state keeps none")
+    {
+        for (const double none : { Probe::kEditorStateNone, Probe::kEditorStateFalse, Probe::kEditorStateError })
+        {
+            CAPTURE (none);
+            editorState (probe, none);
+            CHECK (probe.instance.saveState (saved));
+            CHECK_FALSE (saved.empty());
+        }
+    }
+
+    SECTION ("one that has given a state fails when it no longer does")
+    {
+        editorState (probe, Probe::kEditorStateGiven);
+        REQUIRE (probe.instance.saveState (saved));
+        const auto whole = saved;
+        for (const double refusal : { Probe::kEditorStateNone, Probe::kEditorStateFalse, Probe::kEditorStateError })
+        {
+            CAPTURE (refusal);
+            editorState (probe, refusal);
+            CHECK_FALSE (probe.instance.saveState (saved));
+            CHECK (saved.empty());
+        }
+        editorState (probe, Probe::kEditorStateGiven);
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK (saved == whole);
+    }
+
+    SECTION ("one that was given a state may be from a version of the plug-in without one")
+    {
+        editorState (probe, Probe::kEditorStateGiven);
+        REQUIRE (probe.instance.saveState (saved));
+        ProbeInstance reopened;
+        REQUIRE (reopened.instance.loadState (saved));
+        editorState (reopened, Probe::kEditorStateNone);
+        CHECK (reopened.instance.saveState (saved));
+        editorState (reopened, Probe::kEditorStateFalse);
         CHECK_FALSE (reopened.instance.saveState (saved));
     }
 }

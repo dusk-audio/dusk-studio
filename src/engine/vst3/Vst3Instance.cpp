@@ -86,6 +86,7 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
 
     bool   created = false, active = false, processing = false;
     bool   keepsState = false;   // the component has given or been given one
+    bool   controllerGaveState = false, controllerTookState = false;
     double sampleRate = 0.0;
     int    maxFrames = 0;
     int    latencySamples = 0;
@@ -551,7 +552,7 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
         if (component)
             component->terminate();
         component = nullptr;
-        created = keepsState = false;
+        created = keepsState = controllerGaveState = controllerTookState = false;
         valuesNewAfter.store (0, std::memory_order_relaxed);
         processData.unprepare();
     }
@@ -1335,13 +1336,20 @@ bool Vst3Instance::saveState (std::vector<uint8_t>& out) const
     if (! hasComponent) compStream.setSize (0);
 
     MemoryStream ctrlStream;
-    const bool hasController = impl->controller && impl->controller->getState (&ctrlStream) == kResultOk;
+    const auto controllerResult = impl->controller ? impl->controller->getState (&ctrlStream) : kNotImplemented;
+    const bool hasController = controllerResult == kResultOk;
+    // Most controllers have no state. One that took a state and has never given any
+    // may belong to a newer version of the plug-in, which keeps none there any more.
+    if (! hasController && (impl->controllerGaveState
+                            || (impl->controllerTookState && controllerResult != kNotImplemented)))
+        return false;
     if (! hasComponent && ! hasController) return true;
     if (! hasController) ctrlStream.setSize (0);
 
     auto streams = streamsOf (compStream, ctrlStream);
     streams.hasComponent = hasComponent;
     impl->keepsState = impl->keepsState || streams.componentSize != 0;
+    impl->controllerGaveState = impl->controllerGaveState || streams.controllerSize != 0;
     return stateblob::pack (streams, out);
 }
 
@@ -1369,6 +1377,7 @@ bool Vst3Instance::loadState (const std::vector<uint8_t>& in)
     {
         MemoryStream ctrlStream (const_cast<uint8_t*> (streams.controller), (TSize) streams.controllerSize);
         controllerOk = impl->controller->setState (&ctrlStream) == kResultOk;
+        impl->controllerTookState = impl->controllerTookState || (controllerOk && streams.controllerSize != 0);
     }
     const bool accepted = componentOk && controllerOk;
     if (accepted)

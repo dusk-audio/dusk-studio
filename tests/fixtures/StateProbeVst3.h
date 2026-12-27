@@ -16,6 +16,7 @@ constexpr std::uint32_t kLateGain = 8;        // set: the gain the editor sends 
 constexpr std::uint32_t kKnob = 9;            // set: the gain turned to this in the editor
 constexpr std::uint32_t kPreset = 10;         // set: a preset with this gain, picked in the editor
 constexpr std::uint32_t kBehind = 11;         // set: the controller has the host's gain only once process() does
+constexpr std::uint32_t kEditorState = 12;    // what getEditorState() answers: kEditorStateGiven gives one
 constexpr std::uint32_t kMeanwhile = 13;      // set: the gain the editor sends while the host next reads it
 constexpr std::uint32_t kGroupA1 = 0x10001;
 constexpr std::uint32_t kGroupB1 = 0x10002;
@@ -29,6 +30,11 @@ constexpr double kCounterScale = 1000.0;
 constexpr double kAnswerNotImplemented = 1.0 / 3.0;
 constexpr double kAnswerFalse = 2.0 / 3.0;
 constexpr double kAnswerError = 1.0;
+
+constexpr double kEditorStateNone = 0.0;
+constexpr double kEditorStateGiven = 1.0 / 3.0;
+constexpr double kEditorStateFalse = 2.0 / 3.0;
+constexpr double kEditorStateError = 1.0;
 
 // The first input sample selects what the processor reports for the block.
 constexpr float kReportGain = 0.5f;

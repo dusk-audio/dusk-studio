@@ -62,6 +62,8 @@ public:
                                  ParameterInfo::kNoFlags, Probe::kPreset, kB);
         parameters.addParameter (STR16 ("Behind"), nullptr, 1, 0.0,
                                  ParameterInfo::kNoFlags, Probe::kBehind, kB);
+        parameters.addParameter (STR16 ("Editor State"), nullptr, 3, 0.0,
+                                 ParameterInfo::kNoFlags, Probe::kEditorState, kB);
         parameters.addParameter (STR16 ("Meanwhile"), nullptr, 0, 0.0,
                                  ParameterInfo::kNoFlags, Probe::kMeanwhile, kB);
         return kResultOk;
@@ -195,6 +197,17 @@ public:
         SingleComponentEffect::setParamNormalized (Probe::kGain, dspGain);
         return kResultOk;
     }
+
+    tresult PLUGIN_API getEditorState (IBStream* state) override
+    {
+        const auto answer = SingleComponentEffect::getParamNormalized (Probe::kEditorState);
+        if (answer < 0.3) return SingleComponentEffect::getEditorState (state);
+        if (answer > 0.6) return answer > 0.9 ? kInternalError : kResultFalse;
+        char scale = 'S';
+        return state->write (&scale, 1);
+    }
+
+    tresult PLUGIN_API setEditorState (IBStream*) override { return kResultOk; }
 
 private:
     bool isBehind() { return SingleComponentEffect::getParamNormalized (Probe::kBehind) >= 0.5; }
