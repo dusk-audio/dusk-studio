@@ -407,9 +407,11 @@ canonical source.
   lost its last moves, and those arrive too.
 - **A save could leave out a plug-in's change without a word.** A CLAP, VST3,
   LV2 or Audio Unit plug-in that failed to return its settings was saved with
-  the earlier ones, and the change counted as saved. The save names the plug-in
+  the earlier ones, and the change counted as saved. So did a change the plug-in
+  refused, as a VST3 that could not be restarted may. The save names the plug-in
   and asks now, as it does for one in the sandbox. A plug-in that went offline
-  because it could not be restarted is saved with the settings it has.
+  because it could not be restarted is saved with the settings it has, unless it
+  refuses a change made since.
 - **Clone Track could leave out the last plug-in edit.** One the plug-in had
   yet to take in, such as a change made while the insert was bypassed, was
   missing from the clone. A clone whose plug-in refused the settings played at

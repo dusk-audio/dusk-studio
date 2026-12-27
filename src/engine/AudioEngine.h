@@ -891,8 +891,8 @@ public:
         std::array<Slot, Session::kNumTracks> tracks;
         std::array<std::array<Slot, AuxLaneParams::kMaxLanePlugins>, Session::kNumAuxLanes> aux;
         // The slots of native plug-ins, by pluginStateIndex, that keep the state the
-        // session holds: a link makes an LV2 plug-in's folder another session's, or
-        // the state could not be read.
+        // session holds: a link makes an LV2 plug-in's folder another session's, the
+        // state could not be read, or the plug-in refused the changes queued for it.
         struct NativeSlot { std::size_t index = 0; std::string failure; };
         std::vector<NativeSlot> nativeKept;
 
@@ -912,9 +912,9 @@ public:
     bool preparePluginStateForSave (PreparedPluginState&, std::string& error,
                                     const PreparedPluginState* keepFrom = nullptr,
                                     const std::filesystem::path& lv2StateRoot = {});
-    // A capture reads the native plug-ins here. False when one could not be read:
-    // it is one of prepared's kept slots then, all of which error lists, and the
-    // state of the others is in the Session.
+    // A capture reads the native plug-ins here. False when one could not be read or
+    // refused the changes queued for it: it is one of prepared's kept slots then, all
+    // of which error lists. The Session has the state of every plug-in that was read.
     bool publishPluginStateForSave (bool capturePluginState = false,
                                      PreparedPluginState* prepared = nullptr,
                                      std::string* error = nullptr,

@@ -1081,6 +1081,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/scenario/cases/transport.cpp
     src/engine/scenario/cases/vst3_io_restart.cpp
     src/engine/scenario/cases/vst3_noteoff_fallback.cpp
+    src/engine/scenario/cases/vst3_queued_changes.cpp
     src/engine/scenario/cases/vst3_standard_session_migration.cpp
     src/engine/scenario/cases/vst3_stop_ends_mapped_synth_notes.cpp
     src/dsp/AuxLaneStrip.cpp

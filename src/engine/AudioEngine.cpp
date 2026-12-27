@@ -3766,6 +3766,7 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
         if (saved.keptLastKnown) uncaptured[index] = true;
         else stateTokens[index] = saved.token;
     };
+    bool nativeFailed = false, changesTaken = true;
     // Whether a native slot is to be read rather than keep the state the session
     // holds. The token is sampled after the flush and before the read, so a change
     // landing during the read stays unsaved.
@@ -3774,21 +3775,24 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
         const auto index = pluginStateIndex (owner, kind);
         uncaptured[index] = prepared->keepsNative (index);
         if (uncaptured[index]) return false;
-        slot.flushPendingWrites();
+        changesTaken = slot.flushPendingWrites();
         stateTokens[index] = pluginStateTokenOf (slot);
         return true;
     };
-    bool nativeFailed = false;
-    [[maybe_unused]] const auto keepNative = [&] (const auto& slot, const std::string& location,
-                                                  int owner, PluginStateKind kind)
+    // The state of a plug-in that refused the changes queued for it lacks those alone,
+    // so it is kept, but does not count as saved.
+    [[maybe_unused]] const auto endNativeCapture = [&] (const auto& slot, const std::string& location,
+                                                        int owner, PluginStateKind kind, bool read)
     {
+        if (read && changesTaken) return;
         const auto index = pluginStateIndex (owner, kind);
         uncaptured[index] = true;
         nativeFailed = true;
         prepared->nativeKept.push_back ({ index,
             location + " - " + pluginNameOf (slot)
-                + (kind == PluginStateKind::Lv2 ? ": its state, or a file it uses, could not be saved"
-                                                : ": it did not return its state") });
+                + (read ? ": it did not take its latest changes"
+                   : kind == PluginStateKind::Lv2 ? ": its state, or a file it uses, could not be saved"
+                                                  : ": it did not return its state") });
     };
 
     for (int t = 0; t < Session::kNumTracks; ++t)
@@ -3819,10 +3823,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 "CLAP", track.nativeClapPath, track.nativeClapPluginId,
                 track.nativeClapStateBase64,
                 nativeSlot.getPath(), nativeSlot.getPluginId());
-            if (capturePluginState
-                && beginNativeCapture (nativeSlot, owner, PluginStateKind::Clap)
-                && ! captureNativeState (nativeSlot, track.nativeClapStateBase64, "track CLAP", t))
-                keepNative (nativeSlot, trackSlotName (t), owner, PluginStateKind::Clap);
+            if (capturePluginState && beginNativeCapture (nativeSlot, owner, PluginStateKind::Clap))
+                endNativeCapture (nativeSlot, trackSlotName (t), owner, PluginStateKind::Clap,
+                                  captureNativeState (nativeSlot, track.nativeClapStateBase64, "track CLAP", t));
         }
         else if (! strip.hasPendingNativeClapRestore()
                  && ! strip.nativeClapReloadFailed())
@@ -3849,10 +3852,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 nativeSlot.setStateDirectory (lv2StateDirFor (lv2CaptureRoot, session.lv2StateTagFor (t)));
             // Preserve the carried blob when a plugin can't serialize (no state
             // extension / save failure) - don't wipe it on a save round-trip.
-            if (capturePluginState
-                && beginNativeCapture (nativeSlot, owner, PluginStateKind::Lv2)
-                && ! captureNativeState (nativeSlot, track.nativeLv2StateBase64, "track LV2", t))
-                keepNative (nativeSlot, trackSlotName (t), owner, PluginStateKind::Lv2);
+            if (capturePluginState && beginNativeCapture (nativeSlot, owner, PluginStateKind::Lv2))
+                endNativeCapture (nativeSlot, trackSlotName (t), owner, PluginStateKind::Lv2,
+                                  captureNativeState (nativeSlot, track.nativeLv2StateBase64, "track LV2", t));
         }
         else if (! strip.hasPendingNativeLv2Restore()
                  && ! strip.nativeLv2ReloadFailed())
@@ -3872,10 +3874,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 nativeSlot.getPath(), nativeSlot.getPluginId());
             // See the LV2 block above: preserve the carried blob when the plugin
             // can't serialize.
-            if (capturePluginState
-                && beginNativeCapture (nativeSlot, owner, PluginStateKind::Vst3)
-                && ! captureNativeState (nativeSlot, track.nativeVst3StateBase64, "track VST3", t))
-                keepNative (nativeSlot, trackSlotName (t), owner, PluginStateKind::Vst3);
+            if (capturePluginState && beginNativeCapture (nativeSlot, owner, PluginStateKind::Vst3))
+                endNativeCapture (nativeSlot, trackSlotName (t), owner, PluginStateKind::Vst3,
+                                  captureNativeState (nativeSlot, track.nativeVst3StateBase64, "track VST3", t));
         }
         else if (! strip.hasPendingNativeVst3Restore()
                  && ! strip.nativeVst3ReloadFailed())
@@ -3892,10 +3893,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
             bindNativeStateToLoadedIdentity (
                 "AU", track.nativeAuIdentifier, track.nativeAuStateBase64,
                 nativeSlot.getPluginId());
-            if (capturePluginState
-                && beginNativeCapture (nativeSlot, owner, PluginStateKind::Au)
-                && ! captureNativeState (nativeSlot, track.nativeAuStateBase64, "track AU", t))
-                keepNative (nativeSlot, trackSlotName (t), owner, PluginStateKind::Au);
+            if (capturePluginState && beginNativeCapture (nativeSlot, owner, PluginStateKind::Au))
+                endNativeCapture (nativeSlot, trackSlotName (t), owner, PluginStateKind::Au,
+                                  captureNativeState (nativeSlot, track.nativeAuStateBase64, "track AU", t));
         }
         else if (! strip.hasPendingNativeAuRestore()
                  && ! strip.nativeAuReloadFailed())
@@ -3935,10 +3935,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     lane.nativeClapPluginId[(size_t) s],
                     lane.nativeClapStateBase64[(size_t) s],
                     nativeSlot.getPath(), nativeSlot.getPluginId());
-                if (capturePluginState
-                    && beginNativeCapture (nativeSlot, owner, PluginStateKind::Clap)
-                    && ! captureNativeState (nativeSlot, lane.nativeClapStateBase64[(size_t) s], "aux CLAP", s))
-                    keepNative (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Clap);
+                if (capturePluginState && beginNativeCapture (nativeSlot, owner, PluginStateKind::Clap))
+                    endNativeCapture (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Clap,
+                                      captureNativeState (nativeSlot, lane.nativeClapStateBase64[(size_t) s], "aux CLAP", s));
             }
             else if (! strip.hasPendingNativeClapRestore (s)
                      && ! strip.nativeClapReloadFailed (s))
@@ -3964,10 +3963,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     nativeSlot.setStateDirectory (lv2StateDirFor (lv2CaptureRoot, lv2AuxStateTag (a, s)));
                 // See the track block above: preserve the carried blob when the
                 // plugin can't serialize.
-                if (capturePluginState
-                    && beginNativeCapture (nativeSlot, owner, PluginStateKind::Lv2)
-                    && ! captureNativeState (nativeSlot, lane.nativeLv2StateBase64[(size_t) s], "aux LV2", s))
-                    keepNative (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Lv2);
+                if (capturePluginState && beginNativeCapture (nativeSlot, owner, PluginStateKind::Lv2))
+                    endNativeCapture (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Lv2,
+                                      captureNativeState (nativeSlot, lane.nativeLv2StateBase64[(size_t) s], "aux LV2", s));
             }
             else if (! strip.hasPendingNativeLv2Restore (s)
                      && ! strip.nativeLv2ReloadFailed (s))
@@ -3986,10 +3984,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     lane.nativeVst3PluginId[(size_t) s],
                     lane.nativeVst3StateBase64[(size_t) s],
                     nativeSlot.getPath(), nativeSlot.getPluginId());
-                if (capturePluginState
-                    && beginNativeCapture (nativeSlot, owner, PluginStateKind::Vst3)
-                    && ! captureNativeState (nativeSlot, lane.nativeVst3StateBase64[(size_t) s], "aux VST3", s))
-                    keepNative (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Vst3);
+                if (capturePluginState && beginNativeCapture (nativeSlot, owner, PluginStateKind::Vst3))
+                    endNativeCapture (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Vst3,
+                                      captureNativeState (nativeSlot, lane.nativeVst3StateBase64[(size_t) s], "aux VST3", s));
             }
             else if (! strip.hasPendingNativeVst3Restore (s)
                      && ! strip.nativeVst3ReloadFailed (s))
@@ -4007,10 +4004,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     "AU", lane.nativeAuIdentifier[(size_t) s],
                     lane.nativeAuStateBase64[(size_t) s],
                     nativeSlot.getPluginId());
-                if (capturePluginState
-                    && beginNativeCapture (nativeSlot, owner, PluginStateKind::Au)
-                    && ! captureNativeState (nativeSlot, lane.nativeAuStateBase64[(size_t) s], "aux AU", s))
-                    keepNative (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Au);
+                if (capturePluginState && beginNativeCapture (nativeSlot, owner, PluginStateKind::Au))
+                    endNativeCapture (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Au,
+                                      captureNativeState (nativeSlot, lane.nativeAuStateBase64[(size_t) s], "aux AU", s));
             }
             else if (! strip.hasPendingNativeAuRestore (s)
                      && ! strip.nativeAuReloadFailed (s))
