@@ -441,6 +441,9 @@ canonical source.
   settings. If a plug-in on either track cannot supply its current settings,
   Dusk Studio stops the clone before it can lose an edit on the destination
   that Undo would need to restore.
+- **Changing sessions could leave an export open on a hidden page.** A
+  finished export now closes when another session opens. A browser left
+  open in the previous session can no longer load or render the new mix.
 - **An LV2 plug-in could come back with another file.** Two files of one name
   from different folders could change places in it at the second save, and a
   duplicated track could take the wrong one of them.

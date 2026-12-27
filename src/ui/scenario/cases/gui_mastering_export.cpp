@@ -147,16 +147,19 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
     {
         std::ofstream (output, std::ios::binary | std::ios::trunc) << "not a master";
         const auto before = fileBytes (output);
-        const auto exportAs = [&host, &ctx, output] (std::vector<Step>& into)
+        const auto song = output.parent_path() / "song.json";
+        const auto exportAs = [&host, &ctx, output, song] (std::vector<Step>& into, bool switchSession = false)
         {
             into.push_back ({ 300, [] {}, [&host] { return host.clickMasteringButton ("Export master..."); },
                               "export button unavailable", {}, kSettleBoundMs });
             into.push_back ({ 200, [] {},
                 [&host] { return host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"); }, "archive preset unavailable" });
-            into.push_back ({ 200, [&host, &ctx, output]
+            into.push_back ({ 200, [&host, &ctx, output, song, switchSession]
             {
                 ctx.expect (host.focusFileName(), "export file browser unavailable");
                 typeReplacing (host, (output.parent_path() / output.stem()).string());
+                if (switchSession)
+                    ctx.expect (host.openSession (song), "no session opened while naming the export");
             } });
             into.push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Save"); },
                               "export destination was not accepted", {}, kSettleBoundMs });
@@ -177,7 +180,6 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
             ctx.expect (host.modalStackEmpty(), "Cancel in the replace prompt left '" + host.modalText() + "' up");
             ctx.expect (fileBytes (output) == before, "Cancel in the replace prompt still exported");
         } });
-        const auto song = output.parent_path() / "song.json";
         exportAs (*again);
         again->push_back ({ 400, [&host, &ctx, answer, song]
         {
@@ -190,6 +192,31 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
             ctx.expect (host.modalStackEmpty() && host.hostedRenderCount() == 0,
                         "Replace, answered after another session opened, raised '" + host.modalText() + "'");
             ctx.expect (fileBytes (output) == before, "Replace, answered after another session opened, exported");
+        } });
+        exportAs (*again, true);
+        again->push_back ({ 400, [&host, &ctx, output, before]
+        {
+            if (! ctx.expect (host.modalStackEmpty() && host.hostedRenderCount() == 0,
+                              "the previous session's export browser asked to replace a file"))
+                host.clickModalButton ("Cancel");
+            ctx.expect (fileBytes (output) == before, "the previous session's browser exported");
+        } });
+        again->push_back ({ 300, [] {}, [&host] { return host.clickMasteringButton ("Load mix..."); },
+                            "Load mix unavailable", {}, kSettleBoundMs });
+        again->push_back ({ 200, [&host, &ctx, song]
+        {
+            const auto other = song.parent_path() / "other.wav";
+            ctx.expect (writeSilence (other, 4800), "could not write another mix");
+            ctx.expect (host.focusFileName(), "Load mix browser unavailable");
+            typeReplacing (host, other.string());
+            ctx.expect (host.openSession (song), "no session opened while choosing a mix");
+        } });
+        again->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                            "Load mix browser did not accept the file", {}, kSettleBoundMs });
+        again->push_back ({ 400, [&ctx, source]
+        {
+            ctx.expect (ctx.engine().getMasteringPlayer().getLoadedFile() == source,
+                        "the previous session's browser loaded a different mix");
         } });
         // Something else takes the name while the question is up: a link to the
         // loaded mix, or another file where this account can make no link.
@@ -220,15 +247,26 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
         } });
         exportAs (*again);
         again->push_back ({ 400, [answer] { answer ("Replace"); } });
-        runSteps (ctx, again, [&host, &ctx, output]
+        again->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Close"); },
+                            "the export after Replace did not finish", {}, 20000 });
+        again->push_back ({ 300, [&ctx, output]
         {
-            ctx.waitUntil ([&host] { return host.clickModalButton ("Close"); }, 20000, [&host, &ctx, output]
+            auto reader = dusk::audio::FileReader::open (output);
+            ctx.expect (reader != nullptr && reader->info().numFrames > 0, "Replace did not export over the file");
+        }, [&host] { return host.modalStackEmpty() && host.hostedRenderCount() == 0; },
+           "Close left the export dialog or its render registered", {}, 3000 });
+        exportAs (*again);
+        again->push_back ({ 400, [answer] { answer ("Replace"); } });
+        runSteps (ctx, again, [&host, &ctx, song]
+        {
+            ctx.waitUntil ([&host] { return ! host.modalButtonPoint ("Close").empty(); }, 20000, [&host, &ctx, song]
             {
-                auto reader = dusk::audio::FileReader::open (output);
-                ctx.expect (reader != nullptr && reader->info().numFrames > 0, "Replace did not export over the file");
+                ctx.expect (host.openSession (song), "no session opened over the finished export");
+                host.switchToStage (GuiHost::Stage::Mixing);
+                ctx.expect (host.stageViewMatches (GuiHost::Stage::Mixing), "the previous export blocked a stage switch");
                 ctx.waitUntil ([&host] { return host.modalStackEmpty() && host.hostedRenderCount() == 0; },
                                3000, [&ctx] { ctx.complete (ctx.verdict()); },
-                               "Close left the export dialog or its render registered");
+                               "the session switch left the export dialog or its render registered");
             }, "the export after Replace did not finish");
         });
     };
@@ -746,7 +784,7 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
     // checked. The second has one second plus the tail, which a fast machine
     // renders before any check can catch it running, so that one is judged by
     // the file it leaves for the player instead.
-    const auto openStemsPrompt = [&host, &ctx, base] (std::vector<Step>& into)
+    const auto openStemsPrompt = [&host, &ctx, base, folder] (std::vector<Step>& into, bool switchSession = false)
     {
         into.push_back ({ 200, [&host, &ctx]
         {
@@ -755,11 +793,13 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
         } });
         into.push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Bounce stems..."); },
                           "the File menu has no Bounce stems...", {}, kSettleBoundMs });
-        into.push_back ({ 700, [&host, &ctx, base]
+        into.push_back ({ 700, [&host, &ctx, base, folder, switchSession]
         {
             if (! ctx.expect (host.focusFileName(), "Bounce stems... showed '" + host.modalText() + "', not its browser"))
                 return;
             typeReplacing (host, base.string());
+            if (switchSession)
+                ctx.expect (host.openSession (folder / "session.json"), "no session opened while naming the stems");
             ctx.expect (host.clickModalButton ("Save"), "the stems browser has no Save button");
         } });
     };
@@ -817,6 +857,13 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
         return std::any_of (text.begin(), text.end(), [&file] (const std::string& line)
         { return line.find (file.filename().string()) != std::string::npos; });
     };
+    openStemsPrompt (*steps, true);
+    steps->push_back ({ 500, [&host, &ctx, stem, stemBytes]
+    {
+        if (! ctx.expect (host.modalStackEmpty(), "the previous session's browser started a stem bounce"))
+            host.clickModalButton ("Cancel");
+        ctx.expect (fileBytes (stem) == stemBytes, "the previous session's browser wrote a stem");
+    } });
     openStemsPrompt (*steps);
     steps->push_back ({ 500, [&host, &ctx, &session, asksAbout, stem, unlisted]
     {
@@ -1677,13 +1724,15 @@ std::optional<ScenarioResult> runBounceReplaceConfirm (GuiHost& host, ScenarioCo
 
     const auto bounceAsMix = [&host, &ctx]
     { ctx.expect (host.pressPeerKey (commandChord ('b'), 'b'), "the window did not handle Cmd+B"); };
-    const auto name = [&host, &ctx] (const std::string& how)
+    const auto name = [&host, &ctx, folder] (const std::string& how, bool switchSession = false)
     {
         if (! ctx.expect (host.modalText().rfind ("Bounce master mix", 0) == 0,
                           how + ": Cmd+B showed '" + host.modalText() + "' rather than the bounce browser")
             || ! ctx.expect (host.focusFileName(), how + ": the bounce browser has no name field"))
             return;
         typeReplacing (host, "Mix");
+        if (switchSession)
+            ctx.expect (host.openSession (folder / "session.json"), "no session opened while naming the bounce");
         ctx.expect (host.clickModalButton ("Save"), how + ": the bounce browser has no Save button");
     };
     const auto answer = [&host, &ctx] (const std::string& how, const std::string& button)
@@ -1695,6 +1744,14 @@ std::optional<ScenarioResult> runBounceReplaceConfirm (GuiHost& host, ScenarioCo
     };
 
     auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 300, bounceAsMix });
+    steps->push_back ({ 700, [name] { name ("Session switch", true); } });
+    steps->push_back ({ 500, [&host, &ctx, existing, before]
+    {
+        if (! ctx.expect (host.modalStackEmpty(), "the previous session's browser started a bounce"))
+            host.clickModalButton ("Cancel");
+        ctx.expect (fileBytes (existing) == before, "the previous session's browser wrote Mix.wav");
+    } });
     steps->push_back ({ 300, bounceAsMix });
     steps->push_back ({ 700, [name] { name ("Cancel"); } });
     steps->push_back ({ 500, [answer] { answer ("Cancel", "Cancel"); } });

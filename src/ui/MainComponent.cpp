@@ -5570,8 +5570,9 @@ void MainComponent::openBounceDialog()
         /*mode*/                   filebrowser::Mode::Save,
         /*selectDirectories*/      false,
     },
-    [this] (juce::File out)
+    [this, asked = std::weak_ptr<char> (loadedSession)] (juce::File out)
     {
+        if (asked.expired()) return;
         if (out == juce::File()) return;  // user cancelled
         auto outFile = out;
        #if DUSKSTUDIO_HAS_LAME
@@ -5657,8 +5658,9 @@ void MainComponent::openBounceStemsDialog()
         /*mode*/                   filebrowser::Mode::Save,
         /*selectDirectories*/      false,
     },
-    [this] (juce::File out)
+    [this, asked = std::weak_ptr<char> (loadedSession)] (juce::File out)
     {
+        if (asked.expired()) return;
         if (out == juce::File()) return;
         auto outFile = out;
         if (! outFile.hasFileExtension ("wav"))

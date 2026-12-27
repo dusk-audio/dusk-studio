@@ -110,6 +110,7 @@ MasteringView::~MasteringView()
 {
     stopTimer();
     alive.reset();
+    loadedSession.reset();
     dropPageInput();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     // The windows reach back into this view through their callbacks and views, so they
@@ -384,9 +385,16 @@ void MasteringView::openPage (const MasteringShell::Placement& placement)
         state.waveform = waveformSnapshot;
         return state;
     };
-    services.load = [this] { later ([this] { doLoadPrompt(); }); };
-    services.loadLatest = [this] { later ([this] { doLoadLatestMixdown(); }); };
-    services.exportMaster = [this] (float x, float y) { later ([this, x, y] { doExport (x, y); }); };
+    const auto afterClick = [this] (std::function<void()> action)
+    {
+        dusk::callAsync ([guard = std::weak_ptr<char> (loadedSession), action = std::move (action)]
+        {
+            if (! guard.expired()) action();
+        });
+    };
+    services.load = [this, afterClick] { afterClick ([this] { doLoadPrompt(); }); };
+    services.loadLatest = [this, afterClick] { afterClick ([this] { doLoadLatestMixdown(); }); };
+    services.exportMaster = [this, afterClick] (float x, float y) { afterClick ([this, x, y] { doExport (x, y); }); };
     services.rewind = [this] { if (! engine.isRenderClaimed()) engine.getMasteringPlayer().setPlayhead (0); };
     services.play = [this] { if (! engine.isRenderClaimed()) engine.getMasteringPlayer().play(); };
     services.stop = [this] { if (! engine.isRenderClaimed()) engine.getMasteringPlayer().stop(); };
@@ -551,6 +559,8 @@ void MasteringView::sessionReplaced()
     compPresetChoice = 0;
     loadedSession = std::make_shared<char>();
    #if DUSKSTUDIO_HAS_NATIVE_UI
+    // A session may open on another stage, out of reach of the export's Close button.
+    if (exportPanel && ! exportPanel->hasUnfinishedRender()) exportPanel.reset();
     for (auto& module : modules)
         if (module->window != nullptr)
             module->window->sessionReplaced();
@@ -1087,7 +1097,7 @@ void MasteringView::doLoadPrompt()
         startDir = sessionDir;
 
     filebrowser::choose ({ "Load mix to master", startDir, "*.wav;*.aiff;*.flac", filebrowser::Mode::Open, false },
-                         [this, guard = std::weak_ptr<char> (alive)] (const std::filesystem::path& chosen)
+                         [this, guard = std::weak_ptr<char> (loadedSession)] (const std::filesystem::path& chosen)
                          {
                              if (! guard.expired() && ! chosen.empty()) loadFile (chosen);
                          });
@@ -1125,7 +1135,7 @@ void MasteringView::doExport (float x, float y)
     menu.addHeader ("Export master as");
     const auto item = [this, &menu] (int preset, const char* text)
     {
-        menu.addItem (preset, text, true, false, [this, preset, guard = std::weak_ptr<char> (alive)]
+        menu.addItem (preset, text, true, false, [this, preset, guard = std::weak_ptr<char> (loadedSession)]
         {
             if (! guard.expired()) openExportBrowser (preset);
         });
@@ -1227,7 +1237,7 @@ void MasteringView::openExportBrowser (int preset)
 
     filebrowser::choose ({ "Export master", dir / ("master." + extension), "*." + extension,
                            filebrowser::Mode::Save, false },
-        [this, preset, extension, guard = std::weak_ptr<char> (alive)] (const std::filesystem::path& out)
+        [this, preset, extension, guard = std::weak_ptr<char> (loadedSession)] (const std::filesystem::path& out)
         {
             if (guard.expired() || out.empty()) return;
             auto target = out;
@@ -1243,9 +1253,9 @@ void MasteringView::openExportBrowser (int preset)
                 return;
             }
 
-            auto launch = [this, preset, destination, asked = std::weak_ptr<char> (loadedSession)]
+            auto launch = [this, preset, destination, guard]
             {
-                if (! asked.expired()) beginExport (destination, preset);
+                if (! guard.expired()) beginExport (destination, preset);
             };
             if (! destination.replaces)
             {
