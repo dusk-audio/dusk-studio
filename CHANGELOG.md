@@ -398,7 +398,8 @@ canonical source.
 - **An LV2 editor could show a preset that was never heard.** Picking one in
   the plug-in's own editor, DuskVerb 2's for one, sent a message too long for
   Dusk Studio to pass on. It arrives now and counts as an edit, and a save
-  right after it keeps it.
+  right after it keeps it. A long drag while the insert was bypassed or asleep
+  lost its last moves, and those arrive too.
 - **Clone Track could leave out the last plug-in edit.** One the plug-in had
   yet to take in, such as a change made while the insert was bypassed, was
   missing from the clone.

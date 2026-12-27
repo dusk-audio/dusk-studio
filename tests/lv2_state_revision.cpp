@@ -206,6 +206,10 @@ TEST_CASE ("Lv2Instance revisions follow persistent edits from the host, the UI 
         probe.process();
         CHECK (probe.revision() > changed);
         CHECK_THAT (probe.gain(), WithinAbs (Probe::kAnnouncedGain, 1e-7));
+        probe.instance.setControlPortValueFromUi (Probe::kGainPort, 0.1f);
+        probe.send (probe.announce (Probe::MoveGainTwice));
+        probe.process();
+        CHECK_THAT (probe.gain(), WithinAbs (Probe::kSecondGain, 1e-7));
     }
 
     SECTION ("capture and reactivation keep the revision; a restore counts once")
@@ -296,12 +300,57 @@ TEST_CASE ("Lv2Instance flushes queued patch messages into the state Save captur
     }
 }
 
+// A bypassed or sleeping insert runs no blocks while its editor goes on sending,
+// far more than the ring between the threads holds.
+TEST_CASE ("LV2 edits that outrun the blocks reach the plug-in and the save",
+           "[lv2][instance][state][regression]")
+{
+    const bool played = GENERATE (false, true);
+    CAPTURE (played);
+    Lv2Probe probe;
+    probe.process();
+    probe.instance.drainPatchFeedback();
+    static constexpr int kMoves = 1000;
+    for (int i = 0; i <= kMoves; ++i)
+        probe.send (probe.patchSet (0.8f * (float) i / (float) kMoves));
+    float expected = 0.8f;
+    SECTION ("a long drag") {}
+    SECTION ("another kind of message behind it")
+    {
+        probe.send (probe.announce (Probe::ChangeLevel));
+        expected = Probe::kAnnouncedLevel;
+    }
+    SECTION ("a MIDI-bound control behind that")
+    {
+        probe.send (probe.announce (Probe::ChangeLevel));
+        probe.instance.setParamValue (probe.levelId, 0.3);
+        expected = 0.3f;
+    }
+    if (played)
+    {
+        // The engine's timer comes round between the blocks.
+        for (int block = 0; block < 4; ++block)
+        {
+            probe.process();
+            probe.instance.drainPatchFeedback();
+        }
+    }
+    else
+        REQUIRE (probe.instance.flushPendingWrites());
+    CHECK_THAT (probe.level(), WithinAbs (expected, 1e-7));
+    std::vector<std::uint8_t> saved;
+    REQUIRE (probe.instance.saveState (saved));
+    CHECK_THAT (restoredLevel (saved), WithinAbs (expected, 1e-7));
+}
+
 TEST_CASE ("LV2 editor presets reach the worker and survive an immediate save",
            "[lv2][instance][state][regression]")
 {
-    // DAF editors and the DPF ones it descends from send the same message under their own names.
+    // DAF editors and the DPF ones it descends from send the same message under
+    // their own names, or under one the plug-in has chosen.
     const auto [presetType, opening] = GENERATE (table<const char*, const char*> (
-        { { "urn:daf:KeyValueState", "__daf_ui_data__" }, { "urn:distrho:KeyValueState", "__dpf_ui_data__" } }));
+        { { "urn:daf:KeyValueState", "__daf_ui_data__" }, { "urn:distrho:KeyValueState", "__dpf_ui_data__" },
+          { Probe::kOwnStateUri, "__daf_ui_data__" } }));
     CAPTURE (presetType);
     Lv2Probe probe;
     probe.presetType = presetType;
@@ -321,6 +370,11 @@ TEST_CASE ("LV2 editor presets reach the worker and survive an immediate save",
     {
         REQUIRE (probe.instance.reactivate (96000.0, kFrames, probe.error));
         restarted = true;
+    }
+    SECTION ("save with one the worker takes two steps for")
+    {
+        probe.sendPreset ('4', 32, "staged");
+        expected = 0.4f;
     }
     SECTION ("a burst exceeds the control port and the worker ring")
     {

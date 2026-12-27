@@ -166,6 +166,24 @@ void Lv2Worker::finishQueuedWork()
     stop();
 }
 
+void Lv2Worker::flushForSave()
+{
+    if (iface == nullptr) return;
+    // Work that a reply asks for runs at once.
+    const HostCallScope hostCall (*this);
+    waitForQueuedWork (nullptr);
+    deliverResponses();
+    std::uint64_t others = 0;
+    {
+        const std::lock_guard<std::mutex> lock (otherLock);
+        others = othersQueued;
+    }
+    while (threadRunning.load (std::memory_order_acquire)
+           && othersDone.load (std::memory_order_acquire) < others)
+        workDone.wait (kOfflineWaitMs);
+    deliverResponses();
+}
+
 void Lv2Worker::stop() noexcept
 {
     joinThread();
@@ -173,9 +191,11 @@ void Lv2Worker::stop() noexcept
     responses.reset();
     requestsQueued = 0;
     requestsDone.store (0, std::memory_order_relaxed);
+    othersDone.store (0, std::memory_order_relaxed);
     const std::lock_guard<std::mutex> lock (otherLock);
     otherRequests.clear();
     otherBytes = 0;
+    othersQueued = 0;
 }
 
 void Lv2Worker::detach() noexcept
@@ -235,6 +255,7 @@ LV2_Worker_Status Lv2Worker::queueFromOtherThread (uint32_t size, const void* da
         const auto* bytes = static_cast<const uint8_t*> (data);
         otherRequests.emplace_back (bytes, bytes + size);
         otherBytes += size;
+        ++othersQueued;
     }
     wake.signal();
     return LV2_WORKER_SUCCESS;
@@ -368,6 +389,7 @@ void Lv2Worker::threadMain()
             if (! stopRequested.load (std::memory_order_acquire) && popOtherRequest (other))
             {
                 callWork (&Lv2Worker::respondFromThread, this, (uint32_t) other.size(), other.data());
+                othersDone.fetch_add (1, std::memory_order_release);
                 any = true;
             }
             worked = worked || any;

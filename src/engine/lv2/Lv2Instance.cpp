@@ -7,6 +7,7 @@
 #include "../hosting/MidiFit.h"
 #include "../../foundation/Fs.h"
 #include "../../foundation/SpscIndexFifo.h"
+#include "../../foundation/Text.h"
 
 #include <lilv/lilv.h>
 #include <lv2/core/lv2.h>
@@ -31,6 +32,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -206,11 +208,8 @@ struct Lv2Instance::Impl
         uridPatchCopy     = mapUri (this, LV2_PATCH__Copy);
         uridPatchMove     = mapUri (this, LV2_PATCH__Move);
         uridStateChanged  = mapUri (this, LV2_STATE__StateChanged);
-        uridDafState      = mapUri (this, "urn:daf:KeyValueState");
-        uridDpfState      = mapUri (this, "urn:distrho:KeyValueState");
         uridPatchBody     = mapUri (this, LV2_PATCH__body);
         uridSequence      = mapUri (this, LV2_ATOM__Sequence);
-        uridFloatType     = mapUri (this, LV2_ATOM__Float);
         uridUridType      = mapUri (this, LV2_ATOM__URID);
         uridTimePosition = mapUri (this, LV2_TIME__Position);
         uridTimeFrame = mapUri (this, LV2_TIME__frame);
@@ -227,10 +226,9 @@ struct Lv2Instance::Impl
     LV2_URID uridFloat = 0, uridDouble = 0, uridInt = 0, uridLong = 0;
     LV2_URID uridObject = 0, uridPatchGet = 0, uridPatchSet = 0, uridPatchProperty = 0,
              uridPatchValue = 0, uridEventTransfer = 0, uridMidiEvent = 0,
-             uridPatchPut = 0, uridPatchBody = 0, uridSequence = 0, uridFloatType = 0,
-             uridUridType = 0;
+             uridPatchPut = 0, uridPatchBody = 0, uridSequence = 0, uridUridType = 0;
     LV2_URID uridPatchPatch = 0, uridPatchDelete = 0, uridPatchCopy = 0, uridPatchMove = 0,
-             uridStateChanged = 0, uridDafState = 0, uridDpfState = 0;
+             uridStateChanged = 0;
     LV2_URID uridTimePosition = 0, uridTimeFrame = 0, uridTimeSpeed = 0,
              uridTimeBeat = 0, uridTimeBar = 0, uridTimeBarBeat = 0,
              uridTimeBeatUnit = 0, uridTimeBeatsPerBar = 0, uridTimeBeatsPerMinute = 0,
@@ -437,6 +435,13 @@ struct Lv2Instance::Impl
     // of the plug-in round off, so nobody has edited anything.
     bool answeringRestore = false;
 
+    // What the plug-in itself last asked each input for, and after which reading of
+    // the queued writes, 0 for never. The audio thread, or the message thread with
+    // no block in flight.
+    struct OwnRequest { std::uint64_t reading = 0; float value = 0.0f; };
+    std::vector<OwnRequest> ownRequests;
+    std::uint64_t writeReadings = 1;   // applyQueuedPortWrites, before every run
+
     static ControlChangeRequest::Status requestControlChange (void* handle, uint32_t port, float value) noexcept
     {
         auto& self = *static_cast<Impl*> (handle);
@@ -445,10 +450,13 @@ struct Lv2Instance::Impl
         double requested = value;
         if (! self.normalizeRestoredControlValue (port, requested))
             return ControlChangeRequest::declined;
-        // Decline a request for an input the user moved during this run.
-        float current = self.portValues[port];
+        // Decline a request for an input the user moved during this run, but not one
+        // for an input the plug-in has moved in it already.
+        auto& own = self.ownRequests[port];
+        float current = own.reading == self.writeReadings ? own.value : self.portValues[port];
         if (! self.controlTargets[port].compare_exchange_strong (current, (float) requested))
             return ControlChangeRequest::declined;
+        own = { self.writeReadings, (float) requested };
         if (! sameValue (current, (float) requested))
         {
             self.controlsPending.store (true, std::memory_order_release);
@@ -480,27 +488,120 @@ struct Lv2Instance::Impl
 
     // Only the message thread grows or reuses a slot's storage. The audio
     // thread leaves an event at the front until it fits, in submission order.
-    struct QueuedAtom { std::vector<uint8_t> data; bool changesState = false; };
+    struct QueuedAtom
+    {
+        std::vector<uint8_t> data;
+        bool changesState = false, isPreset = false;
+        // The property a message gives a float, and where in it that value is.
+        LV2_URID property = 0;
+        std::ptrdiff_t valueAt = 0;
+
+        size_t size() const noexcept { return sizeof (QueuedAtom) + data.size(); }
+    };
     std::array<QueuedAtom, 256> atoms;
     dusk::SpscIndexFifo atomRing { (int) atoms.size() };
     bool presetDelivered = false;
 
+    // Message thread: what the ring has no room for. An editor goes on sending while
+    // its insert is bypassed or asleep and runs no blocks. The limit keeps one that
+    // sends all by itself from filling the memory.
+    static constexpr size_t kMostWaitingBytes = 1u << 24;
+    std::deque<QueuedAtom> waitingAtoms;
+    size_t waitingBytes = 0;
+
+    bool hasQueuedAtoms() const noexcept { return atomRing.getNumReady() != 0 || ! waitingAtoms.empty(); }
+
+    void moveWaitingAtoms() noexcept
+    {
+        while (! waitingAtoms.empty())
+        {
+            int at, count, second, rest;
+            atomRing.prepareToWrite (1, at, count, second, rest);
+            if (count == 0) return;
+            waitingBytes -= waitingAtoms.front().size();
+            atoms[(size_t) at] = std::move (waitingAtoms.front());
+            waitingAtoms.pop_front();
+            atomRing.finishedWrite (1);
+        }
+    }
+
     // How the editor of a DAF or DPF plug-in sends a state, a whole preset for one:
-    // the key and the value, each with its terminator.
-    bool isKeyValueState (LV2_URID type) const noexcept { return type == uridDafState || type == uridDpfState; }
+    // the key and the value, each with its terminator. What comes before the type's
+    // name is the plug-in's to choose. Message thread.
+    bool isKeyValueState (LV2_URID type)
+    {
+        const char* uri = urids.unmap (type);
+        return uri != nullptr && dusk::text::endsWith (uri, "KeyValueState");
+    }
+
+    struct PatchSet { LV2_URID property = 0; const float* value = nullptr; };
+
+    // The property a message sets, 0 when it is not a patch:Set, and the value it
+    // gives it if that is a float.
+    PatchSet readPatchSet (const LV2_Atom* atom) const noexcept
+    {
+        PatchSet set;
+        if (atom->type != uridObject || atom->size < sizeof (LV2_Atom_Object_Body)) return set;
+        const auto* object = reinterpret_cast<const LV2_Atom_Object*> (atom);
+        if (object->body.otype != uridPatchSet) return set;
+        const LV2_Atom* property = nullptr;
+        const LV2_Atom* value = nullptr;
+        lv2_atom_object_get (object, uridPatchProperty, &property, uridPatchValue, &value, 0);
+        if (property == nullptr || property->type != uridUridType) return set;
+        set.property = reinterpret_cast<const LV2_Atom_URID*> (property)->body;
+        if (value != nullptr && value->type == uridFloat)
+            set.value = &reinterpret_cast<const LV2_Atom_Float*> (value)->body;
+        return set;
+    }
+
+    // A knob moved on and on takes one place among the waiting messages: its newest
+    // value replaces the one before, unless something other than a value came between.
+    void replaceEarlierValue() noexcept
+    {
+        auto& newest = waitingAtoms.back();
+        if (newest.property == 0) return;
+        const auto at = newest.valueAt, rest = at + (std::ptrdiff_t) sizeof (float);
+        const auto replaces = [&] (const QueuedAtom& earlier)
+        {
+            return earlier.property == newest.property && earlier.valueAt == at
+                && earlier.data.size() == newest.data.size()
+                && std::equal (newest.data.begin(), newest.data.begin() + at, earlier.data.begin())
+                && std::equal (newest.data.begin() + rest, newest.data.end(), earlier.data.begin() + rest);
+        };
+        for (auto i = waitingAtoms.size() - 1; i-- > 0 && waitingAtoms[i].property != 0;)
+        {
+            if (! replaces (waitingAtoms[i])) continue;
+            newest.changesState = newest.changesState || waitingAtoms[i].changesState;
+            waitingBytes -= waitingAtoms[i].size();
+            waitingAtoms.erase (waitingAtoms.begin() + (std::ptrdiff_t) i);
+            return;
+        }
+    }
 
     bool queueAtom (const void* data, uint32_t size, bool changesState) noexcept
     {
-        if (size == 0 || size > Lv2Worker::kRingBytes - sizeof (uint32_t)) return false;
-        int at, count, second, rest;
-        atomRing.prepareToWrite (1, at, count, second, rest);
-        if (count == 0) return false;
-        auto& slot = atoms[(size_t) at];
+        if (size == 0 || size > Lv2Worker::kRingBytes - sizeof (uint32_t)
+            || waitingBytes >= kMostWaitingBytes)
+            return false;
         const auto* bytes = static_cast<const uint8_t*> (data);
-        try { slot.data.assign (bytes, bytes + size); }
+        const auto* atom = static_cast<const LV2_Atom*> (data);
+        QueuedAtom message;
+        message.changesState = changesState;
+        message.isPreset = changesState && isKeyValueState (atom->type);
+        if (const auto set = readPatchSet (atom); set.value != nullptr)
+        {
+            message.property = set.property;
+            message.valueAt = reinterpret_cast<const uint8_t*> (set.value) - bytes;
+        }
+        try
+        {
+            message.data.assign (bytes, bytes + size);
+            waitingAtoms.push_back (std::move (message));
+        }
         catch (const std::bad_alloc&) { return false; }
-        slot.changesState = changesState;
-        atomRing.finishedWrite (1);
+        waitingBytes += waitingAtoms.back().size();
+        replaceEarlierValue();
+        moveWaitingAtoms();
         return true;
     }
 
@@ -647,7 +748,6 @@ struct Lv2Instance::Impl
     PatchFeedbackRing patchOutRing;
     std::unordered_set<LV2_URID> patchPropertyUrids;
     std::atomic<uint32_t> patchFeedbackOverflows { 0 };
-    std::atomic<uint32_t> patchGetQueueFailures { 0 };
     std::atomic<bool> patchRefreshPending { false };
     std::atomic<bool> changeFeedbackDropped { false };
 
@@ -669,19 +769,8 @@ struct Lv2Instance::Impl
     // Audio thread. Queue one patch:Set / patch:Put object's float properties.
     void queuePatchObject (const LV2_Atom_Object* obj, bool answersRequest) noexcept
     {
-        if (obj->body.otype == uridPatchSet)
-        {
-            const LV2_Atom* propAtom = nullptr;
-            const LV2_Atom* valAtom  = nullptr;
-            lv2_atom_object_get (obj, uridPatchProperty, &propAtom,
-                                      uridPatchValue,    &valAtom, 0);
-            if (propAtom != nullptr && propAtom->type == uridUridType
-                && valAtom != nullptr && valAtom->type == uridFloatType)
-                queuePatchFeedback (
-                    reinterpret_cast<const LV2_Atom_URID*> (propAtom)->body,
-                    reinterpret_cast<const LV2_Atom_Float*> (valAtom)->body,
-                    answersRequest);
-        }
+        if (const auto set = readPatchSet (&obj->atom); set.value != nullptr)
+            queuePatchFeedback (set.property, *set.value, answersRequest);
         else if (obj->body.otype == uridPatchPut)
         {
             const LV2_Atom* bodyAtom = nullptr;
@@ -689,7 +778,7 @@ struct Lv2Instance::Impl
             if (bodyAtom == nullptr || bodyAtom->type != uridObject) return;
             const auto* body = reinterpret_cast<const LV2_Atom_Object*> (bodyAtom);
             LV2_ATOM_OBJECT_FOREACH (body, p)
-                if (p->value.type == uridFloatType)
+                if (p->value.type == uridFloat)
                     queuePatchFeedback (
                         p->key,
                         reinterpret_cast<const LV2_Atom_Float*> (&p->value)->body,
@@ -702,6 +791,7 @@ struct Lv2Instance::Impl
 
     void applyQueuedPortWrites() noexcept
     {
+        ++writeReadings;
         if (! controlsPending.exchange (false, std::memory_order_acquire)) return;
         for (const auto idx : controlPorts)
             if (inputControlPorts[idx])
@@ -760,8 +850,7 @@ struct Lv2Instance::Impl
                                                               atom->size, limit))
                 break;
             workerRoom -= request;
-            if (isKeyValueState (atom->type) && blob.changesState)
-                presetDelivered = true;
+            presetDelivered = presetDelivered || blob.isPreset;
             delivered.changesState = delivered.changesState || blob.changesState;
             delivered.requestsValues = delivered.requestsValues
                 || (atom->type == uridObject
@@ -1164,7 +1253,6 @@ bool Lv2Instance::create (const Lv2Bundle& bundle, const std::string& uri, std::
     impl->patchOutRing.configure (patchPropertyCount == 0
         ? 0 : std::max (Impl::kPatchFeedbackBurst, patchPropertyCount * 2));
     impl->patchFeedbackOverflows.store (0, std::memory_order_relaxed);
-    impl->patchGetQueueFailures.store (0, std::memory_order_relaxed);
     impl->patchRefreshPending.store (false, std::memory_order_relaxed);
     impl->changeFeedbackDropped.store (false, std::memory_order_relaxed);
 
@@ -1271,6 +1359,7 @@ bool Lv2Instance::activate (double sampleRate, int maxBlockFrames, std::string& 
     if (firstActivation)
         impl->controlTargets = std::vector<std::atomic<float>> (numPorts);
     impl->portValues.assign ((size_t) numPorts, 0.0f);
+    impl->ownRequests.assign ((size_t) numPorts, {});
     lilv_plugin_get_port_ranges_float (impl->plugin, nullptr, nullptr, impl->portValues.data());
     for (uint32_t idx : impl->controlPorts)
     {
@@ -1885,6 +1974,7 @@ void Lv2Instance::setParamValue (uint32_t paramId, double value) noexcept
 
 void Lv2Instance::drainPatchFeedback()
 {
+    impl->moveWaitingAtoms();
     bool changed = false;
     impl->patchOutRing.drain ([this, &changed] (const Impl::PatchFeedback& f)
     {
@@ -1902,16 +1992,10 @@ void Lv2Instance::drainPatchFeedback()
 
     const auto overflows = impl->patchFeedbackOverflows.exchange (
         0, std::memory_order_acq_rel);
-    const auto requestFailures = impl->patchGetQueueFailures.exchange (
-        0, std::memory_order_acq_rel);
     if (overflows != 0)
         std::fprintf (stderr,
                       "[lv2] patch feedback overflow dropped %u value(s); requesting a full refresh\n",
                       overflows);
-    if (requestFailures != 0)
-        std::fprintf (stderr,
-                      "[lv2] patch feedback refresh queue was full %u time(s); retrying\n",
-                      requestFailures);
 
     if (impl->patchRefreshPending.exchange (false, std::memory_order_acq_rel))
         requestPatchParameterValuesForUi();
@@ -1969,10 +2053,7 @@ void Lv2Instance::requestPatchParameterValuesForUi() noexcept
     alignas (8) uint8_t data[128] {};
     const auto size = impl->forgePatchGet (data, sizeof (data));
     if (size != 0 && ! impl->queueAtom (data, size, false))
-    {
-        impl->patchGetQueueFailures.fetch_add (1, std::memory_order_relaxed);
         impl->patchRefreshPending.store (true, std::memory_order_release);
-    }
 }
 
 void Lv2Instance::forwardUiAtomEvent (const void* atomData, uint32_t sizeBytes) noexcept
@@ -1996,30 +2077,21 @@ void Lv2Instance::forwardUiAtomEvent (const void* atomData, uint32_t sizeBytes) 
         if (sizeBytes < sizeof (LV2_Atom_Object)) return;
         const auto* obj = reinterpret_cast<const LV2_Atom_Object*> (atom);
         changesState = impl->isPatchEdit (obj->body.otype);
-        if (obj->body.otype == impl->uridPatchSet)
+        if (const auto set = impl->readPatchSet (atom); set.property != 0)
         {
-            const LV2_Atom* propAtom = nullptr;
-            const LV2_Atom* valAtom  = nullptr;
-            lv2_atom_object_get (obj, impl->uridPatchProperty, &propAtom,
-                                      impl->uridPatchValue,    &valAtom, 0);
-            if (propAtom != nullptr && propAtom->type == impl->uridUridType)
+            const int idx = impl->paramIndexForId (Impl::kPatchIdFlag | set.property);
+            if (idx >= 0)
+                impl->lastTouchedParam.store ((int64_t) idx, std::memory_order_relaxed);
+            if (set.value != nullptr)
             {
-                const LV2_URID prop = reinterpret_cast<const LV2_Atom_URID*> (propAtom)->body;
-                const int idx = impl->paramIndexForId (Impl::kPatchIdFlag | prop);
-                if (idx >= 0)
-                    impl->lastTouchedParam.store ((int64_t) idx, std::memory_order_relaxed);
-                if (valAtom != nullptr && valAtom->type == impl->uridFloat)
-                {
-                    const float value = reinterpret_cast<const LV2_Atom_Float*> (valAtom)->body;
-                    const auto known = impl->patchShadow.find (prop);
-                    changesState = known == impl->patchShadow.end() || ! sameValue (known->second, value);
-                    impl->patchShadow[prop] = value;
-                }
-                else
-                {
-                    // A file the user picks comes as its path.
-                    impl->dropFilesThatAreBack();
-                }
+                const auto known = impl->patchShadow.find (set.property);
+                changesState = known == impl->patchShadow.end() || ! sameValue (known->second, *set.value);
+                impl->patchShadow[set.property] = *set.value;
+            }
+            else
+            {
+                // A file the user picks comes as its path.
+                impl->dropFilesThatAreBack();
             }
         }
     }
@@ -2040,11 +2112,12 @@ bool Lv2Instance::flushPendingWrites()
     auto& d = *impl;
     // An inactive instance retains its queued editor messages for activation.
     if (d.instance == nullptr || ! d.active)
-        return d.atomRing.getNumReady() == 0;
+        return ! d.hasQueuedAtoms();
     d.applyQueuedPortWrites();
     d.worker.flushForSave();
-    while ((d.atomRing.getNumReady() != 0 || d.presetDelivered) && ! d.atomInPorts.empty())
+    while ((d.hasQueuedAtoms() || d.presetDelivered) && ! d.atomInPorts.empty())
     {
+        d.moveWaitingAtoms();
         // The plug-in moves the controls of a preset on the run after its worker finishes.
         d.presetDelivered = false;
         // LV2 core allows run (0): the plug-in only updates its control outputs
@@ -2061,6 +2134,7 @@ bool Lv2Instance::flushPendingWrites()
         d.readyAtomOutputs();
         d.runInstance (0);
         d.worker.finishRun (true);
+        d.worker.flushForSave();
         d.applyQueuedPortWrites();
         if (d.collectPluginMessages (delivered.requestsValues) || delivered.changesState)
             d.markStateChanged();

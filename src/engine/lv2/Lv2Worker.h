@@ -142,14 +142,10 @@ public:
     // size. Budget against what earlier blocks have left in the request ring.
     uint32_t requestSpace() const noexcept { return iface != nullptr ? requests.writableBytes() : kRingBytes; }
 
-    // Message thread, audio fenced. A live block may already have handed
-    // the edit to the worker when Save begins.
-    void flushForSave() noexcept
-    {
-        if (iface == nullptr) return;
-        waitForQueuedWork (nullptr);
-        deliverResponses();
-    }
+    // Message thread, audio fenced. A live block, or the plug-in's editor, may
+    // already have handed the edit to the worker when Save begins. Returns with
+    // everything queued before the call done, and what the replies asked for.
+    void flushForSave();
 
     // Message thread, audio fenced: join the thread and drop every pending
     // request and reply. HostCallScope schedule_work keeps working, so the
@@ -214,9 +210,11 @@ private:
     std::uint64_t              requestsQueued = 0;   // ring producer
     std::atomic<std::uint64_t> requestsDone { 0 };   // ring consumer
 
-    std::mutex                        otherLock;      // never taken on the audio thread
-    std::deque<std::vector<uint8_t>>  otherRequests;  // otherLock
-    std::size_t                       otherBytes = 0; // otherLock
+    std::mutex                        otherLock;       // never taken on the audio thread
+    std::deque<std::vector<uint8_t>>  otherRequests;   // otherLock
+    std::size_t                       otherBytes = 0;  // otherLock
+    std::uint64_t                     othersQueued = 0; // otherLock
+    std::atomic<std::uint64_t>        othersDone { 0 }; // worker thread
 
     std::mutex            workMutex;   // never taken on the audio thread
     std::atomic<bool>     stopRequested { false };

@@ -38,7 +38,7 @@ struct Instance
     const LV2_Worker_Schedule* worker = nullptr;
     const ControlChangeRequest* controls = nullptr;
     bool presetReady = false, restored = false;
-    LV2_URID dafState = 0, dpfState = 0;
+    LV2_URID dafState = 0, dpfState = 0, ownState = 0;
     const float* inL = nullptr;
     const float* inR = nullptr;
     float* outL = nullptr;
@@ -66,6 +66,7 @@ LV2_Handle instantiate (const LV2_Descriptor*, double, const char*,
     self->controls = feature<ControlChangeRequest> (features, ControlChangeRequest::kUri);
     self->dafState = urid ("urn:daf:KeyValueState");
     self->dpfState = urid ("urn:distrho:KeyValueState");
+    self->ownState = urid (Probe::kOwnStateUri);
     self->atomFloat = urid (LV2_ATOM__Float);
     self->atomInt = urid (LV2_ATOM__Int);
     self->atomObject = urid (LV2_ATOM__Object);
@@ -171,6 +172,10 @@ void handle (Instance& self, const LV2_Atom_Object& object, LV2_Atom_Forge& forg
             case Probe::MoveGain:
                 requestGain (self, Probe::kAnnouncedGain);
                 break;
+            case Probe::MoveGainTwice:
+                requestGain (self, Probe::kAnnouncedGain);
+                requestGain (self, Probe::kSecondGain);
+                break;
             default:
                 break;
         }
@@ -212,7 +217,8 @@ void run (LV2_Handle instance, uint32_t frames)
         {
             if (event->body.type == self.atomObject)
                 handle (self, *reinterpret_cast<const LV2_Atom_Object*> (&event->body), forge);
-            else if ((event->body.type == self.dafState || event->body.type == self.dpfState) && self.worker != nullptr)
+            else if ((event->body.type == self.dafState || event->body.type == self.dpfState
+                      || event->body.type == self.ownState) && self.worker != nullptr)
                 self.worker->schedule_work (self.worker->handle, event->body.size, event + 1);
         }
     }
@@ -246,22 +252,31 @@ LV2_State_Status restore (LV2_Handle instance, LV2_State_Retrieve_Function retri
 const LV2_State_Interface stateInterface { &save, &restore };
 
 // A preset is one key/value message. Its final digit sets the level, so a
-// truncated write or a capture before the worker replies cannot pass.
+// truncated write or a capture before the worker replies cannot pass. One under
+// the key "staged" takes a second job, which the reply to the first asks for.
 LV2_Worker_Status work (LV2_Handle, LV2_Worker_Respond_Function respond, LV2_Worker_Respond_Handle handle,
                         uint32_t size, const void* data)
 {
     const auto* bytes = static_cast<const char*> (data);
-    if (size < sizeof ("parameters") + 2 || std::memcmp (bytes, "parameters", sizeof ("parameters")) != 0
-        || bytes[size - 1] != 0)
+    const auto isFor = [&] (const char* key)
+    {
+        const auto length = std::strlen (key) + 1;
+        return size > length + 1 && std::memcmp (bytes, key, length) == 0 && bytes[size - 1] == 0;
+    };
+    if (isFor ("staged"))
+        return respond (handle, 1, bytes + size - 2);
+    if (size != 1 && ! isFor ("parameters"))
         return LV2_WORKER_ERR_UNKNOWN;
-    const float level = (float) (bytes[size - 2] - '0') / 10.0f;
+    const float level = (float) (bytes[size == 1 ? 0 : size - 2] - '0') / 10.0f;
     return respond (handle, sizeof (level), &level);
 }
 
 LV2_Worker_Status response (LV2_Handle instance, uint32_t size, const void* data)
 {
-    if (size != sizeof (float)) return LV2_WORKER_ERR_UNKNOWN;
     auto& self = *static_cast<Instance*> (instance);
+    if (size == 1)
+        return self.worker->schedule_work (self.worker->handle, size, data);
+    if (size != sizeof (float)) return LV2_WORKER_ERR_UNKNOWN;
     std::memcpy (&self.levelValue, data, size);
     self.presetReady = true;
     return LV2_WORKER_SUCCESS;

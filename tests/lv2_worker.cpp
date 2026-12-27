@@ -55,14 +55,17 @@ LV2_Worker_Status schedule (duskstudio::lv2::Lv2Worker& worker, const void* data
 
 // A plugin stand-in: work() replies with what it was sent, with a burst of
 // replies for kBurst, and with nothing for a request starting with kSilent; it
-// can be held inside work() until the test lets it go.
+// can be held inside work() until the test lets it go. The reply to kFollow
+// schedules kFollowed.
 struct FakePlugin
 {
     static constexpr uint8_t kHold   = 0xAA;
     static constexpr uint8_t kBurst  = 0xBB;
     static constexpr uint8_t kSilent = 0xCC;
+    static constexpr uint8_t kFollow = 0xDD, kFollowed = 0xDE;
     static constexpr uint32_t kReplyBytes = 1024;
 
+    const LV2_Worker_Schedule* scheduler = nullptr;
     std::mutex lock;
     std::condition_variable changed;
     bool holding = false, released = false, holdReturned = false;
@@ -158,6 +161,8 @@ struct FakePlugin
         auto& self = *static_cast<FakePlugin*> (h);
         const auto* bytes = static_cast<const uint8_t*> (data);
         self.responses.emplace_back (bytes, bytes + size);
+        if (self.scheduler != nullptr && size == 1 && bytes[0] == kFollow)
+            return self.scheduler->schedule_work (self.scheduler->handle, 1, &kFollowed);
         return LV2_WORKER_SUCCESS;
     }
 
@@ -493,6 +498,46 @@ TEST_CASE ("LV2 worker stop waits for the work() in flight", "[lv2][worker]")
     CHECK (plugin.holdReturned);
     CHECK_FALSE (worker.isRunning());
     worker.detach();
+}
+
+TEST_CASE ("LV2 worker finishes queued work, and what comes of it, before a save", "[lv2][worker]")
+{
+    FakePlugin plugin;
+    duskstudio::lv2::Lv2Worker worker;
+    std::string error;
+    plugin.scheduler = static_cast<const LV2_Worker_Schedule*> (worker.scheduleFeature()->data);
+    REQUIRE (worker.attach (&plugin, &kFakeInterface, error));
+
+    std::vector<std::vector<uint8_t>> expected;
+    SECTION ("a reply from a live block that asks for more")
+    {
+        worker.beginRun();
+        REQUIRE (schedule (worker, &FakePlugin::kHold, 1) == LV2_WORKER_SUCCESS);
+        REQUIRE (schedule (worker, &FakePlugin::kFollow, 1) == LV2_WORKER_SUCCESS);
+        worker.finishRun (false);
+        expected = { { FakePlugin::kFollow }, { FakePlugin::kFollowed } };
+    }
+    SECTION ("a request from the plug-in's editor or its own thread")
+    {
+        const uint8_t edit[] = { 5 };
+        REQUIRE (schedule (worker, &FakePlugin::kHold, 1) == LV2_WORKER_SUCCESS);
+        REQUIRE (schedule (worker, edit, sizeof (edit)) == LV2_WORKER_SUCCESS);
+        expected = { { 5 } };
+    }
+
+    auto save = std::async (std::launch::async, [&] { worker.flushForSave(); });
+    // Destroyed before `save` and `worker`, so the held work is let go before
+    // either waits on it, a failed check included.
+    struct ReleaseOnExit
+    {
+        FakePlugin& plugin;
+        ~ReleaseOnExit() { plugin.release(); }
+    } releaseOnExit { plugin };
+    REQUIRE (plugin.waitFor ([&] { return plugin.holding; }));
+    CHECK (save.wait_for (std::chrono::milliseconds (50)) == std::future_status::timeout);
+    plugin.release();
+    REQUIRE (save.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+    CHECK (plugin.responses == expected);
 }
 
 TEST_CASE ("LV2 worker offline wait ends when the render is cancelled", "[lv2][worker]")
