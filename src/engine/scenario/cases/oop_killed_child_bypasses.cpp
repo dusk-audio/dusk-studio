@@ -4,6 +4,7 @@
 #include "../../AudioEngine.h"
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../foundation/Json.h"
+#include "../../../session/RegionEditActions.h"
 #include "../../../session/Session.h"
 #include "../../../session/SessionSerializer.h"
 
@@ -16,6 +17,7 @@
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 #if DUSKSTUDIO_HAS_OOP_PLUGINS && ! defined (_WIN32)
  #include <csignal>
@@ -176,6 +178,16 @@ void reopenAfterCrash (ScenarioContext& ctx, const std::shared_ptr<ReopenState>&
                 "Re-enable lost the plugin identity");
     ctx.expect (slot.getStateBase64ForSave (0).toStdString() == state->cachedState,
                 "Re-enable lost the nondefault cached state");
+    auto& undo = engine.getUndoManager();
+    undo.clearUndoHistory();
+    for (const auto [source, destination] : { std::pair { 0, 1 }, std::pair { 1, 0 } })
+    {
+        undo.beginNewTransaction();
+        ctx.expect (! undo.perform (new CloneTrackAction (ctx.session(), engine, source, destination))
+                        && ! undo.canUndo(),
+                    source == 0 ? "cloned the older state of a crashed plug-in"
+                                : "cloned over a crashed plug-in whose last changes Undo could not give back");
+    }
     engine.publishPluginStateForSave (true);
     const auto path = ctx.sessionDir() / "crashed-session.json";
     if (! ctx.expect (SessionSerializer::save (ctx.session(), path), "the crashed session did not save"))

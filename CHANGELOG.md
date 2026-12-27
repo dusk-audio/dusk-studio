@@ -438,7 +438,9 @@ canonical source.
   yet to take in, such as a change made while the insert was bypassed, was
   missing from the clone. A clone whose plug-in refused the settings played at
   its defaults, and the next save stored those. It is offline now and keeps the
-  settings.
+  settings. If a plug-in on either track cannot supply its current settings,
+  Dusk Studio stops the clone before it can lose an edit on the destination
+  that Undo would need to restore.
 - **An LV2 plug-in could come back with another file.** Two files of one name
   from different folders could change places in it at the second save, and a
   duplicated track could take the wrong one of them.

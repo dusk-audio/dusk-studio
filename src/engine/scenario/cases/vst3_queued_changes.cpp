@@ -4,6 +4,7 @@
 #include "../../../dsp/AuxLaneStrip.h"
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../foundation/Base64.h"
+#include "../../../session/RegionEditActions.h"
 #include "../../../session/Session.h"
 #include "../../vst3/Vst3StateBlob.h"
 
@@ -26,6 +27,7 @@ constexpr int kAuxLane = 2;
 constexpr int kAuxSlot = 0;
 constexpr std::uint32_t kGain = 1;
 constexpr std::uint32_t kRefuseFlushes = 6;
+constexpr std::uint32_t kStateAnswer = 7;
 
 // The gain the state probe's processor plays with, as its state holds it.
 double gainIn (const std::vector<std::uint8_t>& state)
@@ -135,6 +137,52 @@ std::optional<ScenarioResult> saveAsksAboutRefusedChanges (ScenarioContext& ctx)
     ctx.expect (! unsavedSince (saved), "the next Save left something unsaved");
     return ctx.verdict();
 }
+
+// A clone needs both the source's current sound and the destination's for Undo.
+std::optional<ScenarioResult> cloneNeedsBothStates (ScenarioContext& ctx)
+{
+    static constexpr int kOther = kTrack + 1;
+    auto& engine = ctx.engine();
+    auto& slot = engine.getChannelStrip (kTrack).getNativeVst3Slot();
+    auto& other = engine.getChannelStrip (kOther).getNativeVst3Slot();
+    auto& undo = engine.getUndoManager();
+    undo.clearUndoHistory();
+    ctx.cleanup ([&slot, &other, &undo]
+    {
+        undo.clearUndoHistory();
+        slot.unload();
+        other.unload();
+    });
+    std::string why;
+    if (! ctx.expect (slot.load (*ctx.fixture ("state_probe.vst3"), ScenarioContext::kSampleRate,
+                                 ScenarioContext::kBlockSize, why),
+                      "could not load the state probe: " + why))
+        return ctx.verdict();
+    slot.setParamValue (kGain, 0.25);
+    if (! ctx.expect (engine.publishPluginStateForSave (true), "could not save the initial gain"))
+        return ctx.verdict();
+    const auto generation = slot.generation();
+    for (const auto refusal : { kRefuseFlushes, kStateAnswer })
+    {
+        slot.setParamValue (refusal, 1.0);
+        slot.setParamValue (kGain, 0.75);
+        for (const int source : { kOther, kTrack })
+        {
+            const int destination = source == kTrack ? kOther : kTrack;
+            undo.beginNewTransaction();
+            if (! ctx.expect (! undo.perform (new CloneTrackAction (ctx.session(), engine, source, destination)),
+                              source == kTrack ? "cloned a stale source" : "lost the destination's edit for Undo"))
+                return ctx.verdict();
+            ctx.expect (! undo.canUndo() && slot.generation() == generation && ! other.isLoaded(),
+                        "a refused clone changed a track or left an undo step");
+        }
+        slot.setParamValue (refusal, 0.0);
+        std::vector<std::uint8_t> state;
+        ctx.expect (slot.flushPendingWrites() && slot.saveState (state) && std::abs (gainIn (state) - 0.75) < 1.0e-9,
+                    "the slot lost the edit it could not give the clone");
+    }
+    return ctx.verdict();
+}
 #endif
 
 const ScenarioRegistrar newestEdits { Scenario {
@@ -153,6 +201,17 @@ const ScenarioRegistrar refusedChanges { Scenario {
     { "state_probe.vst3" },
 #if DUSKSTUDIO_HAS_NATIVE_VST3
     saveAsksAboutRefusedChanges
+#else
+    [] (ScenarioContext&) -> std::optional<ScenarioResult>
+    { return ScenarioResult::skip ("built without the native VST3 host"); }
+#endif
+} };
+
+const ScenarioRegistrar cloneStates { Scenario {
+    "vst3.clone_needs_both_states", { "vst3", "state", "plugin", "clone" }, Needs::Engine,
+    { "state_probe.vst3" },
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+    cloneNeedsBothStates
 #else
     [] (ScenarioContext&) -> std::optional<ScenarioResult>
     { return ScenarioResult::skip ("built without the native VST3 host"); }

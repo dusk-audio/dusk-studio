@@ -365,7 +365,7 @@ console::StripActionHooks ConsoleView::makeStripActionHooks()
     {
         auto& undo = engineRef.getUndoManager();
         undo.beginNewTransaction (transaction);
-        undo.perform (action.release());
+        return undo.perform (action.release());
     };
     return hooks;
 }

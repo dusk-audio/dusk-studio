@@ -969,8 +969,7 @@ template <typename Slot>
 bool captureLiveState (AudioEngine& engine, Slot& slot, std::vector<uint8_t>& state)
 {
     engine.suspendProcessing();
-    slot.flushPendingWrites();
-    const bool captured = slot.saveState (state) && ! state.empty();
+    const bool captured = slot.flushPendingWrites() && slot.saveState (state);
     engine.resumeProcessing();
     return captured;
 }
@@ -981,7 +980,7 @@ bool captureLiveState (AudioEngine& engine, Slot& slot, std::vector<uint8_t>& st
 // Live slot first (session.json's fields are only kept fresh during save); fall
 // back to what the track carries so an offline plugin still survives the clone.
 template <typename Slot>
-void captureNativeSlot (AudioEngine& engine, const char* format, Slot& slot,
+bool captureNativeSlot (AudioEngine& engine, const char* format, Slot& slot,
                         const std::string& carriedPath, const std::string& carriedPluginId,
                         const std::string& carriedState, CloneNativeSnapshot& out)
 {
@@ -989,18 +988,20 @@ void captureNativeSlot (AudioEngine& engine, const char* format, Slot& slot,
     {
         out.path = slot.getPath();
         out.pluginId = slot.getPluginId();
-        if (! captureLiveState (engine, slot, out.state))
+        if (! captureLiveState (engine, slot, out.state)) return false;
+        if (out.state.empty())
         {
             out.state = decodeStoredStateBase64 (carriedState).bytes;
             hosting::retainStateForLiveIdentity (
                 { format, carriedPath, carriedPluginId }, { format, out.path, out.pluginId }, out.state);
         }
-        return;
+        return true;
     }
-    if (carriedPath.empty()) return;
+    if (carriedPath.empty()) return true;
     out.path = carriedPath;
     out.pluginId = carriedPluginId;
     out.state = decodeStoredStateBase64 (carriedState).bytes;
+    return true;
 }
 
 // Replay the single native rung selected by the source snapshot. The caller
@@ -1037,9 +1038,8 @@ void applyNativeSlot (AudioEngine& engine, bool pathEmpty, bool stateEmpty,
 }
 #endif
 
-CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
+bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Impl& s)
 {
-    CloneTrackAction::Impl s;
     s.name        = t.name;
     s.colour      = t.colour;
     s.mode        = t.mode.load (std::memory_order_relaxed);
@@ -1091,7 +1091,13 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     auto& slot = engine.getStrip (idx).getPluginSlot();
     s.plugin.descriptor = slot.getDescriptorForSave();
     s.plugin.legacyDescriptionXml = slot.getLegacyDescriptionXmlForSave();
-    s.plugin.stateBase64 = slot.getStateBase64ForSave();
+    std::string captureError;
+    std::uint64_t capturedRevision = 0;
+    s.plugin.stateBase64 = slot.getStateBase64ForSave (25, &captureError, &capturedRevision);
+    // A crashed sandbox child hands back the state last read from it, as at a save.
+    if (! captureError.empty()
+        || (! slot.isLoaded() && slot.holdsPlugin() && capturedRevision != slot.stateRevision()))
+        return false;
 
 #if DUSKSTUDIO_HAS_NATIVE_CLAP || DUSKSTUDIO_HAS_NATIVE_LV2 \
     || DUSKSTUDIO_HAS_NATIVE_VST3 || DUSKSTUDIO_HAS_NATIVE_AU
@@ -1100,8 +1106,9 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
     if (strip.isNativeClapLoaded())
     {
-        captureNativeSlot (engine, "CLAP", strip.getNativeClapSlot(), t.nativeClapPath,
-                           t.nativeClapPluginId, t.nativeClapStateBase64, s.clap);
+        if (! captureNativeSlot (engine, "CLAP", strip.getNativeClapSlot(), t.nativeClapPath,
+                                 t.nativeClapPluginId, t.nativeClapStateBase64, s.clap))
+            return false;
         s.nativeKind = CloneNativeKind::Clap;
         liveNativeCaptured = true;
     }
@@ -1122,9 +1129,10 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
                     .getChildFile (engine.getSession().lv2StateTagFor (idx))
                     .getFullPathName().toStdString());
         lv2Slot.setStateDirectory ({});
-        captureNativeSlot (engine, "LV2", lv2Slot, t.nativeLv2Path, t.nativeLv2PluginId,
-                           t.nativeLv2StateBase64, s.lv2);
+        const bool captured = captureNativeSlot (engine, "LV2", lv2Slot, t.nativeLv2Path, t.nativeLv2PluginId,
+                                                 t.nativeLv2StateBase64, s.lv2);
         lv2Slot.setStateDirectory (stateDir);
+        if (! captured) return false;
         s.nativeKind = CloneNativeKind::Lv2;
         liveNativeCaptured = true;
     }
@@ -1132,8 +1140,9 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
 #if DUSKSTUDIO_HAS_NATIVE_VST3
     if (! liveNativeCaptured && strip.isNativeVst3Loaded())
     {
-        captureNativeSlot (engine, "VST3", strip.getNativeVst3Slot(), t.nativeVst3Path,
-                           t.nativeVst3PluginId, t.nativeVst3StateBase64, s.vst3);
+        if (! captureNativeSlot (engine, "VST3", strip.getNativeVst3Slot(), t.nativeVst3Path,
+                                 t.nativeVst3PluginId, t.nativeVst3StateBase64, s.vst3))
+            return false;
         s.nativeKind = CloneNativeKind::Vst3;
         liveNativeCaptured = true;
     }
@@ -1143,7 +1152,8 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     if (! liveNativeCaptured && auSlot.isLoaded())
     {
         s.auIdentifier = juce::String::fromUTF8 (auSlot.getPluginId().c_str());
-        if (! captureLiveState (engine, auSlot, s.auState))
+        if (! captureLiveState (engine, auSlot, s.auState)) return false;
+        if (s.auState.empty())
         {
             s.auState = decodeCarriedState (t.nativeAuStateBase64);
             hosting::retainStateForLiveIdentity (
@@ -1170,8 +1180,9 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
         if (! t.nativeClapPath.empty())
         {
-            captureNativeSlot (engine, "CLAP", strip.getNativeClapSlot(), t.nativeClapPath,
-                               t.nativeClapPluginId, t.nativeClapStateBase64, s.clap);
+            if (! captureNativeSlot (engine, "CLAP", strip.getNativeClapSlot(), t.nativeClapPath,
+                                     t.nativeClapPluginId, t.nativeClapStateBase64, s.clap))
+                return false;
             s.nativeKind = CloneNativeKind::Clap;
             carried = true;
         }
@@ -1179,8 +1190,9 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
 #if DUSKSTUDIO_HAS_NATIVE_LV2
         if (! carried && ! t.nativeLv2Path.empty())
         {
-            captureNativeSlot (engine, "LV2", strip.getNativeLv2Slot(), t.nativeLv2Path,
-                               t.nativeLv2PluginId, t.nativeLv2StateBase64, s.lv2);
+            if (! captureNativeSlot (engine, "LV2", strip.getNativeLv2Slot(), t.nativeLv2Path,
+                                     t.nativeLv2PluginId, t.nativeLv2StateBase64, s.lv2))
+                return false;
             s.nativeKind = CloneNativeKind::Lv2;
             carried = true;
         }
@@ -1188,8 +1200,9 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
 #if DUSKSTUDIO_HAS_NATIVE_VST3
         if (! carried && ! t.nativeVst3Path.empty())
         {
-            captureNativeSlot (engine, "VST3", strip.getNativeVst3Slot(), t.nativeVst3Path,
-                               t.nativeVst3PluginId, t.nativeVst3StateBase64, s.vst3);
+            if (! captureNativeSlot (engine, "VST3", strip.getNativeVst3Slot(), t.nativeVst3Path,
+                                     t.nativeVst3PluginId, t.nativeVst3StateBase64, s.vst3))
+                return false;
             s.nativeKind = CloneNativeKind::Vst3;
             carried = true;
         }
@@ -1248,7 +1261,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     s.regions     = t.regions;
     s.midiRegions = t.midiRegions.current();   // snapshot of the live vector
     s.takes       = t.takes;
-    return s;
+    return true;
 }
 
 // Only the takes `replacedTakes` holds give way to the snapshot's; see applyTakeChange.
@@ -1591,10 +1604,13 @@ bool CloneTrackAction::perform()
     // perform()s (i.e. redo) just re-apply the captured after-state.
     if (beforeState == nullptr)
     {
-        beforeState = std::make_unique<Impl> (
-            captureTrack (session.track (dstIdx), engine, dstIdx));
-        afterState = std::make_unique<Impl> (
-            captureTrack (session.track (srcIdx), engine, srcIdx));
+        auto before = std::make_unique<Impl>();
+        auto after = std::make_unique<Impl>();
+        if (! captureTrack (session.track (dstIdx), engine, dstIdx, *before)
+            || ! captureTrack (session.track (srcIdx), engine, srcIdx, *after))
+            return false;
+        beforeState = std::move (before);
+        afterState = std::move (after);
         // Tag the cloned name so the user can tell duplicates apart.
         afterState->name = afterState->name + " (copy)";
         // Take ids are unique across the session, so the copies get their own.

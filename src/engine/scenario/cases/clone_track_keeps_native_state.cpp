@@ -57,7 +57,8 @@ void runFormat (ScenarioContext& ctx, const char* format, ReadFn&& read,
     if (! ctx.expect (load (kSourceTrack), prefix + "could not load the fixture on the source track"))
         return;
 
-    engine.publishPluginStateForSave (true);
+    if (! ctx.expect (engine.publishPluginStateForSave (true), prefix + "the initial save failed"))
+        return;
     const SavedInsert source = read (session.track (kSourceTrack));
     if (! ctx.expect (! source.state.empty(), prefix + "the source published no state"))
         return;
@@ -81,7 +82,7 @@ void runFormat (ScenarioContext& ctx, const char* format, ReadFn&& read,
     // path here - the state a slot serialises depends on whether it has a
     // file-state directory, so a blob captured by the action and one captured by
     // the save path are not comparable byte for byte.
-    engine.publishPluginStateForSave (true);
+    ctx.expect (engine.publishPluginStateForSave (true), prefix + "the save after cloning failed");
     const SavedInsert savedSource = read (session.track (kSourceTrack));
     ctx.expect (read (session.track (kCloneTrack)).state == savedSource.state,
                 prefix + "the cloned plugin published different state from the source");
@@ -96,7 +97,7 @@ void runFormat (ScenarioContext& ctx, const char* format, ReadFn&& read,
 
     ctx.expect (undo.redo(), prefix + "redo refused");
     ctx.expect (isLoaded (kCloneTrack), prefix + "redo left the destination slot empty");
-    engine.publishPluginStateForSave (true);
+    ctx.expect (engine.publishPluginStateForSave (true), prefix + "the save after redo failed");
     ctx.expect (read (session.track (kCloneTrack)).state == read (session.track (kSourceTrack)).state,
                 prefix + "redo restored different state");
 
@@ -306,7 +307,11 @@ ScenarioResult runClone (ScenarioContext& ctx)
                            if (const auto* info = slot.paramInfo (i);
                                info != nullptr && info->name == "Latency Mode")
                                slot.setParamValue (info->id, 1.0);
-                       return true;
+                       // This fixture requires audio buses and refuses a zero-sample flush.
+                       std::array<float, ScenarioContext::kBlockSize> left {}, right {};
+                       slot.processStereo (left.data(), right.data(), left.data(), right.data(),
+                                           ScenarioContext::kBlockSize);
+                       return ! slot.lastBlockFailed();
                    },
                    [&] (int track) { return engine.getChannelStrip (track).isNativeVst3Loaded(); });
         clearTracks (ctx);
