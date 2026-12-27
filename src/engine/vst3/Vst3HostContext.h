@@ -26,7 +26,7 @@ public:
     {
         virtual ~Callbacks() = default;
         virtual void onBeginEdit (uint32_t /*paramId*/) {}
-        virtual void onPerformEdit (uint32_t /*paramId*/, double /*normalised*/) {}
+        virtual bool onPerformEdit (uint32_t /*paramId*/, double /*normalised*/) { return true; }
         virtual void onEndEdit (uint32_t /*paramId*/) {}
         virtual void onRestartComponent (int32_t /*RestartFlags*/) {}
         // IComponentHandler2::setDirty (true): state changed outside its parameters.

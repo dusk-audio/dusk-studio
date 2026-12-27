@@ -41,6 +41,11 @@ using namespace Steinberg;
 
 namespace
 {
+// A plug-in can call its UI handler from process(). Other threads may still
+// be editing the same instance, so this belongs to the calling thread.
+thread_local bool inAudioBlock = false;
+thread_local bool inFlush = false;   // the same, for a zero-sample call of flushPendingWrites()
+
 // Bit for bit, so a processor repeating the value it last reported changes nothing.
 bool sameValue (double a, double b) noexcept { return std::memcmp (&a, &b, sizeof a) == 0; }
 } // namespace
@@ -115,7 +120,13 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
     // A change leaves the ring once the plug-in has accepted the call it came with, so
     // one it refuses goes out again, ahead of newer ones.
     std::vector<ParamInfo> params;
-    struct ParamChange { uint32_t id; double value; std::uint64_t number; };
+    struct ParamChange
+    {
+        uint32_t id;
+        double value;
+        std::uint64_t number;   // delivery order
+        std::uint64_t origin;   // a preset may have arrived well before we queued its values
+    };
     hosting::SpscRing<ParamChange, detail::kEditorParameterRingSize> paramRing;
 
     // What the ring has no room for, because a bypassed, sleeping or offline insert
@@ -125,13 +136,14 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
     // Held to queue a change, and over params, because the editor of a bridged plug-in
     // may send its edits from a thread of its own. processBlock never takes it.
     std::mutex queueLock;
-    std::atomic<std::uint64_t> changesQueued { 0 };   // written with the lock held, numbers them
+    std::atomic<std::uint64_t> changesQueued { 0 };   // orders edits and preset notifications
     std::map<uint32_t, ParamChange> newestChange;     // each parameter's
 
     // With the lock held.
-    void queueChange (uint32_t id, double value)
+    void queueChange (uint32_t id, double value, std::uint64_t preset = 0)
     {
-        const ParamChange change { id, value, ++changesQueued };
+        const auto number = ++changesQueued;
+        const ParamChange change { id, value, number, preset != 0 ? preset : number };
         newestChange[id] = change;
         if (waitingChanges.empty() && paramRing.push (change)) return;
         const auto older = std::find_if (waitingChanges.begin(), waitingChanges.end(),
@@ -150,31 +162,37 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
     }
 
     std::thread::id controllerThread;   // create()'s
-    // The number of the first change queued since kParamValuesChanged last arrived, until
-    // the timer has seen to it.
+    // A block must leave the queued edits alone until the controller has
+    // reconciled them with this preset, even if the insert just woke up.
     std::atomic<std::uint64_t> valuesNewBefore { 0 };
+    std::atomic<std::uint64_t> reconciledPreset { 0 };
 
     // A preset picked in the editor goes straight to the processor, past the changes
     // still queued from before it, which would end up on top of it. The controller
     // shows the preset's values, so those follow. A change queued since is newer than
     // the preset, and the controller may not show it yet: DAF's leaves out a value of
     // the host's that a block is about to bring. The controller's thread, without the lock.
-    void queueCurrentValues (std::uint64_t firstSincePreset)
+    void queueCurrentValues()
     {
-        if (firstSincePreset == 0 || ! controller) return;
-        std::map<uint32_t, double> stillQueued;   // the newest value of each
-        const auto note = [&stillQueued] (const ParamChange& change) { stillQueued[change.id] = change.value; };
+        const auto preset = valuesNewBefore.load (std::memory_order_acquire);
+        if (preset == reconciledPreset.load (std::memory_order_relaxed) || ! controller) return;
+        std::set<uint32_t> stillQueued;
+        const auto note = [&stillQueued] (const ParamChange& change) { stillQueued.insert (change.id); };
         {
             const std::lock_guard<std::mutex> lock (queueLock);
             paramRing.peek (note);
             std::for_each (waitingChanges.begin(), waitingChanges.end(), note);
         }
-        for (const auto& [id, queued] : stillQueued)
+        for (const auto id : stillQueued)
         {
             const double current = controller->getParamNormalized ((Vst::ParamID) id);
             const std::lock_guard<std::mutex> lock (queueLock);
-            if (newestChange[id].number < firstSincePreset && ! sameValue (current, queued)) queueChange (id, current);
+            if (valuesNewBefore.load (std::memory_order_acquire) != preset) return;
+            if (newestChange[id].origin < preset) queueChange (id, current, preset);
         }
+        // With a full ring these values can be a block behind the older
+        // edits. The consumer must skip those even in that first block.
+        reconciledPreset.store (preset, std::memory_order_release);
     }
 
     // The newest change of a parameter, if it came after the one with that number.
@@ -548,17 +566,26 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
     }
 
     // Vst3HostContext::Callbacks (message thread)
-    void onPerformEdit (uint32_t paramId, double normalised) override
+    bool onPerformEdit (uint32_t paramId, double normalised) override
     {
+        if (inAudioBlock)
+        {
+            // Queueing takes a lock. The processor made this move itself, so only the
+            // save has to hear of it.
+            const auto* own = findDeclared (paramId);
+            if (own == nullptr || own->writable) markStateChanged();
+            return false;
+        }
         // The controller already holds the new value (the edit came from its own
         // editor); the processor hears it through the ring -> IParameterChanges.
         // An id the snapshot lacks may be one announced since; it still counts.
         const std::lock_guard<std::mutex> lock (queueLock);
         const auto* param = findParam (paramId);
-        if (param != nullptr && param->isReadOnly) return;
+        if (param != nullptr && param->isReadOnly) return true;
         queueChange (paramId, normalised);
         lastTouchedParamId.store ((int64_t) paramId, std::memory_order_relaxed);
         markStateChanged();
+        return true;
     }
     void onSetDirty() override { markStateChanged(); }
     bool onResizeView (int w, int h) override
@@ -583,10 +610,15 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
             markStateChanged();
         if ((flags & Vst::RestartFlags::kParamValuesChanged) != 0)
         {
-            const auto next = changesQueued.load (std::memory_order_relaxed) + 1;
-            valuesNewBefore.store (next, std::memory_order_release);
-            // The next block may come before the timer does.
-            if (std::this_thread::get_id() == controllerThread) queueCurrentValues (next);
+            // Two threads can announce values at once, and the later number has to stand.
+            const auto preset = ++changesQueued;
+            auto latest = valuesNewBefore.load (std::memory_order_relaxed);
+            while (latest < preset
+                   && ! valuesNewBefore.compare_exchange_weak (latest, preset, std::memory_order_release,
+                                                               std::memory_order_relaxed)) {}
+            // Inside a flush the changes still in the ring are the ones the plug-in is
+            // taking right now, so they wait until it has.
+            if (! inAudioBlock && ! inFlush && std::this_thread::get_id() == controllerThread) queueCurrentValues();
         }
     }
 
@@ -638,6 +670,7 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
         component = nullptr;
         created = keepsState = controllerGaveState = controllerTookState = false;
         valuesNewBefore.store (0, std::memory_order_relaxed);
+        reconciledPreset.store (0, std::memory_order_relaxed);
         processData.unprepare();
     }
 };
@@ -766,7 +799,7 @@ void Vst3Instance::setParamValue (uint32_t id, double value) noexcept
 void Vst3Instance::moveWaitingChanges()
 {
     impl->passOnValues();
-    impl->queueCurrentValues (impl->valuesNewBefore.exchange (0, std::memory_order_acquire));
+    impl->queueCurrentValues();
     const std::lock_guard<std::mutex> lock (impl->queueLock);
     impl->fillRing();
 }
@@ -800,9 +833,12 @@ bool Vst3Instance::flushPendingWrites()
         moveWaitingChanges();
         d.inParams.beginBlock (0);
         auto newestBrought = d.newestTaken;
-        const auto queued = d.paramRing.peek ([&d, &newestBrought] (const Impl::ParamChange& pc)
+        const auto preset = d.reconciledPreset.load (std::memory_order_acquire);
+        if (preset != d.valuesNewBefore.load (std::memory_order_acquire)) { taken = false; break; }
+        const auto queued = d.paramRing.peek ([&d, &newestBrought, preset] (const Impl::ParamChange& pc)
         {
-            d.inParams.append (pc.id, 0, pc.value, pc.number, detail::ParameterPointPriority::Chase);
+            if (pc.origin >= preset)
+                d.inParams.append (pc.id, 0, pc.value, pc.number, detail::ParameterPointPriority::Chase);
             newestBrought = pc.number;
         });
         d.inParams.finalize();
@@ -818,7 +854,9 @@ bool Vst3Instance::flushPendingWrites()
         data.outputParameterChanges = &d.outParams;
         data.inputEvents = &d.inEvents;
         data.outputEvents = &d.outEvents;
+        const bool wasInFlush = std::exchange (inFlush, true);
         taken = d.processor->process (data) == kResultOk;
+        inFlush = wasInFlush;
         d.finishCall (taken, queued, newestBrought);
     }
 
@@ -827,7 +865,7 @@ bool Vst3Instance::flushPendingWrites()
         d.processor->setProcessing (false);
         d.component->setActive (false);
     }
-    d.passOnValues();
+    moveWaitingChanges();
     return taken;
 }
 
@@ -1056,7 +1094,24 @@ bool Vst3Instance::reactivate (double sampleRate, int maxBlockFrames, std::strin
     // first block has no room for go in now, before the restart reads the latency
     // they lead to.
     moveWaitingChanges();
-    if (impl->blocksToDeliver() > 1) flushPendingWrites();
+    if (impl->blocksToDeliver() > 1 && ! flushPendingWrites())
+    {
+        // Some processors refuse zero-sample calls. With the audio thread
+        // fenced, discard intermediate moves. Distinct controls beyond the
+        // first block still need the timer to pass their values on.
+        const std::lock_guard<std::mutex> lock (impl->queueLock);
+        std::vector<Impl::ParamChange> pending;
+        pending.reserve (detail::kEditorParameterRingSize);
+        impl->paramRing.peek ([&] (const Impl::ParamChange& change)
+        {
+            const auto it = impl->newestChange.find (change.id);
+            if (it != impl->newestChange.end() && it->second.number == change.number)
+                pending.push_back (change);
+        });
+        impl->paramRing.clear();
+        for (const auto& change : pending) impl->paramRing.push (change);
+        impl->fillRing();
+    }
 
     // VST3 renegotiates rate/block through setupProcessing on the SAME instance,
     // so state and any open editor survive without a re-instantiate.
@@ -1204,9 +1259,12 @@ void Vst3Instance::processBlock (const hosting::PortBuffers& io) noexcept
             return true;
         });
     auto newestBrought = impl->newestTaken;
-    const auto hostWrites = impl->paramRing.peek ([&] (const Impl::ParamChange& pc)
+    const auto preset = impl->reconciledPreset.load (std::memory_order_acquire);
+    const auto hostWrites = impl->valuesNewBefore.load (std::memory_order_acquire) != preset ? 0u
+                          : impl->paramRing.peek ([&] (const Impl::ParamChange& pc)
     {
-        impl->inParams.append (pc.id, 0, pc.value, parameterOrder++, Priority::Chase);
+        if (pc.origin >= preset)
+            impl->inParams.append (pc.id, 0, pc.value, parameterOrder++, Priority::Chase);
         newestBrought = pc.number;
     });
 
@@ -1415,7 +1473,9 @@ void Vst3Instance::processBlock (const hosting::PortBuffers& io) noexcept
     }
 
     impl->inParams.finalize();
+    const bool wasInAudioBlock = std::exchange (inAudioBlock, true);
     impl->blockFailed = impl->processor->process (impl->processData) != kResultOk;
+    inAudioBlock = wasInAudioBlock;
     if (impl->blockFailed) clearOutputs();
     // A capture taken between a write and this block must not leave it clean.
     impl->finishCall (! impl->blockFailed, hostWrites, newestBrought);

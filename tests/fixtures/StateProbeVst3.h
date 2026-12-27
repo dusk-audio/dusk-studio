@@ -20,6 +20,7 @@ constexpr std::uint32_t kEditorState = 12;    // what getEditorState() answers: 
 constexpr std::uint32_t kMeanwhile = 13;      // set: the gain the editor sends while the host next reads or sets it
 constexpr std::uint32_t kLatency = 14;        // reported with a new latency, which the controller announces when it hears of it
 constexpr std::uint32_t kGainsHeard = 15;     // how often the host has set the controller's gain
+constexpr std::uint32_t kAnnounce = 16;       // set: process() announces new values in a zero-sample call
 constexpr std::uint32_t kGroupA1 = 0x10001;
 constexpr std::uint32_t kGroupB1 = 0x10002;
 constexpr std::uint32_t kGroupA2 = 0x10003;

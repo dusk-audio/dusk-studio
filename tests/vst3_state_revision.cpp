@@ -326,6 +326,25 @@ TEST_CASE ("Vst3Instance flushes queued parameter changes into the state Save ca
         CHECK (probe.counter (Probe::kQueueErrors) == 0);
     }
 
+    SECTION ("a plug-in that announces new values from the call gets each change once")
+    {
+        probe.instance.setParamValue (Probe::kAnnounce, 1.0);
+        probe.instance.setParamValue (Probe::kGain, 0.8);
+        REQUIRE (probe.instance.flushPendingWrites());
+        const auto flushed = probe.instance.stateRevision();
+        std::vector<std::uint8_t> saved;
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (0.8, 1e-12));
+        probe.process();
+        CHECK (probe.instance.stateRevision() == flushed);
+
+        // The next edit does not have to wait for the timer.
+        probe.handler().performEdit (Probe::kGain, 0.3);
+        probe.process();
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (0.3, 1e-12));
+    }
+
     SECTION ("an editor edit reaches the processor before the capture")
     {
         probe.handler().performEdit (Probe::kGain, 0.3);
@@ -381,6 +400,48 @@ TEST_CASE ("Vst3Instance flushes queued parameter changes into the state Save ca
         std::vector<std::uint8_t> saved;
         REQUIRE (probe.instance.saveState (saved));
         CHECK_THAT (restoredGain (saved), WithinAbs (0.6, 1e-12));
+    }
+
+    SECTION ("the first block after a restart gets the end of a drag even if the flush fails")
+    {
+        probe.instance.setParamValue (Probe::kRefuseFlushes, 1.0);
+        for (int i = 0; i <= 1000; ++i)
+            probe.handler().performEdit (Probe::kGain, 0.6 * i / 1000);
+        REQUIRE (probe.instance.reactivate (96000.0, kFrames, probe.error));
+        probe.process();
+        std::vector<std::uint8_t> saved;
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (0.6, 1e-12));
+    }
+
+    SECTION ("more distinct edits than a block holds can still play after a refused flush")
+    {
+        probe.instance.setParamValue (Probe::kRefuseFlushes, 1.0);
+        for (std::uint32_t id = 10000; id < 10600; ++id)
+            probe.handler().performEdit (id, 0.2);
+        probe.handler().performEdit (Probe::kGain, 0.6);
+        REQUIRE (probe.instance.reactivate (96000.0, kFrames, probe.error));
+        probe.process();
+        probe.instance.moveWaitingChanges();
+        probe.process();
+        std::vector<std::uint8_t> saved;
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (0.6, 1e-12));
+    }
+
+    SECTION ("an edit callback inside an audio block does not allocate, and counts as an edit")
+    {
+        probe.instance.setParamValue (Probe::kLateGain, 0.9);
+        const auto before = probe.instance.stateRevision();
+        std::size_t allocations = 0;
+        {
+            duskstudio::test::AllocationObserver observer;
+            probe.process (Probe::kRefuseBlock);
+            allocations = observer.count();
+        }
+        CHECK (probe.instance.lastBlockFailed());
+        CHECK (allocations == 0);
+        CHECK (probe.instance.stateRevision() > before);
     }
 
     SECTION ("an edit made while it refuses stays the newest")
@@ -501,9 +562,10 @@ TEST_CASE ("A VST3 plug-in ends with the gain the user set last, from the knob o
         { { "p7", 0.7 }, { "k3 p7", 0.7 }, { "p7 k3", 0.3 }, { "k3 p7 k4", 0.4 }, { "k3 p7 k4 p6", 0.6 },
           { "d3 p7", 0.7 }, { "p7 d3", 0.3 }, { "d3 p7 k4", 0.4 }, { "m3 p7", 0.7 }, { "m3 p5", 0.5 },
           { "p7 m3", 0.3 }, { "k3 p7 m4", 0.4 }, { "d3 p7 m4", 0.4 }, { "k3 o7", 0.7 }, { "d3 o7", 0.7 },
+          { "d3 p7 o6", 0.6 }, { "d3 o7 p6", 0.6 }, { "k3 o7 o6", 0.6 }, { "d3 o7 k4 o6", 0.6 },
           { "k3 o7 k4", 0.4 }, { "k3 o7 m4", 0.4 }, { "k3 w4 p7", 0.4 }, { "k3 w4 o7", 0.4 } }));
-    enum class Taken { ByBlocks, BySave, ByRestart };
-    const auto taken = GENERATE (Taken::ByBlocks, Taken::BySave, Taken::ByRestart);
+    enum class Taken { ByBlocks, BeforeTimer, BySave, ByRestart };
+    const auto taken = GENERATE (Taken::ByBlocks, Taken::BeforeTimer, Taken::BySave, Taken::ByRestart);
     const bool behind = GENERATE (false, true);
     CAPTURE (edits, (int) taken, behind);
 
@@ -532,11 +594,18 @@ TEST_CASE ("A VST3 plug-in ends with the gain the user set last, from the knob o
     if (taken == Taken::BySave) REQUIRE (probe.instance.flushPendingWrites());
     if (taken == Taken::ByRestart) REQUIRE (probe.instance.reactivate (96000.0, kFrames, probe.error));
     // What a thread of the plug-in's own announces waits for the engine's timer.
+    if (taken == Taken::BeforeTimer) probe.process();
     if (edits.find ('o') != std::string::npos) probe.instance.moveWaitingChanges();
     if (taken != Taken::BySave)
         for (int block = 0; block < 4; ++block)
         {
             probe.process();
+            if (block == 0 && (edits == "d3 p7" || edits == "d3 o7"))
+            {
+                std::vector<std::uint8_t> first;
+                REQUIRE (probe.instance.saveState (first));
+                CHECK_THAT (restoredGain (first), WithinAbs (expected, 1e-12));
+            }
             probe.instance.moveWaitingChanges();
         }
     std::vector<std::uint8_t> saved;

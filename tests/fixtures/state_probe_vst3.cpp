@@ -93,6 +93,8 @@ public:
                                  ParameterInfo::kIsReadOnly, Probe::kLatency, kB);
         parameters.addParameter (STR16 ("Gains Heard"), nullptr, 0, 0.0,
                                  ParameterInfo::kIsReadOnly, Probe::kGainsHeard, kB);
+        parameters.addParameter (STR16 ("Announce"), nullptr, 1, 0.0,
+                                 ParameterInfo::kNoFlags, Probe::kAnnounce, kB);
         return kResultOk;
     }
 
@@ -151,6 +153,8 @@ public:
             if (data.numInputs != 0 || data.numOutputs != 0) ++queueErrors;
             ++flushes;
             if (refuseFlushes) return refuse();
+            if (SingleComponentEffect::getParamNormalized (Probe::kAnnounce) >= 0.5 && componentHandler != nullptr)
+                componentHandler->restartComponent (kParamValuesChanged);
         }
         else if (data.numInputs == 1 && data.inputs[0].numChannels == 2
                  && data.inputs[0].channelBuffers32[0][0] == Probe::kRefuseBlock)
