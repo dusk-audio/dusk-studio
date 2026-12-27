@@ -88,8 +88,9 @@ public:
 
     // Message thread: serialise / restore the plugin's state via the CLAP state
     // extension. saveState REPLACES `out` with the plugin's blob (clears it first);
-    // loadState feeds `in` back. False if the plugin has no state extension or the
-    // call fails. Used for session persistence of a native CLAP.
+    // loadState feeds `in` back. False if the call fails. A plugin without the
+    // extension has nothing to save and takes nothing back. Used for session
+    // persistence of a native CLAP.
     bool saveState (std::vector<uint8_t>& out) const override;
     bool loadState (const std::vector<uint8_t>& in) override;
     std::uint64_t stateRevision() const noexcept override { return hostObj.stateRevision(); }

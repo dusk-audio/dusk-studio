@@ -53,8 +53,10 @@ public:
     virtual bool lastBlockFailed() const noexcept { return false; }
 
     // Message thread. Opaque state blob for session persistence. saveState
-    // REPLACES out. Formats with more than one state stream (VST3 component +
-    // controller) pack them length-prefixed into this single blob.
+    // REPLACES out, and leaves it empty for a plug-in that keeps no state. False
+    // when the plug-in has one that could not be read: what the session holds is
+    // all there is of it then. Formats with more than one state stream (VST3
+    // component + controller) pack them length-prefixed into this single blob.
     virtual bool saveState (std::vector<uint8_t>& out) const = 0;
     virtual bool loadState (const std::vector<uint8_t>& in) = 0;
 

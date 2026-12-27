@@ -313,41 +313,68 @@ static PluginStateToken pluginStateTokenOf (const PluginSlot& slot) noexcept
     return { static_cast<std::uint64_t> (slot.generation()), slot.stateRevision(), slot.holdsPlugin() };
 }
 
-// Snapshot a loaded native slot's state into its session string. A plugin that
-// hands back nothing leaves an identity-matched stored copy alone; a replacement
-// has already cleared the predecessor's copy in bindNativeStateToLoadedIdentity.
+// Snapshot a loaded native slot's state into its session string, false when it
+// could not be read. A plugin that hands back nothing leaves an identity-matched
+// stored copy alone; a replacement has already cleared the predecessor's copy in
+// bindNativeStateToLoadedIdentity.
 template <typename SlotType>
-static void captureNativeState (SlotType& slot, juce::String& stateOut,
+static bool captureNativeState (SlotType& slot, juce::String& stateOut,
                                 const char* slotKind, int index)
 {
     std::vector<uint8_t> blob;
-    if (slot.saveState (blob) && ! blob.empty())
+    const bool read = slot.saveState (blob);
+    if (read && ! blob.empty())
     {
         stateOut = juce::Base64::toBase64 (blob.data(), blob.size());
-        return;
+        return true;
     }
     std::fprintf (stderr, "[Dusk Studio/session] %s %d saved no state; %s\n",
                   slotKind, index + 1,
                   stateOut.isEmpty() ? "no matching stored copy retained"
                                      : "keeping the matching stored copy");
     std::fflush (stderr);
+    return read;
 }
 
 template <typename SlotType>
-static void captureNativeState (SlotType& slot, std::string& stateOut,
+static bool captureNativeState (SlotType& slot, std::string& stateOut,
                                  const char* slotKind, int index)
 {
     std::vector<uint8_t> blob;
-    if (slot.saveState (blob) && ! blob.empty())
+    const bool read = slot.saveState (blob);
+    if (read && ! blob.empty())
     {
         stateOut = dusk::base64::encode (blob.data(), blob.size());
-        return;
+        return true;
     }
     std::fprintf (stderr, "[Dusk Studio/session] %s %d saved no state; %s\n",
                   slotKind, index + 1,
                   stateOut.empty() ? "no matching stored copy retained"
                                    : "keeping the matching stored copy");
     std::fflush (stderr);
+    return read;
+}
+
+template <typename SlotType>
+static std::string pluginNameOf (const SlotType& slot)
+{
+    return hosting::nativePluginName (slot.getPath(), slot.getPluginId());
+}
+
+#if DUSKSTUDIO_HAS_NATIVE_AU
+// Loaded by its identifier, not from a file that names it.
+static std::string pluginNameOf (const au::NativeAuSlot& slot)
+{
+    const auto name = slot.displayName();
+    return name.empty() ? slot.getPluginId() : name;
+}
+#endif
+
+static std::string trackSlotName (int track) { return "Track " + std::to_string (track + 1); }
+
+static std::string auxSlotName (int lane, int slot)
+{
+    return "Aux " + std::to_string (lane + 1) + " slot " + std::to_string (slot + 1);
 }
 
 static void bindBuiltinStateToLoadedIdentity (std::string& carriedId,
@@ -3434,6 +3461,29 @@ void AudioEngine::jumpToLastRecordPoint()
     transport.locate (session.lastRecordPointSamples.load (std::memory_order_relaxed));
 }
 
+bool AudioEngine::PreparedPluginState::keepsNative (std::size_t index) const noexcept
+{
+    return std::any_of (nativeKept.begin(), nativeKept.end(),
+                        [index] (const NativeSlot& kept) { return kept.index == index; });
+}
+
+std::string AudioEngine::PreparedPluginState::failures() const
+{
+    std::string lines;
+    const auto add = [&lines] (const std::string& failure)
+    {
+        if (! lines.empty()) lines += '\n';
+        lines += failure;
+    };
+    for (const auto& saved : tracks)
+        if (saved.keptLastKnown) add (saved.failure);
+    for (const auto& lane : aux)
+        for (const auto& saved : lane)
+            if (saved.keptLastKnown) add (saved.failure);
+    for (const auto& kept : nativeKept) add (kept.failure);
+    return lines;
+}
+
 bool AudioEngine::preparePluginStateForSave (PreparedPluginState& prepared,
                                              std::string& error,
                                              const PreparedPluginState* keepFrom,
@@ -3441,6 +3491,7 @@ bool AudioEngine::preparePluginStateForSave (PreparedPluginState& prepared,
 {
     error.clear();
     PreparedPluginState pending;
+    if (keepFrom != nullptr) pending.nativeKept = keepFrom->nativeKept;
     suspendProcessing();
     workerPool.quiesce();
     struct ResumeGuard
@@ -3497,54 +3548,42 @@ bool AudioEngine::preparePluginStateForSave (PreparedPluginState& prepared,
     };
     for (int track = 0; track < Session::kNumTracks; ++track)
         capture (strips[(size_t) track]->getPluginSlot(), pending.tracks[(size_t) track],
-                 "Track " + std::to_string (track + 1), pluginNormalizationTrackOwner (track));
+                 trackSlotName (track), pluginNormalizationTrackOwner (track));
     for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
         for (int slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
             capture (auxLaneStrips[(size_t) lane].getPluginSlot (slot),
                      pending.aux[(size_t) lane][(size_t) slot],
-                     "Aux " + std::to_string (lane + 1) + " slot " + std::to_string (slot + 1),
-                     pluginNormalizationAuxOwner (lane, slot));
+                     auxSlotName (lane, slot), pluginNormalizationAuxOwner (lane, slot));
     // State capture may re-prepare an insert and move its latency, even on failure.
     if (latencyMoved) recomputePdc();
-    const auto listFailure = [&error] (const PreparedPluginState::Slot& saved)
-    {
-        if (! saved.keptLastKnown) return;
-        if (! error.empty()) error += '\n';
-        error += saved.failure;
-    };
-    for (const auto& saved : pending.tracks) listFailure (saved);
-    for (const auto& lane : pending.aux)
-        for (const auto& saved : lane) listFailure (saved);
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     const auto checkStateFolder = [&] (const lv2::NativeLv2Slot& slot, const std::string& tag,
                                        const std::string& location, int owner)
     {
+        const auto index = pluginStateIndex (owner, PluginStateKind::Lv2);
+        if (pending.keepsNative (index)) return;
         const auto other = lv2::statepaths::otherSessionHolding (lv2StateDirFor (lv2StateRoot, tag));
         if (other.empty()) return;
-        pending.lv2Kept.push_back (owner);
-        if (keepFrom != nullptr
-            && std::find (keepFrom->lv2Kept.begin(), keepFrom->lv2Kept.end(), owner) != keepFrom->lv2Kept.end())
-            return;
         failed = true;
-        if (! error.empty()) error += '\n';
-        error += location + " - " + hosting::nativePluginName (slot.getPath(), slot.getPluginId())
-                 + ": a link puts its files in the folder of another session, " + other.u8string()
-                 + ". Save As gives this session a folder of its own";
+        pending.nativeKept.push_back ({ index,
+            location + " - " + pluginNameOf (slot)
+                + ": a link puts its files in the folder of another session, " + other.u8string()
+                + ". Save As gives this session a folder of its own" });
     };
     if (! lv2StateRoot.empty())
     {
         for (int track = 0; track < Session::kNumTracks; ++track)
             if (strips[(size_t) track]->isNativeLv2Loaded())
                 checkStateFolder (strips[(size_t) track]->getNativeLv2Slot(), session.lv2StateTagFor (track),
-                                  "Track " + std::to_string (track + 1), pluginNormalizationTrackOwner (track));
+                                  trackSlotName (track), pluginNormalizationTrackOwner (track));
         for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
             for (int slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
                 if (auxLaneStrips[(size_t) lane].isNativeLv2Loaded (slot))
                     checkStateFolder (auxLaneStrips[(size_t) lane].getNativeLv2Slot (slot), lv2AuxStateTag (lane, slot),
-                                      "Aux " + std::to_string (lane + 1) + " slot " + std::to_string (slot + 1),
-                                      pluginNormalizationAuxOwner (lane, slot));
+                                      auxSlotName (lane, slot), pluginNormalizationAuxOwner (lane, slot));
     }
 #endif
+    if (failed) error = pending.failures();
     prepared = std::move (pending);
     return ! failed;
 }
@@ -3579,7 +3618,7 @@ void AudioEngine::setLv2StateSessionDirectory ([[maybe_unused]] const std::files
 }
 
 bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
-                                             const PreparedPluginState* prepared,
+                                             PreparedPluginState* prepared,
                                              std::string* error,
                                              [[maybe_unused]] const std::filesystem::path& lv2StagingRoot)
 {
@@ -3602,13 +3641,10 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
     }
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     const auto lv2CaptureRoot = capturePluginState && lv2StagingRoot.empty() ? inPlaceRoot : lv2StagingRoot;
-    const auto lv2Kept = [&prepared] (int owner)
-    {
-        return prepared != nullptr && std::find (prepared->lv2Kept.begin(), prepared->lv2Kept.end(), owner)
-                                          != prepared->lv2Kept.end();
-    };
 #endif
-    // Built-ins and multisample snapshot controls without pausing DSP.
+    // Built-ins and multisample snapshot controls without pausing DSP. Here as below,
+    // a plug-in that is offline because it could not be restarted is still read: one
+    // that refused its saved state is not loaded.
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         auto& track = session.track (t);
@@ -3618,9 +3654,7 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
             auto& builtinSlot = strip.getBuiltinSlot();
             bindBuiltinStateToLoadedIdentity (
                 track.builtinUnitId, track.builtinStateBase64, builtinSlot.getPluginId());
-            if (! strip.builtinReloadFailed())
-                captureNativeState (builtinSlot, track.builtinStateBase64,
-                                     "track built-in", t);
+            captureNativeState (builtinSlot, track.builtinStateBase64, "track built-in", t);
         }
         else if (! strip.builtinReloadFailed())
         {
@@ -3638,7 +3672,7 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
         auto& multisampleSlot = strip.getNativeMultisampleSlot();
         const auto& portable = multisampleLoads->portableRestores[(size_t) pluginNormalizationTrackOwner (t)];
         std::vector<std::uint8_t> liveState;
-        if (persistedSoundfont.isNotEmpty() && portable && ! strip.nativeMultisampleReloadFailed()
+        if (persistedSoundfont.isNotEmpty() && portable
             && portable->slotGeneration == multisampleSlot.generation()
             && track.nativeMultisampleLocator == portable->locator
             && portable->resolvedPath == multisampleSlot.getLoadedSoundfontPath()
@@ -3653,9 +3687,7 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 "multisample", track.nativeMultisamplePath,
                 track.nativeMultisampleStateBase64,
                 persistedSoundfont.toStdString());
-            if (! strip.nativeMultisampleReloadFailed())
-                captureNativeState (multisampleSlot, track.nativeMultisampleStateBase64,
-                                    "track multisample", t);
+            captureNativeState (multisampleSlot, track.nativeMultisampleStateBase64, "track multisample", t);
         }
         else if (! strip.nativeMultisampleReloadFailed())
         {
@@ -3678,10 +3710,7 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     lane.builtinUnitId[(size_t) s],
                     lane.builtinStateBase64[(size_t) s],
                     builtinSlot.getPluginId());
-                if (! strip.builtinReloadFailed (s))
-                    captureNativeState (builtinSlot,
-                                         lane.builtinStateBase64[(size_t) s],
-                                         "aux built-in", s);
+                captureNativeState (builtinSlot, lane.builtinStateBase64[(size_t) s], "aux built-in", s);
             }
             else if (! strip.builtinReloadFailed (s))
             {
@@ -3728,8 +3757,6 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
         ~ResumeGuard() { if (active) e.resumeProcessing(); }
     };
     const ResumeGuard resumeGuard { *this, capturePluginState };
-    // A native token is sampled after the flush and before the read, so a
-    // change landing during the read stays unsaved.
     PluginStateTokens stateTokens {};
     std::array<bool, kPluginStateSlots> uncaptured {};
     if (capturePluginState) stateTokens = livePluginStates();
@@ -3738,6 +3765,30 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
     {
         if (saved.keptLastKnown) uncaptured[index] = true;
         else stateTokens[index] = saved.token;
+    };
+    // Whether a native slot is to be read rather than keep the state the session
+    // holds. The token is sampled after the flush and before the read, so a change
+    // landing during the read stays unsaved.
+    [[maybe_unused]] const auto beginNativeCapture = [&] (auto& slot, int owner, PluginStateKind kind)
+    {
+        const auto index = pluginStateIndex (owner, kind);
+        uncaptured[index] = prepared->keepsNative (index);
+        if (uncaptured[index]) return false;
+        slot.flushPendingWrites();
+        stateTokens[index] = pluginStateTokenOf (slot);
+        return true;
+    };
+    bool nativeFailed = false;
+    [[maybe_unused]] const auto keepNative = [&] (const auto& slot, const std::string& location,
+                                                  int owner, PluginStateKind kind)
+    {
+        const auto index = pluginStateIndex (owner, kind);
+        uncaptured[index] = true;
+        nativeFailed = true;
+        prepared->nativeKept.push_back ({ index,
+            location + " - " + pluginNameOf (slot)
+                + (kind == PluginStateKind::Lv2 ? ": its state, or a file it uses, could not be saved"
+                                                : ": it did not return its state") });
     };
 
     for (int t = 0; t < Session::kNumTracks; ++t)
@@ -3768,13 +3819,10 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 "CLAP", track.nativeClapPath, track.nativeClapPluginId,
                 track.nativeClapStateBase64,
                 nativeSlot.getPath(), nativeSlot.getPluginId());
-            if (capturePluginState && ! strip.nativeClapReloadFailed())
-            {
-                nativeSlot.flushPendingWrites();
-                stateTokens[pluginStateIndex (owner, PluginStateKind::Clap)] = pluginStateTokenOf (nativeSlot);
-                captureNativeState (nativeSlot, track.nativeClapStateBase64,
-                                    "track CLAP", t);
-            }
+            if (capturePluginState
+                && beginNativeCapture (nativeSlot, owner, PluginStateKind::Clap)
+                && ! captureNativeState (nativeSlot, track.nativeClapStateBase64, "track CLAP", t))
+                keepNative (nativeSlot, trackSlotName (t), owner, PluginStateKind::Clap);
         }
         else if (! strip.hasPendingNativeClapRestore()
                  && ! strip.nativeClapReloadFailed())
@@ -3801,15 +3849,10 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 nativeSlot.setStateDirectory (lv2StateDirFor (lv2CaptureRoot, session.lv2StateTagFor (t)));
             // Preserve the carried blob when a plugin can't serialize (no state
             // extension / save failure) - don't wipe it on a save round-trip.
-            if (capturePluginState && lv2Kept (owner))
-                uncaptured[pluginStateIndex (owner, PluginStateKind::Lv2)] = true;
-            else if (capturePluginState && ! strip.nativeLv2ReloadFailed())
-            {
-                nativeSlot.flushPendingWrites();
-                stateTokens[pluginStateIndex (owner, PluginStateKind::Lv2)] = pluginStateTokenOf (nativeSlot);
-                captureNativeState (nativeSlot, track.nativeLv2StateBase64,
-                                    "track LV2", t);
-            }
+            if (capturePluginState
+                && beginNativeCapture (nativeSlot, owner, PluginStateKind::Lv2)
+                && ! captureNativeState (nativeSlot, track.nativeLv2StateBase64, "track LV2", t))
+                keepNative (nativeSlot, trackSlotName (t), owner, PluginStateKind::Lv2);
         }
         else if (! strip.hasPendingNativeLv2Restore()
                  && ! strip.nativeLv2ReloadFailed())
@@ -3829,13 +3872,10 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 nativeSlot.getPath(), nativeSlot.getPluginId());
             // See the LV2 block above: preserve the carried blob when the plugin
             // can't serialize.
-            if (capturePluginState && ! strip.nativeVst3ReloadFailed())
-            {
-                nativeSlot.flushPendingWrites();
-                stateTokens[pluginStateIndex (owner, PluginStateKind::Vst3)] = pluginStateTokenOf (nativeSlot);
-                captureNativeState (nativeSlot, track.nativeVst3StateBase64,
-                                    "track VST3", t);
-            }
+            if (capturePluginState
+                && beginNativeCapture (nativeSlot, owner, PluginStateKind::Vst3)
+                && ! captureNativeState (nativeSlot, track.nativeVst3StateBase64, "track VST3", t))
+                keepNative (nativeSlot, trackSlotName (t), owner, PluginStateKind::Vst3);
         }
         else if (! strip.hasPendingNativeVst3Restore()
                  && ! strip.nativeVst3ReloadFailed())
@@ -3852,13 +3892,10 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
             bindNativeStateToLoadedIdentity (
                 "AU", track.nativeAuIdentifier, track.nativeAuStateBase64,
                 nativeSlot.getPluginId());
-            if (capturePluginState && ! strip.nativeAuReloadFailed())
-            {
-                nativeSlot.flushPendingWrites();
-                stateTokens[pluginStateIndex (owner, PluginStateKind::Au)] = pluginStateTokenOf (nativeSlot);
-                captureNativeState (nativeSlot, track.nativeAuStateBase64,
-                                    "track AU", t);
-            }
+            if (capturePluginState
+                && beginNativeCapture (nativeSlot, owner, PluginStateKind::Au)
+                && ! captureNativeState (nativeSlot, track.nativeAuStateBase64, "track AU", t))
+                keepNative (nativeSlot, trackSlotName (t), owner, PluginStateKind::Au);
         }
         else if (! strip.hasPendingNativeAuRestore()
                  && ! strip.nativeAuReloadFailed())
@@ -3898,14 +3935,10 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     lane.nativeClapPluginId[(size_t) s],
                     lane.nativeClapStateBase64[(size_t) s],
                     nativeSlot.getPath(), nativeSlot.getPluginId());
-                if (capturePluginState && ! strip.nativeClapReloadFailed (s))
-                {
-                    nativeSlot.flushPendingWrites();
-                    stateTokens[pluginStateIndex (owner, PluginStateKind::Clap)] = pluginStateTokenOf (nativeSlot);
-                    captureNativeState (nativeSlot,
-                                        lane.nativeClapStateBase64[(size_t) s],
-                                        "aux CLAP", s);
-                }
+                if (capturePluginState
+                    && beginNativeCapture (nativeSlot, owner, PluginStateKind::Clap)
+                    && ! captureNativeState (nativeSlot, lane.nativeClapStateBase64[(size_t) s], "aux CLAP", s))
+                    keepNative (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Clap);
             }
             else if (! strip.hasPendingNativeClapRestore (s)
                      && ! strip.nativeClapReloadFailed (s))
@@ -3931,16 +3964,10 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     nativeSlot.setStateDirectory (lv2StateDirFor (lv2CaptureRoot, lv2AuxStateTag (a, s)));
                 // See the track block above: preserve the carried blob when the
                 // plugin can't serialize.
-                if (capturePluginState && lv2Kept (owner))
-                    uncaptured[pluginStateIndex (owner, PluginStateKind::Lv2)] = true;
-                else if (capturePluginState && ! strip.nativeLv2ReloadFailed (s))
-                {
-                    nativeSlot.flushPendingWrites();
-                    stateTokens[pluginStateIndex (owner, PluginStateKind::Lv2)] = pluginStateTokenOf (nativeSlot);
-                    captureNativeState (nativeSlot,
-                                        lane.nativeLv2StateBase64[(size_t) s],
-                                        "aux LV2", s);
-                }
+                if (capturePluginState
+                    && beginNativeCapture (nativeSlot, owner, PluginStateKind::Lv2)
+                    && ! captureNativeState (nativeSlot, lane.nativeLv2StateBase64[(size_t) s], "aux LV2", s))
+                    keepNative (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Lv2);
             }
             else if (! strip.hasPendingNativeLv2Restore (s)
                      && ! strip.nativeLv2ReloadFailed (s))
@@ -3959,14 +3986,10 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     lane.nativeVst3PluginId[(size_t) s],
                     lane.nativeVst3StateBase64[(size_t) s],
                     nativeSlot.getPath(), nativeSlot.getPluginId());
-                if (capturePluginState && ! strip.nativeVst3ReloadFailed (s))
-                {
-                    nativeSlot.flushPendingWrites();
-                    stateTokens[pluginStateIndex (owner, PluginStateKind::Vst3)] = pluginStateTokenOf (nativeSlot);
-                    captureNativeState (nativeSlot,
-                                        lane.nativeVst3StateBase64[(size_t) s],
-                                        "aux VST3", s);
-                }
+                if (capturePluginState
+                    && beginNativeCapture (nativeSlot, owner, PluginStateKind::Vst3)
+                    && ! captureNativeState (nativeSlot, lane.nativeVst3StateBase64[(size_t) s], "aux VST3", s))
+                    keepNative (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Vst3);
             }
             else if (! strip.hasPendingNativeVst3Restore (s)
                      && ! strip.nativeVst3ReloadFailed (s))
@@ -3984,14 +4007,10 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     "AU", lane.nativeAuIdentifier[(size_t) s],
                     lane.nativeAuStateBase64[(size_t) s],
                     nativeSlot.getPluginId());
-                if (capturePluginState && ! strip.nativeAuReloadFailed (s))
-                {
-                    nativeSlot.flushPendingWrites();
-                    stateTokens[pluginStateIndex (owner, PluginStateKind::Au)] = pluginStateTokenOf (nativeSlot);
-                    captureNativeState (nativeSlot,
-                                        lane.nativeAuStateBase64[(size_t) s],
-                                        "aux AU", s);
-                }
+                if (capturePluginState
+                    && beginNativeCapture (nativeSlot, owner, PluginStateKind::Au)
+                    && ! captureNativeState (nativeSlot, lane.nativeAuStateBase64[(size_t) s], "aux AU", s))
+                    keepNative (nativeSlot, auxSlotName (a, s), owner, PluginStateKind::Au);
             }
             else if (! strip.hasPendingNativeAuRestore (s)
                      && ! strip.nativeAuReloadFailed (s))
@@ -4005,7 +4024,8 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
 
     if (capturePluginState)
         pluginStateCapture = { pluginNormalizationEpoch, pluginStateReceipts.size(), stateTokens, uncaptured };
-    return true;
+    if (nativeFailed && error != nullptr) *error = prepared->failures();
+    return ! nativeFailed;
 }
 
 void AudioEngine::releaseAllPluginResources()

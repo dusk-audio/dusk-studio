@@ -49,12 +49,20 @@ public:
         parameters.addParameter (STR16 ("A1"), nullptr, 0, 0.0, ParameterInfo::kCanAutomate, Probe::kGroupA1, kA);
         parameters.addParameter (STR16 ("B1"), nullptr, 0, 0.0, ParameterInfo::kCanAutomate, Probe::kGroupB1, kB);
         parameters.addParameter (STR16 ("A2"), nullptr, 0, 0.0, ParameterInfo::kCanAutomate, Probe::kGroupA2, kA);
+        // New parameters go here, in the last unit. A binding from a standard-host session
+        // names a parameter by its place in that host's list, which goes unit by unit.
+        parameters.addParameter (STR16 ("State Answer"), nullptr, 3, 0.0,
+                                 ParameterInfo::kNoFlags, Probe::kStateAnswer, kB);
         return kResultOk;
     }
 
     tresult PLUGIN_API setParamNormalized (ParamID id, ParamValue value) override
     {
         if (id == Probe::kRefuseFlushes) refuseFlushes = value >= 0.5;
+        if (id == Probe::kStateAnswer)
+            stateAnswer = value > 0.9 ? kInternalError
+                        : value > 0.6 ? kResultFalse
+                        : value > 0.3 ? kNotImplemented : kResultOk;
         return SingleComponentEffect::setParamNormalized (id, value);
     }
 
@@ -138,6 +146,7 @@ public:
     tresult PLUGIN_API getState (IBStream* state) override
     {
         if (state == nullptr) return kInvalidArgument;
+        if (stateAnswer != kResultOk) return stateAnswer;
         int32 written = 0;
         return state->write (&dspGain, sizeof (dspGain), &written) == kResultOk
                    && written == sizeof (dspGain)
@@ -185,6 +194,7 @@ private:
     double dspGain = Probe::kDefaultGain;
     int32 flushes = 0, queueErrors = 0, activations = 0;
     bool active = false, refuseFlushes = false;
+    tresult stateAnswer = kResultOk;
 };
 } // namespace
 } // namespace Steinberg::Vst

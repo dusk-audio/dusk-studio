@@ -51,6 +51,8 @@ struct HostControl
     void (CLAP_ABI *reenter) (const clap_plugin_t*, void (*fn) (void*), void* context);
     void (CLAP_ABI *markDirtyOnDestroy) (const clap_plugin_t*);
     const HostProbe* (CLAP_ABI *probe) (const clap_plugin_t*);
+    void (CLAP_ABI *markDirtyOnSave) (const clap_plugin_t*);
+    void (CLAP_ABI *failSaves) (const clap_plugin_t*, bool fail);
 };
 
 const HostControl& hostControl (const clap_plugin_t* plugin)
@@ -134,6 +136,29 @@ TEST_CASE ("CLAP host takes mark_dirty and value rescans as persistent state cha
     // the instance's first member, so that lands on live storage.
     f.control->markDirtyOnDestroy (f.plugin);
     f.instance.reset();
+}
+
+// A Save asks about a state it could not read, and must not about a plug-in that has
+// none to read.
+TEST_CASE ("ClapInstance tells a state that could not be saved from a plug-in without one",
+           "[clap][instance][state]")
+{
+    Fixture f;
+    std::vector<std::uint8_t> blob;
+    f.control->failSaves (f.plugin, true);
+    CHECK_FALSE (f.instance->saveState (blob));
+    f.control->failSaves (f.plugin, false);
+    CHECK (f.instance->saveState (blob));
+    CHECK (blob.size() == 20);
+
+    ClapBundle bundle;
+    ClapInstance without;
+    REQUIRE (bundle.load (DUSKSTUDIO_LATENCY_CLAP_FIXTURE_PATH, f.error));
+    REQUIRE (without.create (bundle, bundle.plugins().front().id, f.error));
+    const auto* plugin = without.getPlugin();
+    REQUIRE (plugin->get_extension (plugin, CLAP_EXT_STATE) == nullptr);
+    CHECK (without.saveState (blob));
+    CHECK (blob.empty());
 }
 
 TEST_CASE ("CLAP host stops handing back cookies once the plug-in rescans everything",

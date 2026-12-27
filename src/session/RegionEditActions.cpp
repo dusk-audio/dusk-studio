@@ -1005,10 +1005,10 @@ void captureNativeSlot (AudioEngine& engine, const char* format, Slot& slot,
 
 // Replay the single native rung selected by the source snapshot. The caller
 // enforces the session-restore precedence before entering here.
-template <typename LoadFn, typename RestoreStateFn, typename MarkFailedFn>
+template <typename LoadFn, typename RestoreStateFn, typename UnloadFn, typename MarkFailedFn>
 void applyNativeSlot (AudioEngine& engine, bool pathEmpty, bool stateEmpty,
                       const char* label, int idx, LoadFn&& load,
-                      RestoreStateFn&& restoreState, MarkFailedFn&& markFailed)
+                      RestoreStateFn&& restoreState, UnloadFn&& unload, MarkFailedFn&& markFailed)
 {
     if (pathEmpty) return;
 
@@ -1017,6 +1017,9 @@ void applyNativeSlot (AudioEngine& engine, bool pathEmpty, bool stateEmpty,
     bool loaded = load (err);
     if (loaded && ! stateEmpty && ! restoreState())
     {
+        // Loaded, it would play at its defaults, and the next save would store them
+        // over the state it refused.
+        unload();
         loaded = false;
         err = "state restore failed";
     }
@@ -1360,6 +1363,7 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
                 { return strip.loadNativeClap (
                     dusk::fs::resolveSessionPluginPath (s.clap.path), loadErr, s.clap.pluginId); },
                 [&] { return strip.getNativeClapSlot().loadState (s.clap.state); },
+                [&] { strip.unloadNativeClap(); },
                 [&] { strip.markNativeClapRestoreFailed(); });
             t.nativeClapPath = s.clap.path;
             t.nativeClapPluginId = s.clap.pluginId;
@@ -1380,6 +1384,7 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
                 { return strip.loadNativeLv2 (
                     dusk::fs::resolveSessionPluginPath (s.lv2.path), loadErr, s.lv2.pluginId); },
                 [&] { return strip.getNativeLv2Slot().loadState (s.lv2.state); },
+                [&] { strip.unloadNativeLv2(); },
                 [&] { strip.markNativeLv2RestoreFailed(); });
             t.nativeLv2Path = s.lv2.path;
             t.nativeLv2PluginId = s.lv2.pluginId;
@@ -1400,6 +1405,7 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
                 { return strip.loadNativeVst3 (
                     dusk::fs::resolveSessionPluginPath (s.vst3.path), loadErr, s.vst3.pluginId); },
                 [&] { return strip.getNativeVst3Slot().loadState (s.vst3.state); },
+                [&] { strip.unloadNativeVst3(); },
                 [&] { strip.markNativeVst3RestoreFailed(); });
             t.nativeVst3Path = s.vst3.path;
             t.nativeVst3PluginId = s.vst3.pluginId;
@@ -1417,8 +1423,11 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
             engine.suspendProcessing();
             std::string auErr;
             bool loaded = strip.loadNativeAu (s.auIdentifier, auErr);
-            if (loaded && ! s.auState.empty())
-                loaded = strip.getNativeAuSlot().loadState (s.auState);
+            if (loaded && ! s.auState.empty() && ! strip.getNativeAuSlot().loadState (s.auState))
+            {
+                strip.unloadNativeAu();
+                loaded = false;
+            }
             engine.resumeProcessing();
 
             if (! loaded)
@@ -1484,8 +1493,11 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
             engine.suspendProcessing();
             std::string builtinErr;
             bool loaded = strip.loadBuiltin (s.builtinUnitId, builtinErr);
-            if (loaded && ! s.builtinState.empty())
-                loaded = strip.getBuiltinSlot().loadState (s.builtinState);
+            if (loaded && ! s.builtinState.empty() && ! strip.getBuiltinSlot().loadState (s.builtinState))
+            {
+                strip.unloadBuiltin();
+                loaded = false;
+            }
             engine.resumeProcessing();
             if (! loaded)
             {

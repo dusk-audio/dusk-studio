@@ -374,6 +374,59 @@ TEST_CASE ("Vst3Instance flushes queued parameter changes into the state Save ca
     }
 }
 
+// A Save asks about a state it could not read, and must not about a plug-in that has
+// none to read. Both answer getState() with an error.
+TEST_CASE ("Vst3Instance tells a state it could not read from a plug-in that keeps none",
+           "[vst3][instance][state][regression]")
+{
+    ProbeInstance probe;
+    std::vector<std::uint8_t> saved { 1, 2, 3 };
+    const auto answer = [&probe] (double value) { probe.instance.setParamValue (Probe::kStateAnswer, value); };
+
+    SECTION ("one that has never had a state keeps none")
+    {
+        for (const double none : { Probe::kAnswerNotImplemented, Probe::kAnswerFalse })
+        {
+            CAPTURE (none);
+            saved = { 1, 2, 3 };
+            answer (none);
+            CHECK (probe.instance.saveState (saved));
+            CHECK (saved.empty());
+        }
+    }
+
+    SECTION ("an error is a failure at any time")
+    {
+        answer (Probe::kAnswerError);
+        CHECK_FALSE (probe.instance.saveState (saved));
+        CHECK (saved.empty());
+    }
+
+    SECTION ("so is any refusal after a state was read")
+    {
+        REQUIRE (probe.instance.saveState (saved));
+        for (const double refusal : { Probe::kAnswerNotImplemented, Probe::kAnswerFalse, Probe::kAnswerError })
+        {
+            CAPTURE (refusal);
+            answer (refusal);
+            CHECK_FALSE (probe.instance.saveState (saved));
+            CHECK (saved.empty());
+        }
+        answer (0.0);
+        CHECK (probe.instance.saveState (saved));
+        CHECK_FALSE (saved.empty());
+    }
+
+    SECTION ("and after one was restored")
+    {
+        REQUIRE (probe.instance.saveState (saved));
+        ProbeInstance reopened;
+        REQUIRE (reopened.instance.loadState (saved));
+        reopened.instance.setParamValue (Probe::kStateAnswer, Probe::kAnswerFalse);
+        CHECK_FALSE (reopened.instance.saveState (saved));
+    }
+}
+
 TEST_CASE ("NativeVst3Slot flushes bindings and queued edits before a capture",
            "[vst3][slot][state][regression]")
 {

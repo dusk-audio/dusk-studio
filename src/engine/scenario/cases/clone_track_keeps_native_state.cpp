@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <vector>
@@ -132,6 +133,39 @@ void runAfterAnEdit (ScenarioContext& ctx, const char* format, ReadFn&& read,
     undo.clearUndoHistory();
 }
 
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+// A plug-in that refuses the state it is given is left out, with that state kept, and a
+// copy of it is no different. Loaded, the copy would play at its defaults, and the next
+// save would write those over the state.
+void runRefusedState (ScenarioContext& ctx, const std::filesystem::path& fixture)
+{
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    const std::string refused = "AH9C";   // three bytes that are no state of the fixture's
+    auto& source = session.track (kSourceTrack);
+    source.nativeClapPath = fixture.u8string();
+    source.nativeClapPluginId = "studio.dusk.test.multi-bus";
+    source.nativeClapStateBase64 = refused;
+    engine.getChannelStrip (kSourceTrack).markNativeClapRestoreFailed();
+
+    auto& undo = engine.getUndoManager();
+    undo.clearUndoHistory();
+    undo.beginNewTransaction();
+    if (ctx.expect (undo.perform (new CloneTrackAction (session, engine, kSourceTrack, kCloneTrack)),
+                    "CLAP with a refused state: the clone action refused to run"))
+    {
+        const auto& strip = engine.getChannelStrip (kCloneTrack);
+        ctx.expect (! strip.isNativeClapLoaded() && strip.nativeClapReloadFailed(),
+                    "CLAP with a refused state: the clone plays at its defaults");
+        ctx.expect (engine.publishPluginStateForSave (true), "CLAP with a refused state: a save failed");
+        ctx.expect (savedClap (session.track (kCloneTrack)).state == refused
+                        && savedClap (source).state == refused,
+                    "CLAP with a refused state: a save wrote over it");
+    }
+    undo.clearUndoHistory();
+}
+#endif
+
 void clearTracks (ScenarioContext& ctx)
 {
     auto& session = ctx.session();
@@ -190,6 +224,8 @@ ScenarioResult runClone (ScenarioContext& ctx)
                        return true;
                    },
                    [&] (int track) { return engine.getChannelStrip (track).isNativeClapLoaded(); });
+        clearTracks (ctx);
+        runRefusedState (ctx, *fixture);
         clearTracks (ctx);
     }
     if (const auto fixture = find ("param_touch.clap"))

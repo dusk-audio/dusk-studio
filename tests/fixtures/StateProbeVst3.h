@@ -11,6 +11,7 @@ constexpr std::uint32_t kFlushes = 3;
 constexpr std::uint32_t kQueueErrors = 4;
 constexpr std::uint32_t kActivations = 5;
 constexpr std::uint32_t kRefuseFlushes = 6;   // set: process() rejects a zero-sample call
+constexpr std::uint32_t kStateAnswer = 7;     // what getState() answers instead of giving the state
 constexpr std::uint32_t kGroupA1 = 0x10001;
 constexpr std::uint32_t kGroupB1 = 0x10002;
 constexpr std::uint32_t kGroupA2 = 0x10003;
@@ -19,6 +20,10 @@ constexpr std::uint32_t kUndeclared = 99;
 constexpr double kDefaultGain = 0.5;
 constexpr double kReportedGain = 0.75;
 constexpr double kCounterScale = 1000.0;
+
+constexpr double kAnswerNotImplemented = 1.0 / 3.0;
+constexpr double kAnswerFalse = 2.0 / 3.0;
+constexpr double kAnswerError = 1.0;
 
 // The first input sample selects what the processor reports for the block.
 constexpr float kReportGain = 0.5f;

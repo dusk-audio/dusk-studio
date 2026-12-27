@@ -83,6 +83,7 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
     int32 discoveredEventInputs = 0;
 
     bool   created = false, active = false, processing = false;
+    bool   keepsState = false;   // the component has given or been given one
     double sampleRate = 0.0;
     int    maxFrames = 0;
     int    latencySamples = 0;
@@ -471,7 +472,7 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
         if (component)
             component->terminate();
         component = nullptr;
-        created = false;
+        created = keepsState = false;
         processData.unprepare();
     }
 };
@@ -1226,19 +1227,27 @@ stateblob::Streams streamsOf (MemoryStream& component, MemoryStream& controller)
 
 bool Vst3Instance::saveState (std::vector<uint8_t>& out) const
 {
+    out.clear();
     if (! impl->created) return false;
 
     MemoryStream compStream;
-    const bool hasComponent = impl->component->getState (&compStream) == kResultOk;
+    const auto result = impl->component->getState (&compStream);
+    const bool hasComponent = result == kResultOk;
+    // A plug-in without a state answers kNotImplemented, as the SDK's own classes
+    // do, or kResultFalse, as JUCE's do. From one that has had a state either is a
+    // failure like any other.
+    const bool mayKeepNone = ! impl->keepsState && (result == kNotImplemented || result == kResultFalse);
+    if (! hasComponent && ! mayKeepNone) return false;
     if (! hasComponent) compStream.setSize (0);
 
     MemoryStream ctrlStream;
     const bool hasController = impl->controller && impl->controller->getState (&ctrlStream) == kResultOk;
-    if (! hasComponent && ! hasController) return false;
+    if (! hasComponent && ! hasController) return true;
     if (! hasController) ctrlStream.setSize (0);
 
     auto streams = streamsOf (compStream, ctrlStream);
     streams.hasComponent = hasComponent;
+    impl->keepsState = impl->keepsState || streams.componentSize != 0;
     return stateblob::pack (streams, out);
 }
 
@@ -1251,6 +1260,7 @@ bool Vst3Instance::loadState (const std::vector<uint8_t>& in)
     bool componentOk = true;
     if (streams.hasComponent)
     {
+        impl->keepsState = impl->keepsState || streams.componentSize != 0;
         MemoryStream compStream (const_cast<uint8_t*> (streams.component), (TSize) streams.componentSize);
         componentOk = impl->component->setState (&compStream) == kResultOk;
         if (impl->controller)

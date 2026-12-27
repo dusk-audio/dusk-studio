@@ -397,7 +397,7 @@ bool ClapInstance::saveState (std::vector<uint8_t>& out) const
     if (plugin == nullptr) return false;
     const auto* st = static_cast<const clap_plugin_state_t*> (
         plugin->get_extension (plugin, CLAP_EXT_STATE));
-    if (st == nullptr || st->save == nullptr) return false;
+    if (st == nullptr || st->save == nullptr) return true;
 
     clap_ostream_t os {};
     os.ctx   = &out;

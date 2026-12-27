@@ -400,9 +400,16 @@ canonical source.
   Dusk Studio to pass on. It arrives now and counts as an edit, and a save
   right after it keeps it. A long drag while the insert was bypassed or asleep
   lost its last moves, and those arrive too.
+- **A save could leave out a plug-in's change without a word.** A CLAP, VST3,
+  LV2 or Audio Unit plug-in that failed to return its settings was saved with
+  the earlier ones, and the change counted as saved. The save names the plug-in
+  and asks now, as it does for one in the sandbox. A plug-in that went offline
+  because it could not be restarted is saved with the settings it has.
 - **Clone Track could leave out the last plug-in edit.** One the plug-in had
   yet to take in, such as a change made while the insert was bypassed, was
-  missing from the clone.
+  missing from the clone. A clone whose plug-in refused the settings played at
+  its defaults, and the next save stored those. It is offline now and keeps the
+  settings.
 - **An LV2 plug-in could come back with another file.** Two files of one name
   from different folders could change places in it at the second save, and a
   duplicated track could take the wrong one of them.

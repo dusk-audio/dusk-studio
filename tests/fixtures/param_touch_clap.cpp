@@ -76,6 +76,8 @@ struct Instance
     bool inFlush = false;
     bool markDirtyOnDestroy = false;
     bool markDirtyOnSave = false;
+    bool failSaves = false;
+    bool refuseActivation = false;
     HostProbe probe;
 };
 
@@ -326,6 +328,7 @@ bool CLAP_ABI stateSave (const clap_plugin_t* plugin, const clap_ostream_t* stre
         if (written <= 0 || (std::uint64_t) written > bytes.size() - offset) return false;
         offset += (std::size_t) written;
     }
+    if (self (plugin).failSaves) return false;
     // A change landing while the host reads the state, which the bytes above may lack.
     if (std::exchange (self (plugin).markDirtyOnSave, false))
         controlMarkDirty (plugin);
@@ -374,6 +377,9 @@ struct HostControl
     const HostProbe* (CLAP_ABI *probe) (const clap_plugin_t*);
     // Marks the state dirty from inside the next state save, once.
     void (CLAP_ABI *markDirtyOnSave) (const clap_plugin_t*);
+    // Whether every state save writes its bytes and then reports a failure.
+    void (CLAP_ABI *failSaves) (const clap_plugin_t*, bool fail);
+    void (CLAP_ABI *refuseActivation) (const clap_plugin_t*, bool refuse);
 };
 
 bool CLAP_ABI controlMarkDirty (const clap_plugin_t* plugin)
@@ -435,10 +441,20 @@ void CLAP_ABI controlMarkDirtyOnSave (const clap_plugin_t* plugin)
     self (plugin).markDirtyOnSave = true;
 }
 
+void CLAP_ABI controlFailSaves (const clap_plugin_t* plugin, bool fail)
+{
+    self (plugin).failSaves = fail;
+}
+
+void CLAP_ABI controlRefuseActivation (const clap_plugin_t* plugin, bool refuse)
+{
+    self (plugin).refuseActivation = refuse;
+}
+
 const HostControl kHostControl {
     controlMarkDirty, controlRequestFlush, controlRescan, controlClear,
     controlEditFromGui, controlReenter, controlMarkDirtyOnDestroy, controlProbe,
-    controlMarkDirtyOnSave
+    controlMarkDirtyOnSave, controlFailSaves, controlRefuseActivation
 };
 
 bool CLAP_ABI pluginInit (const clap_plugin_t* plugin)
@@ -464,7 +480,10 @@ void CLAP_ABI pluginDestroy (const clap_plugin_t* plugin)
     }
     delete instance;
 }
-bool CLAP_ABI pluginActivate (const clap_plugin_t*, double, uint32_t, uint32_t) { return true; }
+bool CLAP_ABI pluginActivate (const clap_plugin_t* plugin, double, uint32_t, uint32_t)
+{
+    return ! self (plugin).refuseActivation;
+}
 void CLAP_ABI pluginDeactivate (const clap_plugin_t*) {}
 bool CLAP_ABI pluginStart (const clap_plugin_t*) { return true; }
 void CLAP_ABI pluginStop (const clap_plugin_t*) {}

@@ -890,9 +890,15 @@ public:
         };
         std::array<Slot, Session::kNumTracks> tracks;
         std::array<std::array<Slot, AuxLaneParams::kMaxLanePlugins>, Session::kNumAuxLanes> aux;
-        // Owners whose LV2 plug-in keeps its last saved state, because a link
-        // makes its state folder another session's.
-        std::vector<int> lv2Kept;
+        // The slots of native plug-ins, by pluginStateIndex, that keep the state the
+        // session holds: a link makes an LV2 plug-in's folder another session's, or
+        // the state could not be read.
+        struct NativeSlot { std::size_t index = 0; std::string failure; };
+        std::vector<NativeSlot> nativeKept;
+
+        bool keepsNative (std::size_t index) const noexcept;
+        // Every slot that keeps an earlier state, and why, one per line.
+        std::string failures() const;
     };
     // Message thread only; consume the prepared snapshot before yielding to other edits.
     // Preparation changes no Session fields or native sidecar files. A slot whose
@@ -906,8 +912,11 @@ public:
     bool preparePluginStateForSave (PreparedPluginState&, std::string& error,
                                     const PreparedPluginState* keepFrom = nullptr,
                                     const std::filesystem::path& lv2StateRoot = {});
+    // A capture reads the native plug-ins here. False when one could not be read:
+    // it is one of prepared's kept slots then, all of which error lists, and the
+    // state of the others is in the Session.
     bool publishPluginStateForSave (bool capturePluginState = false,
-                                     const PreparedPluginState* prepared = nullptr,
+                                     PreparedPluginState* prepared = nullptr,
                                      std::string* error = nullptr,
                                      const std::filesystem::path& lv2StagingRoot = {});
     void setLv2StateSessionDirectory (const std::filesystem::path& sessionRoot);

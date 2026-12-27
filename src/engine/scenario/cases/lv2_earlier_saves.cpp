@@ -130,6 +130,13 @@ public:
         }
     }
 
+    // The state the session holds for each, the track's first.
+    std::pair<std::string, std::string> held() const
+    {
+        return { ctx.session().track (kTrackIndex).nativeLv2StateBase64,
+                 ctx.session().auxLane (0).nativeLv2StateBase64[0] };
+    }
+
     fs::path sessionFile() const { return ctx.sessionDir() / "session.json"; }
     fs::path stateFolder() const { return ctx.sessionDir() / "state"; }
 
@@ -255,8 +262,7 @@ ScenarioResult runStateFolderOfAnotherSession (ScenarioContext& ctx)
     auto& engine = ctx.engine();
     const auto theirs = contentsOf (other / "state");
     ctx.expect (! theirs.empty(), "the other session holds no state");
-    const auto lastSaved = std::make_pair (ctx.session().track (kTrackIndex).nativeLv2StateBase64,
-                                           ctx.session().auxLane (0).nativeLv2StateBase64[0]);
+    const auto lastSaved = plugins.held();
     const auto savedBaseline = engine.pluginStateBaseline();
     plugins.setGain (0.50);
 
@@ -272,9 +278,7 @@ ScenarioResult runStateFolderOfAnotherSession (ScenarioContext& ctx)
                 "Save anyway asked again: " + why);
     ctx.expect (engine.publishPluginStateForSave (true, &kept), "Save anyway did not save");
     ctx.expect (contentsOf (other / "state") == theirs, "the save changed the other session's files");
-    ctx.expect (std::make_pair (ctx.session().track (kTrackIndex).nativeLv2StateBase64,
-                                ctx.session().auxLane (0).nativeLv2StateBase64[0]) == lastSaved,
-                "Save anyway did not keep the last saved state");
+    ctx.expect (plugins.held() == lastSaved, "Save anyway did not keep the last saved state");
     auto baseline = engine.pluginStateBaseline();
     baseline.keepUncapturedFrom (savedBaseline);
     ctx.expect (engine.pluginStateChangedSince (baseline), "the changes count as saved");
@@ -302,6 +306,57 @@ ScenarioResult runStateFolderOfAnotherSession (ScenarioContext& ctx)
     ctx.expect (contentsOf (other / "state") != theirs, "a folder no session holds was not saved into");
     plugins.open (plugins.sessionFile());
     plugins.expectRestored ("the session saved through the link", 0.50, true);
+    return ctx.verdict();
+}
+
+// A state that cannot be written is one the save does not have. The save names that
+// plug-in alone and asks. Save anyway keeps its last saved state and takes the other
+// one fresh, and the change stays unsaved for the next save to take.
+ScenarioResult runStateThatCannotBeWritten (ScenarioContext& ctx)
+{
+    SavedPlugins plugins (ctx);
+    if (! plugins.load (*ctx.fixture ("file_state.lv2"), "urn:duskstudio:test:file-state")) return ctx.verdict();
+    plugins.saveWith (0.25);
+
+    auto& engine = ctx.engine();
+    const auto lastSaved = plugins.held();
+    const auto savedBaseline = engine.pluginStateBaseline();
+    plugins.setGain (0.50);
+    // A file where the track's slot keeps the plug-in's files.
+    const auto store = plugins.stateFolder() / "lv2" / "track01" / "copy";
+    const auto shelf = ctx.tempDir() / "shelf";
+    std::error_code error;
+    fs::rename (store, shelf, error);
+    if (! ctx.expect (! error && dusk::fs::writeStringToFile (store, "in the way"), "could not block the track's files"))
+        return ctx.verdict();
+
+    AudioEngine::PreparedPluginState refused, kept;
+    std::string why;
+    ctx.expect (engine.preparePluginStateForSave (refused, why, nullptr, ctx.sessionDir()),
+                "the save asked before it had read anything: " + why);
+    ctx.expect (! engine.publishPluginStateForSave (true, &refused, &why), "the save did not ask");
+    ctx.note (why);
+    ctx.expect (why.rfind ("Track 1 - ", 0) == 0 && why.find ('\n') == std::string::npos
+                    && why.find (": its state, or a file it uses, could not be saved") != std::string::npos,
+                "the track's plug-in is not named alone: " + why);
+    ctx.expect (plugins.held().first == lastSaved.first, "the refused save changed the track's last saved state");
+
+    ctx.expect (engine.preparePluginStateForSave (kept, why, &refused, ctx.sessionDir()) && why.empty()
+                    && engine.publishPluginStateForSave (true, &kept, &why) && why.empty(),
+                "Save anyway asked again: " + why);
+    const auto held = plugins.held();
+    ctx.expect (held.first == lastSaved.first, "Save anyway did not keep the track's last saved state");
+    ctx.expect (held.second != lastSaved.second, "Save anyway did not take the aux lane's state fresh");
+    auto baseline = engine.pluginStateBaseline();
+    baseline.keepUncapturedFrom (savedBaseline);
+    ctx.expect (engine.pluginStateChangedSince (baseline), "the change on the track counts as saved");
+
+    fs::remove (store, error);
+    if (! error) fs::rename (shelf, store, error);
+    if (! ctx.expect (! error, "could not put the track's files back: " + error.message())) return ctx.verdict();
+    plugins.save();
+    plugins.open (plugins.sessionFile());
+    plugins.expectRestored ("the save after it", 0.50, true);
     return ctx.verdict();
 }
 
@@ -405,6 +460,16 @@ std::optional<ScenarioResult> stateFolderOfAnotherSession (ScenarioContext& ctx)
    #endif
 }
 
+std::optional<ScenarioResult> stateThatCannotBeWritten (ScenarioContext& ctx)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_LV2
+    return runStateThatCannotBeWritten (ctx);
+   #else
+    (void) ctx;
+    return ScenarioResult::skip ("built without the native LV2 host");
+   #endif
+}
+
 std::optional<ScenarioResult> openThroughAnotherSessionsFolder (ScenarioContext& ctx)
 {
    #if DUSKSTUDIO_HAS_NATIVE_LV2
@@ -450,6 +515,14 @@ const ScenarioRegistrar otherSessionRegistrar { Scenario {
     Needs::Engine,
     { "file_state.lv2" },
     [] (ScenarioContext& ctx) { return stateFolderOfAnotherSession (ctx); }
+} };
+
+const ScenarioRegistrar cannotBeWrittenRegistrar { Scenario {
+    "lv2.save_asks_about_a_state_it_cannot_write",
+    { "lv2", "state", "session" },
+    Needs::Engine,
+    { "file_state.lv2" },
+    [] (ScenarioContext& ctx) { return stateThatCannotBeWritten (ctx); }
 } };
 
 const ScenarioRegistrar openRegistrar { Scenario {

@@ -435,10 +435,11 @@ bool AuInstance::saveState (std::vector<std::uint8_t>& out) const
     if (audioUnit == nullptr) return false;
     CFPropertyListRef state = nullptr;
     UInt32 size = sizeof state;
-    if (AudioUnitGetProperty (audioUnit, kAudioUnitProperty_ClassInfo,
-                              kAudioUnitScope_Global, 0, &state, &size) != noErr
-        || state == nullptr)
-        return false;
+    const auto status = AudioUnitGetProperty (audioUnit, kAudioUnitProperty_ClassInfo,
+                                              kAudioUnitScope_Global, 0, &state, &size);
+    // A unit that keeps nothing has no such property, or nothing in it.
+    if (status == kAudioUnitErr_InvalidProperty || (status == noErr && state == nullptr)) return true;
+    if (status != noErr) return false;
 
     CFErrorRef error = nullptr;
     CFDataRef data = CFPropertyListCreateData (kCFAllocatorDefault, state,

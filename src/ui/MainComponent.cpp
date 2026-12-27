@@ -3972,9 +3972,6 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         setStatusForPath ("Save failed", dir);
         return false;
     }
-    // Slots kept from an earlier attempt were the user's choice, not this Save's failure.
-    captureError.clear();
-
     // Save As to a different folder must take the audio along: copy every
     // session-owned file into the new dir and repoint the model BEFORE the
     // directory swap, so serialize below emits relative paths. Plain Ctrl+S
@@ -4027,10 +4024,30 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
             engine.setLv2StateSessionDirectory (ownsOldDir ? oldPath : std::filesystem::path {});
     };
 
+    // setSessionDirectory creates the dir + audio subdir if missing - safe
+    // to call even when the user picked an existing session folder.
+    session.setSessionDirectory (dir);
+
+    // On Save As, the LV2 file generation is built in scratch before any names
+    // go into the shared destination. Opaque state needs no second RPC. A native
+    // plug-in that cannot be read fails the save as a sandboxed one does above.
+    const auto lv2StagingRoot = consolidated.pluginStateStagingRoot();
+    const bool captured = engine.publishPluginStateForSave (true, &preparedPluginState, &captureError,
+                                                            lv2StagingRoot);
+    lv2DirectoryChanged = ! lv2StagingRoot.empty();
+    if (! captured)
+    {
+        undoSaveAs();
+        saveIncomplete = true;
+        setStatusForPath ("Save failed", dir);
+        return false;
+    }
+
     // Sidecar before the JSON: the notepad and session.json are one user-visible
-    // save, so a sidecar failure has to abort while the session still points at
-    // its old directory, rather than leave a "Saved" session whose notes never
-    // landed. writeAtomic creates the folder, so this works on a first save too.
+    // save, so a sidecar failure has to abort it and leave the session in its old
+    // directory, rather than leave a "Saved" session whose notes never landed.
+    // Not before the plug-ins are read, which can still end in a Cancel that saves
+    // nothing.
     const auto notepadTarget = dir.getChildFile ("notepad.md");
     if (! SessionSerializer::saveNotepad (dir, notepadText))
     {
@@ -4049,15 +4066,6 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         return false;
     }
 
-    // setSessionDirectory creates the dir + audio subdir if missing - safe
-    // to call even when the user picked an existing session folder.
-    session.setSessionDirectory (dir);
-
-    // On Save As, the LV2 file generation is built in scratch before any names
-    // go into the shared destination. Opaque state needs no second RPC.
-    const auto lv2StagingRoot = consolidated.pluginStateStagingRoot();
-    engine.publishPluginStateForSave (true, &preparedPluginState, nullptr, lv2StagingRoot);
-    lv2DirectoryChanged = ! lv2StagingRoot.empty();
     if (! SessionSerializer::publishPluginState (consolidated))
     {
         undoSaveAs();
