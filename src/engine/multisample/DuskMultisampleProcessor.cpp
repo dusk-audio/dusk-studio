@@ -758,18 +758,16 @@ bool DuskMultisampleProcessor::loadSfzFile (const juce::File& sfz,
     {
         const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
         ok = sfizz_load_file (impl->synth, path.c_str());
-        if (ok)
-        {
-            regions = sfizz_get_num_playable_regions (impl->synth);
-            missing = noteMissingFiles();
-        }
+        regions = sfizz_get_num_playable_regions (impl->synth);
+        missing = noteMissingFiles();
     }
     // Once an SFZ attempt reaches sfizz, stale SF2 choices no longer describe
     // its runtime. Both destructive failure paths discard that cached list,
     // while the retained path and preset index remain available for Retry.
     if (! ok)
     {
-        errorMessage = "sfizz_load_file failed for " + file.filename().u8string();
+        errorMessage = "sfizz_load_file failed for " + file.filename().u8string()
+                     + (missing.empty() ? "" : " - " + missing);
         clearRuntimeState();
         lastLoadError = errorMessage;
         return false;

@@ -168,6 +168,22 @@ TEST_CASE ("A soundfont restored without some of its files names the first of th
     CHECK (restored.getMissingFiles().empty());
 }
 
+TEST_CASE ("A soundfont that cannot be loaded without its included files names them", "[multisample][sfz]")
+{
+    const duskstudio::test::TempDirectory folder ("dusk-multisample-includes");
+    const auto sfz = folder.path() / "kit.sfz";
+    REQUIRE (dusk::fs::writeStringToFile (sfz, "#include \"keys/upper.sfz\"\n#include \"keys/lower.sfz\"\n"));
+
+    duskstudio::MultisampleBundle bundle;
+    duskstudio::DuskMultisampleProcessor processor;
+    std::string error;
+    REQUIRE (bundle.load (sfz.u8string(), error));
+    REQUIRE_FALSE (processor.create (bundle, {}, error));
+    CHECK (error == "sfizz_load_file failed for kit.sfz - 2 files could not be loaded: keys/lower.sfz, keys/upper.sfz");
+    CHECK (processor.getLastLoadError() == error);
+    CHECK (processor.getMissingFiles().empty());
+}
+
 TEST_CASE ("DuskMultisampleProcessor preserves its persisted path after a failed load",
            "[multisample][sfz]")
 {

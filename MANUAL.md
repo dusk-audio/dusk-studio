@@ -2259,7 +2259,7 @@ When a `.sf2` holds more than one preset (most GM/GS/XG SoundFonts do), a **pres
 
 The loaded file path and the chosen preset are saved with the session. If that preset can no longer be loaded, Dusk Studio reports the problem and falls back to preset 0 so the slot remains playable.
 
-If a soundfont can't be loaded — a corrupt file, or an `.sfz` with none of its `sample=` files to be found or read — the editor shows the reason. A failed first load leaves the slot empty; a failed Reload or Browse keeps the last successful file reference and remembers its SF2 preset for Reload or session restore, while Reload and Clear remain available.
+If a soundfont can't be loaded — a corrupt file, an `.sfz` that only includes other files and finds none of them, or one with none of its `sample=` files to be found or read — the editor shows the reason. A failed first load leaves the slot empty; a failed Reload or Browse keeps the last successful file reference and remembers its SF2 preset for Reload or session restore, while Reload and Clear remain available.
 
 A soundfont that finds only some of its files loads and plays what it has. The editor says how many are missing and names the first of them, for example "(2 files could not be loaded: A4.wav, B4.wav)". Put them back and press **Reload**. In a damaged `.sf2` these are the samples whose data is not in the file, and only an undamaged copy of it brings them back. Before a render that plays the track, Dusk Studio asks whether to go on without them; see *Soundfont files missing* in *Messages*.
 

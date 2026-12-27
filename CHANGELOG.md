@@ -447,9 +447,10 @@ canonical source.
   file had become shorter, cut its notes short without a word. So did a read
   that failed only once. A sample that failed to open while its instrument
   loaded played wrong, or closed Dusk Studio on the first note, and one that
-  was missing when it loaded left its notes out. The render now stops and names
-  the track. The soundfont editor names files that are missing, those a damaged
-  `.sf2` does not hold among them, and a bounce, mixdown, stem bounce or freeze
+  was missing when it loaded, or had nothing left behind its header, left its
+  notes out. The render now stops and names the track. The soundfont editor
+  names files that are missing, those a damaged `.sf2` does not hold and those
+  an `.sfz` includes among them, and a bounce, mixdown, stem bounce or freeze
   asks before it goes on without them or without a soundfont that is offline.
 - **A bounce finished without a take it could not read.** With a take's file
   gone, or on a drive unplugged part way through, the render was silent there
