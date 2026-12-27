@@ -836,14 +836,19 @@ std::optional<ScenarioResult> runMissingSoundfontFiles (GuiHost& host, ScenarioC
             std::error_code ignored;
             ctx.expect (std::filesystem::exists (movedMixdown, ignored), what + " wrote no file into the session's folder");
         }, [&host] { return host.clickModalButton ("Close"); }, what + " did not finish with a Close button", {}, kFreezeBoundMs });
-        steps->push_back ({ 0, [&host, &player, movedMixdown]
+        steps->push_back ({ 0, [&host, &player]
         {
             player.unloadFile();
-            std::error_code ignored;
-            std::filesystem::remove (movedMixdown, ignored);
             host.switchToStage (GuiHost::Stage::Mixing);
         }, [&host, &player] { return host.stageViewMatches (GuiHost::Stage::Mastering) && player.isLoaded(); },
            what + " did not open Mastering" });
+        // Mastering reads the file for its waveform, and Windows removes no file that is open.
+        steps->push_back ({ 0, [] {}, [movedMixdown]
+        {
+            std::error_code failed;
+            std::filesystem::remove (movedMixdown, failed);
+            return ! failed;
+        }, what + ": its file could not be removed" });
     };
     load();
     answer ("Mixdown over the soundfont loaded again", mix, "Render without them", "gone.wav", [&ctx, &session, moved]
@@ -874,10 +879,11 @@ std::optional<ScenarioResult> runMissingSoundfontFiles (GuiHost& host, ScenarioC
     steps->push_back ({ 300, [&host, &ctx, movedMixdown]
     {
         std::error_code ignored;
-        ctx.expect (host.modalStackEmpty() && host.hostedRenderCount() == 0 && ! host.renderRunning()
-                        && ! std::filesystem::exists (movedMixdown, ignored)
-                        && ! std::filesystem::exists (ctx.tempDir() / "mixdown.wav", ignored),
+        ctx.expect (host.modalStackEmpty() && host.hostedRenderCount() == 0 && ! host.renderRunning(),
                     "an answer given after another session opened started '" + host.modalText() + "'");
+        ctx.expect (! std::filesystem::exists (movedMixdown, ignored)
+                        && ! std::filesystem::exists (ctx.tempDir() / "mixdown.wav", ignored),
+                    "an answer given after another session opened wrote a mixdown");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
