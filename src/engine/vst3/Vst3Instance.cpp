@@ -1210,8 +1210,9 @@ void Vst3Instance::processBlock (const hosting::PortBuffers& io) noexcept
         newestBrought = pc.number;
     });
 
-    // Notes -> the event bus; CCs / pitch bend / channel pressure -> the
-    // IMidiMapping-assigned parameters (VST3 has no CC events by design).
+    // Notes, key pressure, program changes and SysEx -> the event bus; CCs / pitch bend /
+    // channel pressure -> the IMidiMapping-assigned parameters (VST3 has no CC events by
+    // design).
     if (io.midiIn != nullptr)
     {
         const auto isPanic = [] (const uint8_t* d) noexcept
@@ -1269,29 +1270,54 @@ void Vst3Instance::processBlock (const hosting::PortBuffers& io) noexcept
             const auto eventsFor = [&isPanic, releasable, recoveringMidi]
                                    (const uint8_t* d, int numBytes) mutable noexcept -> std::size_t
             {
-                if (numBytes < 3) return 0;
                 const auto status = (uint8_t) (d[0] & 0xF0u);
+                if (d[0] == 0xF0 || (status == 0xC0 && numBytes >= 2)) return 1;
+                if (numBytes < 3) return 0;
                 auto& onChannel = releasable[d[0] & 0x0Fu];
                 if (status == 0x90 && d[2] > 0)
                 {
                     if (recoveringMidi) return 0;
                     ++onChannel;
                 }
-                if (status == 0x90 || status == 0x80) return 1;
+                if (status == 0x90 || status == 0x80 || status == 0xA0) return 1;
                 if (isPanic (d)) return std::exchange (onChannel, 0);
                 return 0;
             };
             const auto addEvent = [&] (const uint8_t* d, int numBytes, int samplePosition) noexcept
             {
-                if (numBytes < 3) return;
                 const auto status  = (uint8_t) (d[0] & 0xF0u);
-                // Bend and pressure have already gone through parameter mapping.
-                if (status != 0xB0 && status != 0x80 && status != 0x90) return;
                 const auto channel = (int16_t) (d[0] & 0x0Fu);
                 Vst::Event ev {};
                 ev.busIndex     = 0;
                 ev.sampleOffset = samplePosition;
                 ev.flags        = Vst::Event::kIsLive;
+                if (d[0] == 0xF0)
+                {
+                    // The bytes outlive the call: they are the block's own.
+                    ev.type = Vst::Event::kDataEvent;
+                    ev.data = { (uint32) numBytes, Vst::DataEvent::kMidiSysEx, d };
+                    impl->inEvents.addEvent (ev);
+                    return;
+                }
+                if (status == 0xC0 && numBytes >= 2)
+                {
+                    // VST3 has no event for one. This is how JUCE's host sends it, and
+                    // what plug-ins built on JUCE take it from.
+                    ev.type = Vst::Event::kLegacyMIDICCOutEvent;
+                    ev.midiCCOut = { (uint8) Vst::kCtrlProgramChange, (int8) channel, (int8) d[1], 0 };
+                    impl->inEvents.addEvent (ev);
+                    return;
+                }
+                if (numBytes < 3) return;
+                if (status == 0xA0)
+                {
+                    ev.type = Vst::Event::kPolyPressureEvent;
+                    ev.polyPressure = { channel, (int16_t) d[1], (float) d[2] / 127.0f, -1 };
+                    impl->inEvents.addEvent (ev);
+                    return;
+                }
+                // Bend and channel pressure have already gone through parameter mapping.
+                if (status != 0xB0 && status != 0x80 && status != 0x90) return;
                 if (status == 0xB0)
                 {
                     // The block's own controllers went to their parameters

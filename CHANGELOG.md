@@ -424,6 +424,9 @@ canonical source.
   new latency that a plug-in built like Dusk Audio's reported went unheard, so
   a track with an older Tape Machine 2 played out of step with the others once
   you bypassed the machine in its editor. All of it arrives now.
+- **VST3 synths missed polyphonic pressure and program changes.** Dusk Studio
+  recorded them and played them back, but its VST3 host passed neither on, nor
+  SysEx from a keyboard. All three reach the synth now.
 - **A save could leave out a plug-in's change without a word.** A CLAP, VST3,
   LV2 or Audio Unit plug-in that failed to return its settings was saved with
   the earlier ones, and the change counted as saved. So did a change the plug-in

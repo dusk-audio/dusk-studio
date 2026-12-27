@@ -710,6 +710,27 @@ TEST_CASE ("a panic ends every held note on a VST3 synth that maps all notes off
     }
 }
 
+// A region plays the first two back, and a keyboard can send all three.
+TEST_CASE ("a hosted VST3 synth gets key pressure, program changes and SysEx",
+           "[vst3][fixture][midi][regression]")
+{
+    Vst3Probe probe;
+    REQUIRE (probe.load());
+    dusk::MidiBuffer block;
+    addMidi (block, 0x9A, 60, 100);
+    addMidi (block, 0xAA, 60, 77);
+    const std::array<std::uint8_t, 2> program { 0xCF, 12 };
+    REQUIRE (block.addEvent (program.data(), (int) program.size(), 3));
+    const std::array<std::uint8_t, 6> sysEx { 0xF0, 0x7D, 1, 2, 3, 0xF7 };
+    REQUIRE (block.addEvent (sysEx.data(), (int) sysEx.size(), 5));
+
+    REQUIRE_THAT (probe.run (&block), WithinAbs (0.1, 1.0e-6));
+    CHECK_THAT (probe.counter ("Pressed Key"), WithinAbs (10 * 128 + 60, 1.0e-6));
+    CHECK_THAT (probe.counter ("Key Pressure"), WithinAbs (77, 1.0e-6));
+    CHECK_THAT (probe.counter ("Program"), WithinAbs (15 * 128 + 12, 1.0e-6));
+    CHECK_THAT (probe.counter ("SysEx Bytes"), WithinAbs ((double) sysEx.size(), 1.0e-6));
+}
+
 TEST_CASE ("a hosted VST3 block bigger than the host's event list still ends its notes",
            "[vst3][fixture][panic][midi]")
 {
@@ -763,6 +784,18 @@ TEST_CASE ("a hosted VST3 block bigger than the host's event list still ends its
         addMidiAt (block, 0x80, 60, 0, kBlock - 1);
         probe.run (&block);
         REQUIRE_THAT (probe.heldNotes(), WithinAbs (1.0 / 16.0, 1.0e-6));   // 61 alone
+    }
+
+    SECTION ("a flood of key pressure between a note's start and its end")
+    {
+        dusk::MidiBuffer block;
+        addMidiAt (block, 0x90, 60, 100, 0);
+        for (int i = 0; i < kFlood; ++i)
+            addMidiAt (block, 0xA0, 60, (std::uint8_t) (i % 128), 1 + i * (kBlock - 2) / kFlood);
+        addMidiAt (block, 0x80, 60, 0, kBlock - 1);
+        probe.run (&block);
+        REQUIRE_THAT (probe.heldNotes(), WithinAbs (0.0, 1.0e-6));
+        REQUIRE_THAT (probe.noteOffsSeen(), WithinAbs (1.0, 1.0e-6));
     }
 
     SECTION ("more note-offs than the host can carry")

@@ -16,6 +16,10 @@ namespace Probe = duskstudio::test::mappedvst3;
 namespace EveryCc = duskstudio::test::everyccvst3;
 constexpr ParamID kHeldNotes = 200;
 constexpr ParamID kNoteOffsSeen = 201;
+constexpr ParamID kPressedKey = 202;    // channel and key of the last key pressure
+constexpr ParamID kKeyPressure = 203;
+constexpr ParamID kProgram = 204;       // channel and number of the last change
+constexpr ParamID kSysExBytes = 205;    // of the last whole message
 constexpr int32 kMaxHeldNotes = 16;
 constexpr int32 kMaxNoteOffsSeen = 65535;
 
@@ -39,6 +43,14 @@ public:
                                  ParameterInfo::kIsReadOnly, kHeldNotes);
         parameters.addParameter (STR16 ("Note Offs Seen"), nullptr, kMaxNoteOffsSeen, 0.0,
                                  ParameterInfo::kIsReadOnly, kNoteOffsSeen);
+        parameters.addParameter (STR16 ("Pressed Key"), nullptr, kMaxNoteOffsSeen, 0.0,
+                                 ParameterInfo::kIsReadOnly, kPressedKey);
+        parameters.addParameter (STR16 ("Key Pressure"), nullptr, kMaxNoteOffsSeen, 0.0,
+                                 ParameterInfo::kIsReadOnly, kKeyPressure);
+        parameters.addParameter (STR16 ("Program"), nullptr, kMaxNoteOffsSeen, 0.0,
+                                 ParameterInfo::kIsReadOnly, kProgram);
+        parameters.addParameter (STR16 ("SysEx Bytes"), nullptr, kMaxNoteOffsSeen, 0.0,
+                                 ParameterInfo::kIsReadOnly, kSysExBytes);
         held = 0;
         noteOffsSeen = 0;
         return kResultOk;
@@ -67,6 +79,18 @@ public:
                     noteOffsSeen = std::min (kMaxNoteOffsSeen, noteOffsSeen + 1);
                     removeNote (event.noteOff.channel, event.noteOff.pitch);
                 }
+                else if (event.type == Event::kPolyPressureEvent)
+                {
+                    show (kPressedKey, event.polyPressure.channel * 128 + event.polyPressure.pitch);
+                    show (kKeyPressure, (int32) (event.polyPressure.pressure * 127.0f + 0.5f));
+                }
+                else if (event.type == Event::kLegacyMIDICCOutEvent
+                         && event.midiCCOut.controlNumber == kCtrlProgramChange)
+                    show (kProgram, event.midiCCOut.channel * 128 + event.midiCCOut.value);
+                else if (event.type == Event::kDataEvent && event.data.type == DataEvent::kMidiSysEx
+                         && event.data.size >= 2 && event.data.bytes[0] == 0xF0
+                         && event.data.bytes[event.data.size - 1] == 0xF7)
+                    show (kSysExBytes, (int32) event.data.size);
             }
         }
         EditController::setParamNormalized (kHeldNotes,
@@ -90,6 +114,9 @@ private:
     // to fall back to synthesising note-offs for the notes it tracked, which is
     // the path this fixture exists to exercise.
     struct Note { int16 channel; int16 pitch; };
+
+    void show (ParamID id, int32 value)
+    { EditController::setParamNormalized (id, (ParamValue) value / (ParamValue) kMaxNoteOffsSeen); }
 
     void addNote (int16 channel, int16 pitch)
     {
