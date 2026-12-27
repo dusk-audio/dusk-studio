@@ -418,6 +418,12 @@ canonical source.
   picked in such an insert lost to a knob that a MIDI controller or the editor
   had moved before it. What you set last is what the plug-in plays and saves
   now.
+- **A VST3 plug-in's editor could show less than the plug-in did.** In Dusk
+  Studio's own host its meters stood still unless the plug-in fed them itself,
+  and a control that a MIDI controller moves stayed where it was on screen. A
+  new latency that a plug-in built like Dusk Audio's reported went unheard, so
+  a track with an older Tape Machine 2 played out of step with the others once
+  you bypassed the machine in its editor. All of it arrives now.
 - **A save could leave out a plug-in's change without a word.** A CLAP, VST3,
   LV2 or Audio Unit plug-in that failed to return its settings was saved with
   the earlier ones, and the change counted as saved. So did a change the plug-in

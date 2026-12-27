@@ -91,7 +91,9 @@ public:
     // Message thread, from the engine's drain timer. An insert that runs no blocks
     // takes no changes in, so more can be queued than its next block takes: the rest
     // follows from here. So do the values of a preset the plug-in announced from a
-    // thread of its own, behind those queued before it.
+    // thread of its own, behind those queued before it. The other way, the edit
+    // controller hears here what the processor reported, meters included, and what a
+    // mapped MIDI controller gave it.
     void moveWaitingChanges();
 
     // The editor asked to resize through IPlugFrame (message thread). The active
@@ -107,9 +109,9 @@ public:
     // touched. Message thread.
     int lastTouchedParamIndex() const noexcept;
 
-    // True once after the plugin signalled kLatencyChanged (restartComponent).
-    // The caller reactivates the instance under the engine gate and recomputes
-    // PDC - VST3 only re-reads latency across a setActive cycle.
+    // True once after the plugin signalled kLatencyChanged or kReloadComponent
+    // (restartComponent). The caller reactivates the instance under the engine gate
+    // and recomputes PDC - VST3 only re-reads latency across a setActive cycle.
     bool consumeLatencyChanged() noexcept;
 
     // kIoChanged blocks processBlock until the engine has fenced the audio

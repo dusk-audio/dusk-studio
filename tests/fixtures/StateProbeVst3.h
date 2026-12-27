@@ -17,7 +17,9 @@ constexpr std::uint32_t kKnob = 9;            // set: the gain turned to this in
 constexpr std::uint32_t kPreset = 10;         // set: a preset with this gain, picked in the editor
 constexpr std::uint32_t kBehind = 11;         // set: the controller has the host's gain only once process() does
 constexpr std::uint32_t kEditorState = 12;    // what getEditorState() answers: kEditorStateGiven gives one
-constexpr std::uint32_t kMeanwhile = 13;      // set: the gain the editor sends while the host next reads it
+constexpr std::uint32_t kMeanwhile = 13;      // set: the gain the editor sends while the host next reads or sets it
+constexpr std::uint32_t kLatency = 14;        // reported with a new latency, which the controller announces when it hears of it
+constexpr std::uint32_t kGainsHeard = 15;     // how often the host has set the controller's gain
 constexpr std::uint32_t kGroupA1 = 0x10001;
 constexpr std::uint32_t kGroupB1 = 0x10002;
 constexpr std::uint32_t kGroupA2 = 0x10003;
@@ -25,6 +27,7 @@ constexpr std::uint32_t kUndeclared = 99;
 
 constexpr double kDefaultGain = 0.5;
 constexpr double kReportedGain = 0.75;
+constexpr double kHighestGain = 0.95;         // the processor goes no higher, and reports where it stopped
 constexpr double kCounterScale = 1000.0;
 
 constexpr double kAnswerNotImplemented = 1.0 / 3.0;
@@ -40,6 +43,12 @@ constexpr double kEditorStateError = 1.0;
 constexpr float kReportGain = 0.5f;
 constexpr float kReportUndeclared = 0.25f;
 constexpr float kReportEmptyQueue = 0.125f;
+constexpr float kReportLatency = 0.03125f;
+constexpr std::uint32_t kNewLatency = 64;
 // Or has it reject the block.
 constexpr float kRefuseBlock = 0.0625f;
+
+// The MIDI controller the plug-in maps to its gain.
+constexpr int kMappedChannel = 15;
+constexpr int kMappedController = 20;
 } // namespace duskstudio::test::stateprobevst3

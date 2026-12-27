@@ -1,6 +1,7 @@
 #include "public.sdk/source/main/pluginfactory.h"
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"
 #include "pluginterfaces/base/ibstream.h"
+#include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "StateProbeVst3.h"
 
@@ -17,13 +18,35 @@ namespace Probe = duskstudio::test::stateprobevst3;
 // delivered to process() and saved as the component state, the way a processor
 // separate from its controller does. A preset picked in the editor changes it at
 // once, and the host is told that the values are new, as DAF plug-ins do it.
-class StateProbeEffect final : public SingleComponentEffect
+class StateProbeEffect final : public SingleComponentEffect, public IMidiMapping
 {
 public:
     static FUnknown* createInstance (void*)
     {
         return static_cast<IAudioProcessor*> (new StateProbeEffect);
     }
+
+    tresult PLUGIN_API queryInterface (const TUID iid, void** object) override
+    {
+        if (FUnknownPrivate::iidEqual (iid, IMidiMapping::iid))
+        {
+            *object = static_cast<IMidiMapping*> (this);
+            addRef();
+            return kResultOk;
+        }
+        return SingleComponentEffect::queryInterface (iid, object);
+    }
+    uint32 PLUGIN_API addRef() override { return SingleComponentEffect::addRef(); }
+    uint32 PLUGIN_API release() override { return SingleComponentEffect::release(); }
+
+    tresult PLUGIN_API getMidiControllerAssignment (int32 bus, int16 channel, CtrlNumber controller, ParamID& id) override
+    {
+        if (bus != 0 || channel != Probe::kMappedChannel || controller != Probe::kMappedController) return kResultFalse;
+        id = Probe::kGain;
+        return kResultTrue;
+    }
+
+    uint32 PLUGIN_API getLatencySamples() override { return latency; }
 
     tresult PLUGIN_API initialize (FUnknown* context) override
     {
@@ -66,6 +89,10 @@ public:
                                  ParameterInfo::kNoFlags, Probe::kEditorState, kB);
         parameters.addParameter (STR16 ("Meanwhile"), nullptr, 0, 0.0,
                                  ParameterInfo::kNoFlags, Probe::kMeanwhile, kB);
+        parameters.addParameter (STR16 ("Latency"), nullptr, 0, 0.0,
+                                 ParameterInfo::kIsReadOnly, Probe::kLatency, kB);
+        parameters.addParameter (STR16 ("Gains Heard"), nullptr, 0, 0.0,
+                                 ParameterInfo::kIsReadOnly, Probe::kGainsHeard, kB);
         return kResultOk;
     }
 
@@ -76,7 +103,13 @@ public:
             stateAnswer = value > 0.9 ? kInternalError
                         : value > 0.6 ? kResultFalse
                         : value > 0.3 ? kNotImplemented : kResultOk;
-        if (id == Probe::kGain && isBehind()) return kResultOk;
+        if (id == Probe::kGain)
+        {
+            ++gainsHeard;
+            sendMeanwhile();
+            if (isBehind()) return kResultOk;
+        }
+        if (id == Probe::kLatency && componentHandler != nullptr) componentHandler->restartComponent (kLatencyChanged);
         if (id == Probe::kKnob) turnKnob (value);
         if (id == Probe::kPreset)
         {
@@ -90,17 +123,13 @@ public:
     ParamValue PLUGIN_API getParamNormalized (ParamID id) override
     {
         const auto held = SingleComponentEffect::getParamNormalized (id);
-        const auto meanwhile = SingleComponentEffect::getParamNormalized (Probe::kMeanwhile);
-        if (id == Probe::kGain && meanwhile > 0.0)
-        {
-            SingleComponentEffect::setParamNormalized (Probe::kMeanwhile, 0.0);
-            turnKnob (meanwhile);
-        }
+        if (id == Probe::kGain) sendMeanwhile();
         switch (id)
         {
             case Probe::kFlushes:     return (double) flushes / Probe::kCounterScale;
             case Probe::kQueueErrors: return (double) queueErrors / Probe::kCounterScale;
             case Probe::kActivations: return (double) activations / Probe::kCounterScale;
+            case Probe::kGainsHeard:  return (double) gainsHeard / Probe::kCounterScale;
             default:                  return held;
         }
     }
@@ -137,6 +166,12 @@ public:
                 dspGain = value;
                 if (isBehind()) SingleComponentEffect::setParamNormalized (Probe::kGain, value);
             }
+        auto* outChanges = data.outputParameterChanges;
+        if (dspGain > Probe::kHighestGain)
+        {
+            dspGain = Probe::kHighestGain;
+            if (outChanges != nullptr) report (*outChanges, Probe::kGain, 0, dspGain);
+        }
         if (data.numSamples == 0) return kResultOk;
 
         if (data.numInputs != 1 || data.numOutputs != 1 || data.inputs == nullptr
@@ -155,7 +190,6 @@ public:
             }
         }
 
-        auto* outChanges = data.outputParameterChanges;
         if (outChanges == nullptr) return kResultOk;
         report (*outChanges, Probe::kMeter, 0, peak);
         report (*outChanges, Probe::kMeter, data.numSamples - 1, peak);
@@ -171,6 +205,11 @@ public:
         {
             int32 index = -1;
             if (outChanges->addParameterData (Probe::kGain, index) == nullptr) ++queueErrors;
+        }
+        else if (trigger == Probe::kReportLatency)
+        {
+            latency = Probe::kNewLatency;
+            report (*outChanges, Probe::kLatency, 0, 1.0);
         }
         return kResultOk;
     }
@@ -218,6 +257,14 @@ private:
         performEdit (Probe::kGain, gain);
     }
 
+    void sendMeanwhile()
+    {
+        const auto gain = SingleComponentEffect::getParamNormalized (Probe::kMeanwhile);
+        if (gain <= 0.0) return;
+        SingleComponentEffect::setParamNormalized (Probe::kMeanwhile, 0.0);
+        turnKnob (gain);
+    }
+
     // Turns a call down before it reads anything the call brought.
     tresult refuse()
     {
@@ -251,7 +298,8 @@ private:
     }
 
     double dspGain = Probe::kDefaultGain;
-    int32 flushes = 0, queueErrors = 0, activations = 0;
+    int32 flushes = 0, queueErrors = 0, activations = 0, gainsHeard = 0;
+    uint32 latency = 0;
     bool active = false, refuseFlushes = false;
     tresult stateAnswer = kResultOk;
 };

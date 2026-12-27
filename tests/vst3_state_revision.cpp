@@ -12,6 +12,7 @@
 #include "engine/vst3/Vst3HostContext.h"
 #include "engine/vst3/Vst3Instance.h"
 #include "engine/vst3/Vst3ParameterChanges.h"
+#include "foundation/MidiBuffer.h"
 #include "fixtures/ManyParamsVst3.h"
 #include "fixtures/StateProbeVst3.h"
 #include "support/AllocationObserver.h"
@@ -51,12 +52,12 @@ struct ProbeInstance
         REQUIRE (instance.activate (48000.0, kFrames, error));
         adapter.prepare (instance.portLayout(), kFrames);
     }
-    void process (float trigger = 0.0f)
+    void process (float trigger = 0.0f, const dusk::MidiBuffer* midi = nullptr)
     {
         left.fill (0.0f);
         right.fill (0.0f);
         left[0] = trigger;
-        adapter.process (instance, left.data(), right.data(), kFrames);
+        adapter.process (instance, left.data(), right.data(), kFrames, nullptr, nullptr, midi);
     }
     double value (std::uint32_t id) const
     {
@@ -241,6 +242,10 @@ TEST_CASE ("Vst3Instance revisions follow the plug-in's persistent edits only", 
         CHECK (probe.instance.stateRevision() == before);
         (void) probe.instance.consumeLatencyChanged();
         (void) probe.instance.consumeIoChanged();
+        // A plug-in that asks to be reloaded is restarted, as for a new latency.
+        handler.restartComponent (Vst::kReloadComponent);
+        CHECK (probe.instance.consumeLatencyChanged());
+        CHECK (probe.instance.stateRevision() == before);
         handler.restartComponent (Vst::kParamValuesChanged);
         const auto afterValues = probe.instance.stateRevision();
         CHECK (afterValues > before);
@@ -544,6 +549,169 @@ TEST_CASE ("A VST3 plug-in ends with the gain the user set last, from the knob o
     probe.instance.moveWaitingChanges();
     probe.process();
     CHECK (probe.instance.stateRevision() == settled);
+}
+
+// The edit controller, and with it the editor, knows only what the host tells it: how
+// high a meter stands, where the processor took a knob. DAF's VST3s announce a new
+// latency that way too.
+TEST_CASE ("A VST3's edit controller gets what its processor reports",
+           "[vst3][instance][state][regression]")
+{
+    ProbeInstance probe;
+    probe.process();
+    probe.instance.moveWaitingChanges();
+    const auto blockAndTimer = [&probe] (float trigger, const dusk::MidiBuffer* midi = nullptr)
+    {
+        probe.process (trigger, midi);
+        probe.instance.moveWaitingChanges();
+    };
+    const auto gain = [&probe] { return probe.value (Probe::kGain); };
+    auto& controller = *static_cast<Steinberg::Vst::IEditController*> (probe.instance.editController());
+
+    SECTION ("a meter, which leaves the session unchanged")
+    {
+        const auto before = probe.instance.stateRevision();
+        for (const float level : { 0.3f, 0.7f, 0.7f, 0.0f })
+        {
+            blockAndTimer (level);
+            CHECK_THAT (probe.value (Probe::kMeter), WithinAbs (level, 1e-12));
+        }
+        CHECK (probe.instance.stateRevision() == before);
+    }
+
+    SECTION ("a control, every time the processor moves it")
+    {
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            blockAndTimer (Probe::kReportGain);
+            CHECK_THAT (gain(), WithinAbs (Probe::kReportedGain, 1e-12));
+            probe.instance.setParamValue (Probe::kGain, 0.3);
+            CHECK_THAT (gain(), WithinAbs (0.3, 1e-12));
+        }
+        blockAndTimer (Probe::kReportGain);
+        controller.setParamNormalized (Probe::kPreset, 0.2);
+        CHECK_THAT (gain(), WithinAbs (0.2, 1e-12));
+        blockAndTimer (Probe::kReportGain);
+        CHECK_THAT (gain(), WithinAbs (Probe::kReportedGain, 1e-12));
+    }
+
+    SECTION ("but not over an edit made since")
+    {
+        probe.process (Probe::kReportGain);
+        int told = 0;   // times the controller hears of the gain
+        SECTION ("with a MIDI-bound control")
+        {
+            probe.instance.setParamValue (Probe::kGain, 0.3);
+        }
+        SECTION ("in the editor")
+        {
+            controller.setParamNormalized (Probe::kKnob, 0.3);
+        }
+        // One of a bridged plug-in sends its edits from a thread of its own.
+        SECTION ("in the editor while the report comes")
+        {
+            controller.setParamNormalized (Probe::kMeanwhile, 0.3);
+            told = 2;
+        }
+        const auto before = probe.counter (Probe::kGainsHeard);
+        probe.instance.moveWaitingChanges();
+        CHECK (probe.counter (Probe::kGainsHeard) == before + told);
+        CHECK_THAT (gain(), WithinAbs (0.3, 1e-12));
+        blockAndTimer (0.0f);
+        CHECK_THAT (gain(), WithinAbs (0.3, 1e-12));
+        std::vector<std::uint8_t> saved;
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (0.3, 1e-12));
+    }
+
+    // The controller has these. One that picks a preset by a parameter would pick it once
+    // more, and undo the knob turned since.
+    SECTION ("but nothing the host wrote itself")
+    {
+        probe.instance.setParamValue (Probe::kPreset, 0.2);
+        probe.process();
+        controller.setParamNormalized (Probe::kKnob, 0.6);
+        for (int tick = 0; tick < 2; ++tick)
+        {
+            probe.instance.moveWaitingChanges();
+            CHECK_THAT (gain(), WithinAbs (0.6, 1e-12));
+            probe.process();
+        }
+    }
+
+    SECTION ("what it made of the user's own edit")
+    {
+        SECTION ("in a block")
+        {
+            probe.instance.setParamValue (Probe::kGain, 1.0);
+            blockAndTimer (0.0f);
+        }
+        SECTION ("in a save")
+        {
+            probe.instance.setParamValue (Probe::kGain, 1.0);
+            REQUIRE (probe.instance.flushPendingWrites());
+        }
+        SECTION ("on the way into a render")
+        {
+            for (int i = 0; i <= 1000; ++i)
+                probe.handler().performEdit (Probe::kGain, i / 1000.0);
+            REQUIRE (probe.instance.reactivate (96000.0, kFrames, probe.error));
+        }
+        CHECK_THAT (gain(), WithinAbs (Probe::kHighestGain, 1e-12));
+    }
+
+    SECTION ("the control a MIDI controller moves")
+    {
+        const std::array<std::uint8_t, 3> message { (std::uint8_t) (0xB0 | Probe::kMappedChannel),
+                                                    (std::uint8_t) Probe::kMappedController, 32 };
+        dusk::MidiBuffer midi;
+        REQUIRE (midi.addEvent (message.data(), (int) message.size(), 7));
+        const auto before = probe.instance.stateRevision();
+        blockAndTimer (0.0f, &midi);
+        CHECK_THAT (gain(), WithinAbs (32.0 / 127.0, 1e-12));
+        CHECK (probe.instance.stateRevision() == before);
+        // One the plug-in turned down has not moved it.
+        probe.instance.setParamValue (Probe::kGain, 0.4);
+        blockAndTimer (0.0f);
+        blockAndTimer (Probe::kRefuseBlock, &midi);
+        CHECK_THAT (gain(), WithinAbs (0.4, 1e-12));
+    }
+
+    // Older DAF builds report the latency from before the change, so the value can be the
+    // one the controller has.
+    SECTION ("a new latency, whatever value comes with it")
+    {
+        CHECK (probe.instance.getLatencySamples() == 0);
+        CHECK_FALSE (probe.instance.consumeLatencyChanged());
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            blockAndTimer (Probe::kReportLatency);
+            CHECK (probe.instance.consumeLatencyChanged());
+            REQUIRE (probe.instance.reactivate (48000.0, kFrames, probe.error));
+            CHECK (probe.instance.getLatencySamples() == (int) Probe::kNewLatency);
+            blockAndTimer (0.0f);
+            CHECK_FALSE (probe.instance.consumeLatencyChanged());
+        }
+    }
+
+    // DAF's report it with the first block too, when it is what the plug-in was activated
+    // with. A restart would cut the sound as playback starts.
+    SECTION ("but no latency it was activated with")
+    {
+        REQUIRE (probe.instance.reactivate (48000.0, kFrames, probe.error));
+        blockAndTimer (Probe::kReportLatency);
+        CHECK (probe.instance.consumeLatencyChanged());
+        REQUIRE (probe.instance.reactivate (48000.0, kFrames, probe.error));
+        blockAndTimer (Probe::kReportLatency);
+        CHECK_FALSE (probe.instance.consumeLatencyChanged());
+
+        probe.handler().restartComponent (Steinberg::Vst::kLatencyChanged);
+        REQUIRE (probe.instance.reactivate (48000.0, kFrames, probe.error));
+        blockAndTimer (Probe::kReportLatency);
+        CHECK (probe.instance.consumeLatencyChanged());
+    }
+
+    CHECK (probe.counter (Probe::kQueueErrors) == 0);
 }
 
 // A Save asks about a state it could not read, and must not about a plug-in that has

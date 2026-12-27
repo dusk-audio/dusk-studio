@@ -629,7 +629,8 @@ void AudioEngine::printPerfTable()
 // native format's calls stay behind its own flag. 30 Hz matches PluginSlot's own
 // drain cadence; a tick over empty rings is a few atomic operations per slot. A CLAP
 // insert no block is running also gets its plug-in's flush requests and queued writes
-// here. An LV2 or VST3 one that runs again gets what its ring had no room for.
+// here. An LV2 or VST3 one that runs again gets what its ring had no room for, and a
+// VST3's edit controller what its processor reported.
 void AudioEngine::serviceNativeParamQueues()
 {
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
