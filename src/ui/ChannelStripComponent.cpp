@@ -1274,7 +1274,7 @@ void ChannelStripComponent::openPluginEditor()
             // Dry-pass this strip while the editor constructs - sampler
             // editors can block processBlock on their internal loader lock
             // for seconds, which would stall the whole audio callback.
-            const juce::SpinLock::ScopedLockType processExclusion (
+            const std::lock_guard<dusk::SpinLock> processExclusion (
                 pluginSlot.getProcessLock());
             duskstudio::platform::withX11PeerCreation ([&]
             {

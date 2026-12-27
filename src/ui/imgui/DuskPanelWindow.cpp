@@ -760,10 +760,15 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
         bool hasKeyboard() const noexcept { return keyboardFocused; }
 
+        bool drawnAtPresentSizeForScenario() const
+        {
+            return framesShown > 0 && getWidth() == drawnWidth && getHeight() == drawnHeight
+                && std::abs (getWindow().getScaleFactor() - drawnScale) <= 1.0e-6;
+        }
+
         bool drawnCurrentForScenario() const
         {
-            if (framesShown == 0 || getWidth() != drawnWidth || getHeight() != drawnHeight
-                || std::abs (getWindow().getScaleFactor() - drawnScale) > 1.0e-6
+            if (! drawnAtPresentSizeForScenario()
                 || coverStep (owner.coverDim()) != drawnCoverStep
                 || owner.paletteKey() != drawnPalette)
                 return false;
@@ -914,6 +919,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         void onResize (const ResizeEvent& event) override
         {
             noteActivity ("a resize");
+            owner.resizeAskedAt.reset();
             DGL::ImGuiTopLevelWidget::onResize (event);
         }
 
@@ -1413,6 +1419,22 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
     void timerCallback() override { refreshGeometry(); }
 
+    void noteSizeAskedFor (const Geometry& wanted)
+    {
+        const auto size = std::pair { wanted.width, wanted.height };
+        if (std::exchange (sizeAskedFor, size) != size) resizeAskedAt = std::chrono::steady_clock::now();
+    }
+
+    // A child follows a resized shell at the next poll, and X11 confirms its size later
+    // still. Until it has drawn there, a control is not where the last frame shows it.
+    bool drawnInPlaceForScenario() const
+    {
+        static constexpr auto kLongestResize = std::chrono::seconds (1);
+        if (resizeAskedAt && std::chrono::steady_clock::now() - *resizeAskedAt < kLongestResize) return false;
+        return panelWidget != nullptr && panelWidget->drawnAtPresentSizeForScenario()
+            && ! (callbacks.geometry && callbacks.geometry() != lastGeometry);
+    }
+
     void refreshGeometry (std::uint32_t x11ExposedBackgroundArgb = 0)
     {
         if (! callbacks.geometry || ! host.isOpen())
@@ -1422,6 +1444,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         {
             const bool shrinkingFromTop = wanted.y > lastGeometry.y && wanted.height < lastGeometry.height
                                        && wanted.width == lastGeometry.width;
+            noteSizeAskedFor (wanted);
             lastGeometry = wanted;
             // A move resizes nothing, and a scale change on a surface that keeps its
             // size reports no resize either. Before the call, which can close the window.
@@ -1715,6 +1738,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     dw::KnobAtlas knobAtlas;
     dw::DragState drag;
     Geometry lastGeometry;
+    std::pair<std::uint32_t, std::uint32_t> sizeAskedFor { 0, 0 };
+    std::optional<std::chrono::steady_clock::time_point> resizeAskedAt;   // until the child has it
     PanelShellKeys shellKeys = PanelShellKeys::all;
     std::string capturePath;
     struct CaptureRegion { int x, y, width, height; };
@@ -1874,6 +1899,7 @@ bool DuskPanelWindow::open (std::uintptr_t nativeParent, Geometry geometry)
 {
     impl->openedStamp = PanelCover::stamp();
     impl->lastGeometry = geometry;
+    impl->sizeAskedFor = { geometry.width, geometry.height };
     impl->framesDrawn = 0;
     impl->shown = true;
     // A panel's action can open another panel from inside its own frame, and the new
@@ -1896,6 +1922,7 @@ const std::string& DuskPanelWindow::lastOpenFailure() const noexcept
 
 void DuskPanelWindow::setGeometry (Geometry geometry)
 {
+    impl->noteSizeAskedFor (geometry);
     impl->host.setGeometry ({ geometry.x, geometry.y, geometry.width, geometry.height,
                               geometry.scaleFactor });
 }
@@ -2228,8 +2255,10 @@ bool DuskPanelWindow::drawnSinceForScenario (std::chrono::steady_clock::time_poi
     return std::all_of (windows.begin(), windows.end(), [since] (const auto* window)
     {
         const auto* widget = window->impl->panelWidget;
-        return ! window->isOpen() || ! window->isShown() || window->impl->framesPausedForScenario
-            || widget == nullptr || widget->frameBegunForScenario() >= since || widget->drawnCurrentForScenario();
+        if (! window->isOpen() || ! window->isShown() || window->impl->framesPausedForScenario || widget == nullptr)
+            return true;
+        return window->impl->drawnInPlaceForScenario()
+            && (widget->frameBegunForScenario() >= since || widget->drawnCurrentForScenario());
     });
 }
 bool DuskPanelWindow::drawingForScenario() noexcept
@@ -2249,10 +2278,15 @@ void DuskPanelWindow::framesOnDemandForScenario (bool onDemand, bool floor) noex
 }
 DuskPanelWindow* DuskPanelWindow::openForScenario (const std::string& logTag) noexcept
 {
+    // One still being torn down counts as open, but a newer one with its tag comes first.
+    DuskPanelWindow* closing = nullptr;
     for (auto* window : liveWindows())
-        if (window->isOpen() && window->impl->logTag == logTag)
-            return window;
-    return nullptr;
+    {
+        if (! window->isOpen() || window->impl->logTag != logTag) continue;
+        if (! window->impl->host.isClosing()) return window;
+        closing = window;
+    }
+    return closing;
 }
 bool DuskPanelWindow::takesTextForScenario()
 {
@@ -2275,7 +2309,8 @@ std::vector<std::string> DuskPanelWindow::behindForScenario()
     {
         const auto* widget = window->impl->panelWidget;
         if (window->isOpen() && window->isShown() && ! window->impl->framesPausedForScenario
-            && widget != nullptr && ! widget->drawnCurrentForScenario())
+            && widget != nullptr
+            && ! (window->impl->drawnInPlaceForScenario() && widget->drawnCurrentForScenario()))
             tags.push_back (window->impl->logTag);
     }
     return tags;

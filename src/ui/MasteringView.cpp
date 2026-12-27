@@ -110,6 +110,7 @@ MasteringView::~MasteringView()
 {
     stopTimer();
     alive.reset();
+    loadedSession.reset();
     dropPageInput();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     // The windows reach back into this view through their callbacks and views, so they
@@ -384,9 +385,16 @@ void MasteringView::openPage (const MasteringShell::Placement& placement)
         state.waveform = waveformSnapshot;
         return state;
     };
-    services.load = [this] { later ([this] { doLoadPrompt(); }); };
-    services.loadLatest = [this] { later ([this] { doLoadLatestMixdown(); }); };
-    services.exportMaster = [this] (float x, float y) { later ([this, x, y] { doExport (x, y); }); };
+    const auto afterClick = [this] (std::function<void()> action)
+    {
+        dusk::callAsync ([guard = std::weak_ptr<char> (loadedSession), action = std::move (action)]
+        {
+            if (! guard.expired()) action();
+        });
+    };
+    services.load = [this, afterClick] { afterClick ([this] { doLoadPrompt(); }); };
+    services.loadLatest = [this, afterClick] { afterClick ([this] { doLoadLatestMixdown(); }); };
+    services.exportMaster = [this, afterClick] (float x, float y) { afterClick ([this, x, y] { doExport (x, y); }); };
     services.rewind = [this] { if (! engine.isRenderClaimed()) engine.getMasteringPlayer().setPlayhead (0); };
     services.play = [this] { if (! engine.isRenderClaimed()) engine.getMasteringPlayer().play(); };
     services.stop = [this] { if (! engine.isRenderClaimed()) engine.getMasteringPlayer().stop(); };
@@ -549,7 +557,10 @@ void MasteringView::sessionReplaced()
     // shows: its timer rests while it is hidden.
     releaseMonoWithPhaseOff();
     compPresetChoice = 0;
+    loadedSession = std::make_shared<char>();
    #if DUSKSTUDIO_HAS_NATIVE_UI
+    // A session may open on another stage, out of reach of the export's Close button.
+    if (exportPanel && ! exportPanel->hasUnfinishedRender()) exportPanel.reset();
     for (auto& module : modules)
         if (module->window != nullptr)
             module->window->sessionReplaced();
@@ -1086,7 +1097,7 @@ void MasteringView::doLoadPrompt()
         startDir = sessionDir;
 
     filebrowser::choose ({ "Load mix to master", startDir, "*.wav;*.aiff;*.flac", filebrowser::Mode::Open, false },
-                         [this, guard = std::weak_ptr<char> (alive)] (const std::filesystem::path& chosen)
+                         [this, guard = std::weak_ptr<char> (loadedSession)] (const std::filesystem::path& chosen)
                          {
                              if (! guard.expired() && ! chosen.empty()) loadFile (chosen);
                          });
@@ -1124,7 +1135,7 @@ void MasteringView::doExport (float x, float y)
     menu.addHeader ("Export master as");
     const auto item = [this, &menu] (int preset, const char* text)
     {
-        menu.addItem (preset, text, true, false, [this, preset, guard = std::weak_ptr<char> (alive)]
+        menu.addItem (preset, text, true, false, [this, preset, guard = std::weak_ptr<char> (loadedSession)]
         {
             if (! guard.expired()) openExportBrowser (preset);
         });
@@ -1156,6 +1167,21 @@ bool MasteringView::clickExportForScenario (const std::string& label)
    #endif
 }
 
+std::optional<std::array<float, 2>> MasteringView::exportControlForScenario (const std::string& label) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    auto at = exportPanel ? exportPanel->controlForScenario (label) : std::nullopt;
+    if (! at) return std::nullopt;
+    const auto area = exportArea();
+    (*at)[0] += (float) area.x;
+    (*at)[1] += (float) area.y;
+    return at;
+   #else
+    (void) label;
+    return std::nullopt;
+   #endif
+}
+
 void MasteringView::dropExportForScenario()
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -1165,19 +1191,22 @@ void MasteringView::dropExportForScenario()
    #endif
 }
 
-void MasteringView::beginExport (const std::filesystem::path& target, int preset)
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ms::Rect MasteringView::exportArea() const
+{
+    const auto size = shell.size();
+    const int width = std::min (size[0], imgui::RenderProgressView::kWidth);
+    const int height = std::min (size[1], imgui::RenderProgressView::kHeight);
+    return { (size[0] - width) / 2, (size[1] - height) / 2, width, height };
+}
+#endif
+
+void MasteringView::beginExport (const RenderDestination& destination, int preset)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (exportPanel || ! shown()) return;
     imgui::DuskPanelWindow::Callbacks callbacks;
-    callbacks.geometry = [this]
-    {
-        const auto size = shell.size();
-        const int width = std::min (size[0], imgui::RenderProgressView::kWidth);
-        const int height = std::min (size[1], imgui::RenderProgressView::kHeight);
-        return toWindowGeometry (geometryFor ({ (size[0] - width) / 2, (size[1] - height) / 2,
-                                                width, height }).bounds);
-    };
+    callbacks.geometry = [this] { return toWindowGeometry (geometryFor (exportArea()).bounds); };
     callbacks.shortcut = shell.shortcut;
     auto close = [this]
     {
@@ -1190,12 +1219,12 @@ void MasteringView::beginExport (const std::filesystem::path& target, int preset
             later ([] { alerts::info ("Copy path", "The clipboard is unavailable."); });
     };
     exportPanel = std::make_unique<ms::MasterExport>();
-    if (exportPanel->open (session, engine, target, preset, shellParent, std::move (callbacks),
+    if (exportPanel->open (session, engine, destination, preset, shellParent, std::move (callbacks),
                            std::move (close), std::move (copy)))
         return;
     exportPanel.reset();
    #else
-    (void) target;
+    (void) destination;
     (void) preset;
    #endif
     alerts::info ("Export master", "The progress window could not open. The export did not start.");
@@ -1208,12 +1237,13 @@ void MasteringView::openExportBrowser (int preset)
 
     filebrowser::choose ({ "Export master", dir / ("master." + extension), "*." + extension,
                            filebrowser::Mode::Save, false },
-        [this, preset, extension, guard = std::weak_ptr<char> (alive)] (const std::filesystem::path& out)
+        [this, preset, extension, guard = std::weak_ptr<char> (loadedSession)] (const std::filesystem::path& out)
         {
             if (guard.expired() || out.empty()) return;
             auto target = out;
             if (! sameExtension (target, extension))
                 target.replace_extension (extension);
+            const RenderDestination destination (target);
 
             // The render reads the mix while it writes the master, so replacing the mix
             // would destroy it; it is refused before anything asks.
@@ -1223,11 +1253,11 @@ void MasteringView::openExportBrowser (int preset)
                 return;
             }
 
-            auto launch = [this, preset, target, guard]
+            auto launch = [this, preset, destination, guard]
             {
-                if (! guard.expired()) beginExport (target, preset);
+                if (! guard.expired()) beginExport (destination, preset);
             };
-            if (! isFile (target))
+            if (! destination.replaces)
             {
                 launch();
                 return;

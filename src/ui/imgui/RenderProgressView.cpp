@@ -28,6 +28,10 @@ constexpr std::uint32_t kButtonFill = 0xff202024;
 constexpr std::uint32_t kButtonEdge = 0xff8e989b;
 constexpr std::uint32_t kButtonText = 0xffd0d0d0;
 constexpr double kTooltipDelay = 0.6;
+constexpr float kStatusSize = 13.0f;
+constexpr float kStatusRow = 20.0f;
+constexpr float kBarGap = 12.0f;
+constexpr float kBarRow = 24.0f;
 constexpr const char* kCopyTip = "Copy the full path to the clipboard.";
 
 int progressPercent (float progress)
@@ -96,21 +100,23 @@ std::string nodeId (Button button)
 }
 } // namespace
 
-RenderProgressView::Layout RenderProgressView::layout (float width, float height, bool warning)
+RenderProgressView::Layout RenderProgressView::layout (float width, float height, bool warning, bool failed)
 {
     Layout result;
     Rect area { 16.0f, 16.0f, std::max (0.0f, width - 32.0f), std::max (0.0f, height - 32.0f) };
     result.title = removeFromTop (area, 24.0f);
     removeFromTop (area, 4.0f);
-    result.status = removeFromTop (area, 20.0f);
+    result.status = removeFromTop (area, failed ? kStatusRow + kBarGap + kBarRow : kStatusRow);
     if (warning)
     {
         removeFromTop (area, 2.0f);
         result.warning = removeFromTop (area, 18.0f);
     }
-    removeFromTop (area, 12.0f);
-    result.bar = removeFromTop (area, 24.0f);
-    removeFromTop (area, 16.0f);
+    if (! failed)
+    {
+        removeFromTop (area, kBarGap);
+        result.bar = removeFromTop (area, kBarRow);
+    }
     auto row = removeFromBottom (area, 30.0f);
     result.buttons[static_cast<int> (Button::cancel)] = removeFromRight (row, 90.0f);
     result.buttons[static_cast<int> (Button::close)] = result.buttons[static_cast<int> (Button::cancel)];
@@ -183,7 +189,7 @@ std::optional<std::uint64_t> RenderProgressView::liveStamp()
     state = readState();
     StampHash hash;
     hash.add (size.x).add (size.y).add (scale).add (hovered).add (armed).add (shownTooltip).add (hoverTip)
-        .add (state.title).add (state.status).add (state.warning).add (state.finished).add (state.cancelling)
+        .add (state.title).add (state.status).add (state.warning).add (state.finished).add (state.failed).add (state.cancelling)
         .add (state.canCopyPath)
         .add (static_cast<int> (std::lround (std::clamp (state.progress, 0.0f, 1.0f) * laid.bar.w * scale)))
         .add (progressPercent (state.progress));
@@ -200,7 +206,7 @@ void RenderProgressView::draw (dw::Context& ctx, ImVec2 at, ImVec2 bounds)
     scale = std::max (0.01f, ctx.scale);
     state = readState();
     glyphs = {};
-    laid = layout (size.x / scale, size.y / scale, ! state.warning.empty());
+    laid = layout (size.x / scale, size.y / scale, ! state.warning.empty(), state.failed);
 
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const bool valid = ImGui::IsMousePosValid (&mouse);
@@ -259,19 +265,33 @@ void RenderProgressView::draw (dw::Context& ctx, ImVec2 at, ImVec2 bounds)
         glyphs.add (font, shownText);
     };
     line (laid.title, state.title, light ? theme.textBright : rgba (kTitle), face (ctx.fonts->valueLarge), 14.0f);
-    line (laid.status, state.status, light ? theme.textValue : rgba (kStatus), statusFont, 13.0f);
+    const auto statusColour = light ? theme.textValue : rgba (kStatus);
+    if (state.failed)
+    {
+        const float pixels = ctx.s (kStatusSize);
+        auto tl = toWindow (laid.status.x, laid.status.y);
+        tl.y += (kStatusRow * scale - pixels) * 0.5f;
+        glyphs.add (statusFont, drawPanelTextWrapped (*dl, statusFont, pixels, tl,
+                                                      toWindow (laid.status.x + laid.status.w, laid.status.y + laid.status.h),
+                                                      statusColour, state.status));
+    }
+    else
+        line (laid.status, state.status, statusColour, statusFont, kStatusSize);
     line (laid.warning, state.warning, light ? consolePalette (true).compGold : rgba (kWarning), face (ctx.fonts->title), 13.0f);
 
-    const auto barTl = toWindow (laid.bar.x, laid.bar.y);
-    const auto barBr = toWindow (laid.bar.x + laid.bar.w, laid.bar.y + laid.bar.h);
-    const float fraction = std::clamp (state.progress, 0.0f, 1.0f);
-    dl->AddRectFilled (barTl, barBr, light ? theme.fieldFill : rgba (kBarFill), ctx.s (3.0f));
-    if (fraction > 0.0f)
-        dl->AddRectFilled (barTl, { barTl.x + (barBr.x - barTl.x) * fraction, barBr.y }, rgba (kBarDone), ctx.s (3.0f));
-    char percent[8];
-    std::snprintf (percent, sizeof percent, "%d%%", progressPercent (state.progress));
-    dw::text (ctx, face (ctx.fonts->title), ctx.s (13.0f), { barTl.x, (barTl.y + barBr.y - ctx.s (13.0f)) * 0.5f },
-              barBr.x - barTl.x, light ? theme.textBright : rgba (kBarText), percent);
+    if (! state.failed)
+    {
+        const auto barTl = toWindow (laid.bar.x, laid.bar.y);
+        const auto barBr = toWindow (laid.bar.x + laid.bar.w, laid.bar.y + laid.bar.h);
+        const float fraction = std::clamp (state.progress, 0.0f, 1.0f);
+        dl->AddRectFilled (barTl, barBr, light ? theme.fieldFill : rgba (kBarFill), ctx.s (3.0f));
+        if (fraction > 0.0f)
+            dl->AddRectFilled (barTl, { barTl.x + (barBr.x - barTl.x) * fraction, barBr.y }, rgba (kBarDone), ctx.s (3.0f));
+        char percent[8];
+        std::snprintf (percent, sizeof percent, "%d%%", progressPercent (state.progress));
+        dw::text (ctx, face (ctx.fonts->title), ctx.s (13.0f), { barTl.x, (barTl.y + barBr.y - ctx.s (13.0f)) * 0.5f },
+                  barBr.x - barTl.x, light ? theme.textBright : rgba (kBarText), percent);
+    }
 
     for (int i = 0; i < kNumButtons; ++i)
     {
@@ -346,17 +366,20 @@ std::vector<a11y::Node> RenderProgressView::accessibleNodes() const
     text ("status", laid.status, state.status, state.statusTip);
     text ("warning", laid.warning, state.warning, {});
 
-    a11y::Node bar;
-    bar.id = "render.progress";
-    bar.role = a11y::Role::meter;
-    bar.label = "Progress";
-    bar.value = static_cast<double> (std::clamp (state.progress, 0.0f, 1.0f));
-    bar.maximum = 1.0;
-    char percent[8];
-    std::snprintf (percent, sizeof percent, "%d%%", progressPercent (state.progress));
-    bar.valueText = percent;
-    bar.bounds = bounds (laid.bar);
-    nodes.push_back (std::move (bar));
+    if (! state.failed)
+    {
+        a11y::Node bar;
+        bar.id = "render.progress";
+        bar.role = a11y::Role::meter;
+        bar.label = "Progress";
+        bar.value = static_cast<double> (std::clamp (state.progress, 0.0f, 1.0f));
+        bar.maximum = 1.0;
+        char percent[8];
+        std::snprintf (percent, sizeof percent, "%d%%", progressPercent (state.progress));
+        bar.valueText = percent;
+        bar.bounds = bounds (laid.bar);
+        nodes.push_back (std::move (bar));
+    }
 
     for (int i = 0; i < kNumButtons; ++i)
     {

@@ -132,24 +132,34 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
     } });
     steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Save"); },
                         "export destination was not accepted", {}, kSettleBoundMs });
+    steps->push_back ({ 150, [] {}, [&host]
+    {
+        return host.panelFrames ("render").value_or (0) > 0 && host.panelFrames ("mastering-comp").value_or (0) > 0;
+    }, "the modules did not open again under the export's progress", {}, kSettleBoundMs });
+    steps->push_back ({ 150, [&host, &ctx]
+    { ctx.expect (topmostOrUnknown (host, "render"), "a module covers the export's progress"); } });
 
     // Export again onto that file, named without its extension: the file it
     // would really write is asked about, Cancel keeps it and Replace exports
-    // over it.
-    const auto exportOverExisting = [&host, &ctx, output]
+    // over it, over nothing else that has taken its name by then, and not from
+    // another session.
+    const auto exportOverExisting = [&host, &ctx, source, output]
     {
         std::ofstream (output, std::ios::binary | std::ios::trunc) << "not a master";
         const auto before = fileBytes (output);
-        const auto exportAs = [&host, &ctx, output] (std::vector<Step>& into)
+        const auto song = output.parent_path() / "song.json";
+        const auto exportAs = [&host, &ctx, output, song] (std::vector<Step>& into, bool switchSession = false)
         {
             into.push_back ({ 300, [] {}, [&host] { return host.clickMasteringButton ("Export master..."); },
                               "export button unavailable", {}, kSettleBoundMs });
             into.push_back ({ 200, [] {},
                 [&host] { return host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"); }, "archive preset unavailable" });
-            into.push_back ({ 200, [&host, &ctx, output]
+            into.push_back ({ 200, [&host, &ctx, output, song, switchSession]
             {
                 ctx.expect (host.focusFileName(), "export file browser unavailable");
                 typeReplacing (host, (output.parent_path() / output.stem()).string());
+                if (switchSession)
+                    ctx.expect (host.openSession (song), "no session opened while naming the export");
             } });
             into.push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Save"); },
                               "export destination was not accepted", {}, kSettleBoundMs });
@@ -171,16 +181,92 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
             ctx.expect (fileBytes (output) == before, "Cancel in the replace prompt still exported");
         } });
         exportAs (*again);
-        again->push_back ({ 400, [answer] { answer ("Replace"); } });
-        runSteps (ctx, again, [&host, &ctx, output]
+        again->push_back ({ 400, [&host, &ctx, answer, song]
         {
-            ctx.waitUntil ([&host] { return host.clickModalButton ("Close"); }, 20000, [&host, &ctx, output]
+            ctx.expect (SessionSerializer::save (ctx.session(), song) && host.openSession (song),
+                        "no session opened while the replace prompt was up");
+            answer ("Replace");
+        } });
+        again->push_back ({ 400, [&host, &ctx, output, before]
+        {
+            ctx.expect (host.modalStackEmpty() && host.hostedRenderCount() == 0,
+                        "Replace, answered after another session opened, raised '" + host.modalText() + "'");
+            ctx.expect (fileBytes (output) == before, "Replace, answered after another session opened, exported");
+        } });
+        exportAs (*again, true);
+        again->push_back ({ 400, [&host, &ctx, output, before]
+        {
+            if (! ctx.expect (host.modalStackEmpty() && host.hostedRenderCount() == 0,
+                              "the previous session's export browser asked to replace a file"))
+                host.clickModalButton ("Cancel");
+            ctx.expect (fileBytes (output) == before, "the previous session's browser exported");
+        } });
+        again->push_back ({ 300, [] {}, [&host] { return host.clickMasteringButton ("Load mix..."); },
+                            "Load mix unavailable", {}, kSettleBoundMs });
+        again->push_back ({ 200, [&host, &ctx, song]
+        {
+            const auto other = song.parent_path() / "other.wav";
+            ctx.expect (writeSilence (other, 4800), "could not write another mix");
+            ctx.expect (host.focusFileName(), "Load mix browser unavailable");
+            typeReplacing (host, other.string());
+            ctx.expect (host.openSession (song), "no session opened while choosing a mix");
+        } });
+        again->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                            "Load mix browser did not accept the file", {}, kSettleBoundMs });
+        again->push_back ({ 400, [&ctx, source]
+        {
+            ctx.expect (ctx.engine().getMasteringPlayer().getLoadedFile() == source,
+                        "the previous session's browser loaded a different mix");
+        } });
+        // Something else takes the name while the question is up: a link to the
+        // loaded mix, or another file where this account can make no link.
+        const auto aside = output.parent_path() / "asked-about.wav";
+        const auto mix = fileBytes (source);
+        const auto taken = std::make_shared<std::string>();
+        exportAs (*again);
+        again->push_back ({ 400, [answer, source, output, aside, taken]
+        {
+            std::error_code error;
+            std::filesystem::rename (output, aside, error);
+            std::filesystem::create_symlink (source, output, error);
+            if (error) std::ofstream (output, std::ios::binary) << "another program's file";
+            *taken = fileBytes (output);
+            answer ("Replace");
+        } });
+        again->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Close"); },
+                            "the export over a file that was not asked about did not end", {}, 20000 });
+        again->push_back ({ 300, [&host, &ctx, source, output, aside, before, mix, taken]
+        {
+            ctx.expect (host.modalStackEmpty(), "Close left '" + host.modalText() + "' up");
+            ctx.expect (! mix.empty() && fileBytes (source) == mix, "Replace exported over the loaded mix");
+            ctx.expect (fileBytes (output) == *taken, "Replace exported over a file it had not asked about");
+            ctx.expect (fileBytes (aside) == before, "the file the question was about has changed");
+            std::error_code error;
+            std::filesystem::remove (output, error);
+            std::filesystem::rename (aside, output, error);
+        } });
+        exportAs (*again);
+        again->push_back ({ 400, [answer] { answer ("Replace"); } });
+        again->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Close"); },
+                            "the export after Replace did not finish", {}, 20000 });
+        again->push_back ({ 300, [&ctx, output]
+        {
+            auto reader = dusk::audio::FileReader::open (output);
+            ctx.expect (reader != nullptr && reader->info().numFrames > 0, "Replace did not export over the file");
+        }, [&host] { return host.modalStackEmpty() && host.hostedRenderCount() == 0; },
+           "Close left the export dialog or its render registered", {}, 3000 });
+        exportAs (*again);
+        again->push_back ({ 400, [answer] { answer ("Replace"); } });
+        runSteps (ctx, again, [&host, &ctx, song]
+        {
+            ctx.waitUntil ([&host] { return ! host.modalButtonPoint ("Close").empty(); }, 20000, [&host, &ctx, song]
             {
-                auto reader = dusk::audio::FileReader::open (output);
-                ctx.expect (reader != nullptr && reader->info().numFrames > 0, "Replace did not export over the file");
+                ctx.expect (host.openSession (song), "no session opened over the finished export");
+                host.switchToStage (GuiHost::Stage::Mixing);
+                ctx.expect (host.stageViewMatches (GuiHost::Stage::Mixing), "the previous export blocked a stage switch");
                 ctx.waitUntil ([&host] { return host.modalStackEmpty() && host.hostedRenderCount() == 0; },
                                3000, [&ctx] { ctx.complete (ctx.verdict()); },
-                               "Close left the export dialog or its render registered");
+                               "the session switch left the export dialog or its render registered");
             }, "the export after Replace did not finish");
         });
     };
@@ -698,7 +784,7 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
     // checked. The second has one second plus the tail, which a fast machine
     // renders before any check can catch it running, so that one is judged by
     // the file it leaves for the player instead.
-    const auto openStemsPrompt = [&host, &ctx, base] (std::vector<Step>& into)
+    const auto openStemsPrompt = [&host, &ctx, base, folder] (std::vector<Step>& into, bool switchSession = false)
     {
         into.push_back ({ 200, [&host, &ctx]
         {
@@ -707,11 +793,13 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
         } });
         into.push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Bounce stems..."); },
                           "the File menu has no Bounce stems...", {}, kSettleBoundMs });
-        into.push_back ({ 700, [&host, &ctx, base]
+        into.push_back ({ 700, [&host, &ctx, base, folder, switchSession]
         {
             if (! ctx.expect (host.focusFileName(), "Bounce stems... showed '" + host.modalText() + "', not its browser"))
                 return;
             typeReplacing (host, base.string());
+            if (switchSession)
+                ctx.expect (host.openSession (folder / "session.json"), "no session opened while naming the stems");
             ctx.expect (host.clickModalButton ("Save"), "the stems browser has no Save button");
         } });
     };
@@ -758,17 +846,24 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
     };
 
     // Arming a track from a control surface while the question is up adds its
-    // stem to the bounce. That file was not in the list, so it is asked about.
+    // stem to the bounce. That file was not in the list, so it is asked about. So
+    // is one that another program changes after it was listed.
     auto steps = std::make_shared<std::vector<Step>>();
     const auto unlisted = folder / "stems" / "stems_02_Bass.wav";
     if (! writeSilence (unlisted, kStemFrames / 2)) return ScenarioResult::fail ("could not write the second stem");
-    const auto unlistedBytes = fileBytes (unlisted);
     const auto asksAbout = [&host] (const fs::path& file)
     {
         const auto text = host.confirmationText();
         return std::any_of (text.begin(), text.end(), [&file] (const std::string& line)
         { return line.find (file.filename().string()) != std::string::npos; });
     };
+    openStemsPrompt (*steps, true);
+    steps->push_back ({ 500, [&host, &ctx, stem, stemBytes]
+    {
+        if (! ctx.expect (host.modalStackEmpty(), "the previous session's browser started a stem bounce"))
+            host.clickModalButton ("Cancel");
+        ctx.expect (fileBytes (stem) == stemBytes, "the previous session's browser wrote a stem");
+    } });
     openStemsPrompt (*steps);
     steps->push_back ({ 500, [&host, &ctx, &session, asksAbout, stem, unlisted]
     {
@@ -778,14 +873,24 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
         session.track (1).recordArmed.store (true);
         ctx.expect (host.clickModalButton ("Overwrite"), "the first question has no Overwrite button");
     } });
-    steps->push_back ({ 300, [&host, &ctx, &session, &player, asksAbout, stem, stemBytes, unlisted, unlistedBytes]
+    steps->push_back ({ 300, [&host, &ctx, asksAbout, stem, unlisted]
     {
         ctx.expect (! host.renderRunning(), "a stem that was never listed went into the bounce unasked");
         ctx.expect (asksAbout (stem) && asksAbout (unlisted),
                     "the second question is '" + host.modalText() + "', not about both stems");
-        ctx.expect (host.clickModalButton ("Cancel"), "the second question has no Cancel button");
-        ctx.expect (fileBytes (unlisted) == unlistedBytes && fileBytes (stem) == stemBytes,
-                    "a stem changed before both were agreed to");
+        std::error_code failed;
+        fs::copy_file (stem, unlisted, fs::copy_options::overwrite_existing, failed);
+        ctx.expect (! failed, "could not change the second stem: " + failed.message());
+        ctx.expect (host.clickModalButton ("Overwrite"), "the second question has no Overwrite button");
+    } });
+    steps->push_back ({ 300, [&host, &ctx, &session, &player, asksAbout, stem, stemBytes, unlisted]
+    {
+        ctx.expect (! host.renderRunning(), "a stem that changed after it was agreed to went into the bounce");
+        ctx.expect (asksAbout (stem) && asksAbout (unlisted),
+                    "the third question is '" + host.modalText() + "', not about both stems");
+        ctx.expect (host.clickModalButton ("Cancel"), "the third question has no Cancel button");
+        ctx.expect (fileBytes (unlisted) == stemBytes && fileBytes (stem) == stemBytes,
+                    "a stem was written before both were agreed to");
         ctx.expect (player.isLoaded(), "the mastering player let go of its mix for a bounce that never started");
         session.track (1).recordArmed.store (false);
         std::error_code ignored;
@@ -1280,18 +1385,30 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
     auto& player = ctx.engine().getMasteringPlayer();
     auto& track = ctx.session().track (0);
     if (! ctx.expect (! player.isLoaded(), "the fixture already has a mastering source")) return ctx.verdict();
+    const auto& scratch = ctx.tempDir();
+    if (scratch.empty()) return ScenarioResult::fail ("could not make the scratch folder");
+    const auto folder = scratch / "session";
+    std::error_code error;
+    if (! std::filesystem::create_directory (folder, error)) return ScenarioResult::fail ("could not make the mixdown folder");
+    const auto originalDir = currentSessionDirectory (ctx.session());
     ctx.keep (track.mode);
     keepStage (host, ctx);
-    ctx.cleanup ([&host, &ctx, &track, &player, regions = track.regions,
+    ctx.cleanup ([&host, &ctx, &track, &player, originalDir, regions = track.regions,
                   source = ctx.session().mastering().sourceFile]
     {
-        drainModals (host);
         player.stop();
         player.unloadFile();
         ctx.session().mastering().sourceFile = source;
         track.regions = regions;
+        applySessionDirectory (ctx.session(), originalDir);
+        host.refreshMasteringSource();
     });
-    const auto input = ctx.tempDir() / "bounce-source.wav";
+    ctx.cleanupOnceSettled ([&host] { return ! host.mixdownRunning(); }, 5000, "the mixdown was still stopping");
+    ctx.cleanup ([&host] { drainModals (host); });
+    applySessionDirectory (ctx.session(), folder);
+    if (! std::filesystem::equivalent (currentSessionDirectory (ctx.session()), folder, error))
+        return ScenarioResult::fail ("Mixdown would write outside the fixture");
+    const auto input = folder / "bounce-source.wav";
     auto writer = dusk::audio::FileWriter::create (input, { 48000.0, 1, 24 });
     if (! ctx.expect (writer != nullptr, "could not create the bounce fixture")) return ctx.verdict();
     std::vector<float> silence (4800, 0.0f);
@@ -1303,15 +1420,26 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
     region.lengthInSamples = 4800;
     track.regions = { region };
     track.mode.store ((int) Track::Mode::Mono);
+    // The last Mixdown's file, which the next one replaces without a question.
+    const auto earlier = folder / "mixdown.wav";
+    if (! dusk::fs::writeStringToFile (earlier, "the last mixdown"))
+        return ScenarioResult::fail ("could not write an earlier mixdown.wav");
     host.switchToStage (GuiHost::Stage::Mixing);
     host.startMixdown();
     ctx.waitUntil ([&host] { return host.clickModalButton ("Close"); }, 30000,
-        [&host, &ctx, &player]
+        [&host, &ctx, &player, folder]
         {
             ctx.waitUntil ([&host, &player]
             { return host.stageViewMatches (GuiHost::Stage::Mastering) && player.isLoaded(); }, 5000,
-                [&host, &ctx, &player]
+                [&host, &ctx, &player, folder]
                 {
+                    std::error_code unknown;
+                    if (! ctx.expect (std::filesystem::equivalent (currentSessionDirectory (ctx.session()), folder, unknown),
+                                      "the session moved out of the fixture during Mixdown"))
+                    {
+                        ctx.complete (ctx.verdict());
+                        return;
+                    }
                     const auto expected = ctx.session().getSessionDirectory().getChildFile ("mixdown.wav");
                     ctx.expect (player.getLoadedFile() == std::filesystem::u8path (expected.getFullPathName().toStdString()),
                                 "Mastering loaded a different file than mixdown.wav");
@@ -1329,11 +1457,6 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
                         ctx.complete (ctx.verdict());
                         return;
                     }
-                    ctx.cleanup ([expected, fallback]
-                    {
-                        if (! expected.existsAsFile()) fallback.moveFileTo (expected);
-                        else fallback.deleteFile();
-                    });
                     auto steps = std::make_shared<std::vector<Step>>();
                     steps->push_back ({ 100, [&host, &ctx, &player, expected, fallback]
                     {
@@ -1601,13 +1724,15 @@ std::optional<ScenarioResult> runBounceReplaceConfirm (GuiHost& host, ScenarioCo
 
     const auto bounceAsMix = [&host, &ctx]
     { ctx.expect (host.pressPeerKey (commandChord ('b'), 'b'), "the window did not handle Cmd+B"); };
-    const auto name = [&host, &ctx] (const std::string& how)
+    const auto name = [&host, &ctx, folder] (const std::string& how, bool switchSession = false)
     {
         if (! ctx.expect (host.modalText().rfind ("Bounce master mix", 0) == 0,
                           how + ": Cmd+B showed '" + host.modalText() + "' rather than the bounce browser")
             || ! ctx.expect (host.focusFileName(), how + ": the bounce browser has no name field"))
             return;
         typeReplacing (host, "Mix");
+        if (switchSession)
+            ctx.expect (host.openSession (folder / "session.json"), "no session opened while naming the bounce");
         ctx.expect (host.clickModalButton ("Save"), how + ": the bounce browser has no Save button");
     };
     const auto answer = [&host, &ctx] (const std::string& how, const std::string& button)
@@ -1619,6 +1744,14 @@ std::optional<ScenarioResult> runBounceReplaceConfirm (GuiHost& host, ScenarioCo
     };
 
     auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 300, bounceAsMix });
+    steps->push_back ({ 700, [name] { name ("Session switch", true); } });
+    steps->push_back ({ 500, [&host, &ctx, existing, before]
+    {
+        if (! ctx.expect (host.modalStackEmpty(), "the previous session's browser started a bounce"))
+            host.clickModalButton ("Cancel");
+        ctx.expect (fileBytes (existing) == before, "the previous session's browser wrote Mix.wav");
+    } });
     steps->push_back ({ 300, bounceAsMix });
     steps->push_back ({ 700, [name] { name ("Cancel"); } });
     steps->push_back ({ 500, [answer] { answer ("Cancel", "Cancel"); } });

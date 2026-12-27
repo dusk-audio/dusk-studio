@@ -56,6 +56,46 @@ std::string loadAppleEffect (duskstudio::au::NativeAuSlot& slot)
     }
     return {};
 }
+
+// An effect registered in this process alone that knows no property but its settings,
+// and gives for those what a test sets here.
+struct SettingsUnit
+{
+    static inline OSStatus status = noErr;
+    static inline CFPropertyListRef settings = nullptr;
+
+    static OSStatus getProperty (void*, AudioUnitPropertyID property, AudioUnitScope, AudioUnitElement,
+                                 void* data, UInt32* size)
+    {
+        if (property != kAudioUnitProperty_ClassInfo) return kAudioUnitErr_InvalidProperty;
+        if (status != noErr) return status;
+        *static_cast<CFPropertyListRef*> (data) = settings == nullptr ? nullptr : CFRetain (settings);
+        *size = sizeof settings;
+        return noErr;
+    }
+
+    static AudioComponentPlugInInterface* make (const AudioComponentDescription*)
+    {
+        static AudioComponentPlugInInterface unit {
+            [] (void*, AudioComponentInstance) -> OSStatus { return noErr; },
+            [] (void*) -> OSStatus { return noErr; },
+            [] (SInt16 selector) -> AudioComponentMethod
+            {
+                return selector == kAudioUnitGetPropertySelect
+                    ? reinterpret_cast<AudioComponentMethod> (&getProperty) : nullptr;
+            },
+            nullptr };
+        return &unit;
+    }
+
+    static std::string identifier()
+    {
+        const duskstudio::au::ComponentId id { kAudioUnitType_Effect, fourcc ("sett"), fourcc ("DuTe") };
+        const AudioComponentDescription description { id.type, id.subtype, id.manufacturer, 0, 0 };
+        static const auto component = AudioComponentRegister (&description, CFSTR ("Dusk: Settings"), 1, &make);
+        return component != nullptr ? id.toString() : std::string();
+    }
+};
 } // namespace
 
 TEST_CASE ("Audio Unit identifiers round-trip and classify", "[au][identifier]")
@@ -387,4 +427,34 @@ TEST_CASE ("Native Audio Unit slot lifecycle, process, parameters, state, and la
     slot.unload();
     CHECK_FALSE (slot.isLoaded());
     CHECK (slot.getInstance() == nullptr);
+}
+
+// A Save asks about settings it could not read, and must not about a unit that keeps
+// none.
+TEST_CASE ("AuInstance tells settings it could not read from a unit that keeps none", "[au][instance][state]")
+{
+    duskstudio::au::AuBundle bundle;
+    duskstudio::au::AuInstance instance;
+    const auto identifier = SettingsUnit::identifier();
+    std::string error;
+    REQUIRE (bundle.load (identifier, error));
+    REQUIRE (instance.create (bundle, identifier, error));
+
+    std::vector<std::uint8_t> saved { 1, 2, 3 };
+    const auto answer = [] (OSStatus status, CFPropertyListRef settings)
+    { SettingsUnit::status = status; SettingsUnit::settings = settings; };
+    answer (noErr, CFSTR ("the settings"));
+    CHECK (instance.saveState (saved));
+    CHECK (saved.size() > 3);
+    for (const auto status : { OSStatus { noErr }, OSStatus { kAudioUnitErr_InvalidProperty } })
+    {
+        CAPTURE (status);
+        saved = { 1, 2, 3 };
+        answer (status, nullptr);
+        CHECK (instance.saveState (saved));
+        CHECK (saved.empty());
+    }
+    answer (kAudioUnitErr_FailedInitialization, nullptr);
+    CHECK_FALSE (instance.saveState (saved));
+    CHECK (saved.empty());
 }

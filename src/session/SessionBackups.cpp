@@ -2,6 +2,7 @@
 
 #include "RecoveryStamp.h"
 #include "../foundation/AtomicFile.h"
+#include "../foundation/FolderRoute.h"
 #include "../foundation/Fs.h"
 
 #include <algorithm>
@@ -40,8 +41,10 @@ std::string nameFor (const std::string& stamp, int copy)
 
 bool readAll (const stdfs::path& file, std::string& content, std::error_code& error)
 {
-    error.clear();
-    std::ifstream in (dusk::fs::nativeIOPath (file), std::ios::binary);
+    const auto path = dusk::fs::nativeIOPath (file);
+    const auto size = stdfs::file_size (path, error);
+    if (error) return false;
+    std::ifstream in (path, std::ios::binary);
     if (! in)
     {
         error = std::make_error_code (std::errc::permission_denied);
@@ -56,7 +59,8 @@ bool readAll (const stdfs::path& file, std::string& content, std::error_code& er
         error = std::make_error_code (std::errc::io_error);
         return false;
     }
-    if (in.bad())
+    // A stream buffer can report an I/O error as an early end of file.
+    if (in.bad() || content.size() != size)
     {
         error = std::make_error_code (std::errc::io_error);
         return false;
@@ -153,12 +157,27 @@ void retain (const stdfs::path& sessionDir, const stdfs::path& folder, Result& r
     }
 }
 
+// The session whose backups folder a link makes this one's too. Empty when there is none.
+stdfs::path otherSessionKeeping (const stdfs::path& sessionDir)
+{
+    std::error_code error;
+    const auto session = stdfs::canonical (dusk::fs::nativeIOPath (sessionDir), error);
+    if (error) return {};
+    const auto route = dusk::fs::routeOf (session / kFolder);
+    if (! route.linked) return {};
+    for (const auto& folder : route.passed)
+        if (holdsAnotherSession (folder, session)
+            && dusk::fs::isSamePlace (dusk::fs::routeOf (folder / kFolder).end, route.end))
+            return folder;
+    return {};
+}
+
 // Keep filename order monotonic even if the wall clock moved backwards.
-void writeNew (Result& result, const stdfs::path& sessionDir, std::chrono::system_clock::time_point savedAt,
+bool writeNew (Result& result, const stdfs::path& sessionDir, std::chrono::system_clock::time_point savedAt,
                std::string_view bytes, std::string_view newest)
 {
     const auto folder = sessionDir / kFolder;
-    if (! makeFolder (sessionDir, folder, result)) return;
+    if (! makeFolder (sessionDir, folder, result)) return false;
 
     auto filenameTime = std::chrono::floor<std::chrono::seconds> (savedAt);
     int firstCopy = 1;
@@ -181,19 +200,64 @@ void writeNew (Result& result, const stdfs::path& sessionDir, std::chrono::syste
         {
             if (! error) continue;
             result.failures.push_back ({ target, error });
-            return;
+            return false;
         }
         if (! dusk::fs::writeFileAtomically (target, bytes.data(), bytes.size(), error, dusk::fs::AtomicWriteMode::CreateNew))
         {
             if (error == std::errc::file_exists) continue;
             result.failures.push_back ({ target, error });
-            return;
+            return false;
         }
         result.written.push_back (target);
         retain (sessionDir, folder, result);
-        return;
+        return true;
     }
     result.failures.push_back ({ folder, std::make_error_code (std::errc::file_exists) });
+    return false;
+}
+
+// Keeps bytes in a backup of their own unless the newest one holds them.
+void keep (Result& result, const stdfs::path& sessionDir, std::chrono::system_clock::time_point at,
+           std::string_view bytes)
+{
+    result.unkept = true;
+    const auto folder = sessionDir / kFolder;
+    if (! otherSessionKeeping (sessionDir).empty())
+    {
+        result.failures.push_back ({ folder, std::make_error_code (std::errc::operation_not_permitted) });
+        return;
+    }
+    const auto names = backupsIn (folder, &result);
+    result.unkept = (names.empty() || ! holds (folder / stdfs::u8path (names.back()), bytes))
+                 && ! writeNew (result, sessionDir, at, bytes, names.empty() ? std::string_view {} : names.back());
+}
+
+// Whether backups/ is there or can be made. A file of that name, or a link whose
+// folder has gone, is in the way.
+bool canHaveFolder (const stdfs::path& folder)
+{
+    const auto path = dusk::fs::nativeIOPath (folder);
+    std::error_code error;
+    return stdfs::is_directory (path, error)
+        || stdfs::symlink_status (path, error).type() == stdfs::file_type::not_found;
+}
+
+enum class Reading { NoFile, Read, Failed };
+
+Reading readCurrent (const stdfs::path& sessionDir, std::string& content, Result& result)
+{
+    const auto current = sessionDir / "session.json";
+    const auto path = dusk::fs::nativeIOPath (current);
+    std::error_code error;
+    auto status = stdfs::symlink_status (path, error);
+    if (status.type() == stdfs::file_type::not_found && (! error || error == std::errc::no_such_file_or_directory))
+        return Reading::NoFile;
+    if (stdfs::is_symlink (status)) status = stdfs::status (path, error);
+    if (! error && status.type() != stdfs::file_type::regular)
+        error = std::make_error_code (std::errc::invalid_argument);
+    if (! error && readAll (current, content, error)) return Reading::Read;
+    result.failures.push_back ({ current, error });
+    return Reading::Failed;
 }
 
 template <typename Work>
@@ -279,41 +343,35 @@ Result keepCurrent (const std::filesystem::path& sessionDir, std::chrono::system
 {
     return guarded (sessionDir, [&] (Result& result)
     {
-        const auto current = sessionDir / "session.json";
-        std::error_code error;
-        const auto status = stdfs::status (dusk::fs::nativeIOPath (current), error);
-        if (status.type() == stdfs::file_type::not_found) return;
-        if (error || status.type() != stdfs::file_type::regular)
-        {
-            if (error) result.failures.push_back ({ current, error });
-            return;
-        }
-
+        // A recovery save may still rename over a file it cannot read.
+        result.unkept = true;
         std::string content;
-        if (! readAll (current, content, error))
-        {
-            result.failures.push_back ({ current, error });
-            return;
-        }
+        const auto current = readCurrent (sessionDir, content, result);
         // Named by the save, not by the file's own time: a copy that sorted
         // among old backups could fall to retention before the save lands.
-        const auto folder = sessionDir / kFolder;
-        const auto names = backupsIn (folder, &result);
-        if (! names.empty() && holds (folder / stdfs::u8path (names.back()), content)) return;
-        writeNew (result, sessionDir, keptAt, content, names.empty() ? std::string_view {} : names.back());
+        if (current == Reading::Read) keep (result, sessionDir, keptAt, content);
+        else result.unkept = current == Reading::Failed;
     });
+}
+
+bool canKeepCurrent (const std::filesystem::path& sessionDir) noexcept
+{
+    bool can = false;
+    guarded (sessionDir, [&] (Result& result)
+    {
+        std::string content;
+        const auto current = readCurrent (sessionDir, content, result);
+        can = current == Reading::NoFile
+           || (current == Reading::Read && otherSessionKeeping (sessionDir).empty()
+               && canHaveFolder (sessionDir / kFolder));
+    });
+    return can;
 }
 
 Result keepSaved (const std::filesystem::path& sessionDir, std::chrono::system_clock::time_point savedAt,
                   std::string_view bytes) noexcept
 {
-    return guarded (sessionDir, [&] (Result& result)
-    {
-        const auto folder = sessionDir / kFolder;
-        const auto names = backupsIn (folder, &result);
-        if (! names.empty() && holds (folder / stdfs::u8path (names.back()), bytes)) return;
-        writeNew (result, sessionDir, savedAt, bytes, names.empty() ? std::string_view {} : names.back());
-    });
+    return guarded (sessionDir, [&] (Result& result) { keep (result, sessionDir, savedAt, bytes); });
 }
 
 std::vector<std::string> namesToRemove (std::vector<std::string> names, std::chrono::system_clock::time_point now)
@@ -356,12 +414,38 @@ std::vector<std::filesystem::path> all (const std::filesystem::path& sessionDir,
     return backups;
 }
 
+std::vector<std::filesystem::path> savedCopies (const std::filesystem::path& sessionDir, std::error_code& error)
+{
+    auto copies = all (sessionDir, error);
+    for (const auto* name : { "session.json", "session.json.autosave" })
+    {
+        const auto copy = sessionDir / name;
+        std::error_code unknown;
+        if (stdfs::symlink_status (dusk::fs::nativeIOPath (copy), unknown).type() != stdfs::file_type::not_found)
+            copies.push_back (copy);
+    }
+    return copies;
+}
+
+bool holdsAnotherSession (const std::filesystem::path& folder, const std::filesystem::path& sessionDir)
+{
+    if (dusk::fs::isSamePlace (folder, sessionDir)) return false;
+    std::error_code unread;
+    const auto copies = savedCopies (folder, unread);
+    return unread || std::any_of (copies.begin(), copies.end(), [&] (const auto& copy)
+    {
+        const auto name = copy.lexically_relative (folder);
+        return ! name.has_parent_path() || ! dusk::fs::isSamePlace (copy, sessionDir / name);
+    });
+}
+
 std::optional<std::filesystem::path> newest (const std::filesystem::path& sessionDir,
                                              const std::filesystem::path& before)
 {
     try
     {
         const auto folder = sessionDir / kFolder;
+        if (! otherSessionKeeping (sessionDir).empty()) return std::nullopt;
         auto names = backupsIn (folder, nullptr);
         const auto beforeName = before.filename().u8string();
         if (! before.empty() && isBackupName (beforeName) && isBackupFolderOf (before.parent_path(), sessionDir))

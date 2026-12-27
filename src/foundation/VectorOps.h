@@ -151,5 +151,17 @@ inline FloatMinMax findSignedMinMax (const float* data, int count) noexcept
     return detail::scalarFindSignedMinMax (data, count);
 #endif
 }
+// Whether some sample is further from zero than `level`.
+inline bool exceeds (const float* data, int count, float level) noexcept
+{
+    const auto range = findSignedMinMax (data, count);
+    return range.max > level || range.min < -level;
+}
+// Whether a block still does as it ends.
+inline bool endsExceeding (const float* data, int count, float level) noexcept
+{
+    const int last = std::min (count, 64);
+    return exceeds (data + (count - last), last, level);
+}
 } // namespace dusk::audio
 #undef DUSK_AUDIO_VECTOR_SIMD

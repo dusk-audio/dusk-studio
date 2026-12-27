@@ -27,9 +27,11 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <vector>
 
@@ -554,6 +556,7 @@ std::optional<ScenarioResult> runVst3Edits (GuiHost& host, ScenarioContext& ctx)
 #if DUSKSTUDIO_HAS_NATIVE_LV2
 constexpr int kLv2Lane = 2;
 constexpr std::uint32_t kProbeGainPort = 4;
+constexpr float kRoundedGain = 0.01f;   // the text of a state does not hold all of its bits
 constexpr const char* kStateProbeUri = "urn:duskstudio:test:state-probe";
 
 std::optional<ScenarioResult> runLv2Edits (GuiHost& host, ScenarioContext& ctx)
@@ -612,12 +615,29 @@ std::optional<ScenarioResult> runLv2Edits (GuiHost& host, ScenarioContext& ctx)
                     "Cancel did not keep the LV2 session open");
     } });
     pushSaveSteps (host, ctx, *steps);
-    steps->push_back ({ 0, [&host, &ctx, &session, savedState]
+    steps->push_back ({ 0, [&host, &ctx, &session, &slot, savedState]
     {
         ctx.expect (! host.sessionDirty(), "Save left an LV2 UI edit unsaved");
         ctx.expect (session.auxLane (kLv2Lane).nativeLv2StateBase64[0] != *savedState,
                     "Save did not write the LV2 UI edit");
+        slot.setParamValue (kProbeGainPort, kRoundedGain);
     } });
+    pushSaveSteps (host, ctx, *steps);
+    steps->push_back ({ 0, [&host, &ctx, &slot, canonical]
+    {
+        reopenSavedSession (host, canonical);
+        ctx.expect (slot.isLoaded(), "reopening did not restore the LV2");
+        ctx.expect (! host.sessionDirty(), "a session just opened with an LV2 plug-in read as unsaved");
+    } });
+    // The restored plug-in then publishes its own, exact value of the control.
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (! host.sessionDirty(), "a restored LV2 publishing its controls made the session unsaved");
+    }, [&slot]
+    {
+        double gain = 0.0;
+        return slot.getParamValue (kProbeGainPort, gain) && gain > (double) kRoundedGain;
+    }, "the restored LV2 never published its control" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -695,7 +715,7 @@ std::optional<ScenarioResult> runHostedEdits (GuiHost& host, ScenarioContext& ct
 // Recover writes the recovered state to session.json straight away. When that
 // write fails, the recovered work exists only in memory and in the recovery
 // file, so the session stays unsaved and keeps the file, however its controls
-// move afterwards, until a save succeeds.
+// move afterwards, until a save succeeds. Don't Save leaves the file as well.
 std::optional<ScenarioResult> runRecoverySaveFailure (GuiHost& host, ScenarioContext& ctx)
 {
     auto& session = ctx.session();
@@ -752,6 +772,23 @@ std::optional<ScenarioResult> runRecoverySaveFailure (GuiHost& host, ScenarioCon
         ctx.expect (host.sessionDirty(), "reverting an edit made the unsaved recovered session read as saved");
     }, [&host] { return ! host.modalStackEmpty(); }, "the failed recovery save raised no alert" });
     pushQuitAsksSteps (host, ctx, *steps, "quitting after a failed recovery save did not ask to save");
+    steps->push_back ({ 0, [&host, launch] { host.requestSessionSwitch (launch); } });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickModalButton ("Don't Save"), "the session switch did not offer Don't Save"); },
+    [&host] { return host.modalText().find ("Save changes before opening another session?") != std::string::npos; },
+    "switching sessions after a failed recovery save did not ask to save" });
+    steps->push_back ({ 0, [&host, &ctx, canonical, autosave]
+    {
+        ctx.expect (fs::exists (autosave) && nearly (savedFaderOf (autosave), -6.0f),
+                    "Don't Save deleted the only copy of the recovered work");
+        ctx.expect (host.openSession (canonical) && host.answerRecovery (GuiHost::Recovery::Recover),
+                    "the recovered work was not offered again");
+    }, [&host, &session, launch]
+    { return host.modalStackEmpty() && currentSessionDirectory (session) == launch.parent_path(); },
+    "Don't Save did not open the other session" });
+    steps->push_back ({ 0, [&host] { drainModals (host); },
+                        [&host] { return host.modalText().find ("Save failed") != std::string::npos; },
+                        "the second failed recovery save raised no alert" });
     steps->push_back ({ 0, [blocker]
     {
         std::error_code error;
@@ -937,6 +974,171 @@ std::optional<ScenarioResult> runCaptureFailureSaveAnyway (GuiHost& host, Scenar
     return std::nullopt;
 #endif
 }
+
+#if DUSKSTUDIO_HAS_NATIVE_VST3 && DUSKSTUDIO_HAS_NATIVE_CLAP
+constexpr std::uint32_t kProbeStateAnswer = 7;
+
+// Every folder and file below root with its bytes, but for the recovery file: the
+// heartbeat writes that one by itself.
+std::map<std::string, std::string> filesBelow (const fs::path& root)
+{
+    std::map<std::string, std::string> files;
+    std::error_code error;
+    for (fs::recursive_directory_iterator it (root, error), end; ! error && it != end; it.increment (error))
+        if (it->path().filename() != "session.json.autosave")
+            files[it->path().lexically_relative (root).generic_u8string()]
+                = it->is_directory (error) ? std::string ("folder") : dusk::fs::loadFileAsString (it->path());
+    return files;
+}
+
+// A native plug-in that does not return its state fails a Save as a sandboxed one does.
+// Cancel leaves the session's folder, its notes and a Save As's destination as they were.
+// Save anyway keeps that plug-in's last saved state, takes every other slot fresh, and
+// leaves its change unsaved until a Save can read it.
+std::optional<ScenarioResult> runNativeCaptureFailure (GuiHost& host, ScenarioContext& ctx)
+{
+    static constexpr int kAudioTrack = 1;
+    static constexpr std::int64_t kFrames = 256;
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    const auto vst3 = ctx.fixture ("state_probe.vst3");
+    const auto clapFixture = ctx.fixture ("param_touch.clap");
+    if (! vst3 || ! clapFixture) return ScenarioResult::fail ("the plug-in fixtures are unavailable");
+    fs::path canonical;
+    if (auto early = openCaseSession (host, ctx, "Native save anyway", canonical)) return early;
+    const auto folder = canonical.parent_path();
+    const auto copy = ctx.tempDir() / "Native save anyway copy";
+    const auto take = folder / "audio" / "take.wav";
+    std::error_code created;
+    fs::create_directories (take.parent_path(), created);
+    fs::create_directories (copy / "audio", created);
+    if (! writeRampFixture (take, engine.getCurrentSampleRate(), kFrames)
+        || ! dusk::fs::writeStringToFile (copy / "audio" / "existing.wav", "the destination's own audio")
+        || ! dusk::fs::writeStringToFile (copy / "notes.txt", "the destination's own notes\n"))
+        return ScenarioResult::fail ("could not lay out the two folders");
+    const auto region = loadMonoFixtureRegion (ctx, take, kFrames);
+    if (! region) return ctx.verdict();
+    session.track (kAudioTrack).mode.store ((int) Track::Mode::Mono);
+    session.track (kAudioTrack).regions = { *region };
+    {
+        auto& strip = engine.getChannelStrip (kVst3Track);
+        std::string error;
+        engine.suspendProcessing();
+        const bool loaded = strip.loadNativeVst3 (*vst3, error);
+        engine.resumeProcessing();
+        strip.insertMode.store (ChannelStrip::kInsertPlugin);
+        if (! ctx.expect (loaded, "could not load the state-probe VST3: " + error)) return ctx.verdict();
+    }
+    if (! loadParamTouch (ctx, *clapFixture, kFreshClapTrack, -1)) return ctx.verdict();
+    auto& probe = engine.getChannelStrip (kVst3Track).getNativeVst3Slot();
+    auto& touch = engine.getChannelStrip (kFreshClapTrack).getNativeClapSlot();
+
+    struct Saved { std::string state; std::map<std::string, std::string> files, destination; };
+    auto saved = std::make_shared<Saved>();
+    const auto listed = "Track " + std::to_string (kVst3Track + 1) + " - " + vst3->stem().u8string()
+                        + ": it did not return its state\n";
+    const auto asked = [&host]
+    { return confirmation (host).find ("could not capture plug-in state") != std::string::npos; };
+    const auto savedAgain = [&host]
+    { return host.modalStackEmpty() && host.statusMessage().rfind ("Saved:", 0) == 0; };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto pushAnswer = [&host, &ctx, steps, listed, asked] (const std::string& what, const std::string& answer)
+    {
+        steps->push_back ({ 0, [&host, &ctx, listed, what, answer]
+        {
+            const auto text = confirmation (host);
+            ctx.expect (text.rfind ("Save failed\n", 0) == 0 && text.find (listed) != std::string::npos
+                            && text.find ("Track " + std::to_string (kFreshClapTrack + 1) + " - ") == std::string::npos,
+                        what + " did not name the VST3 alone: '" + text + "'");
+            ctx.expect (host.clickModalButton (answer), what + " offered no " + answer);
+        }, asked, what + " did not ask about the VST3 that kept its state to itself" });
+    };
+    const auto pushCancelled = [&host, &ctx, &session, steps, saved, folder, copy, take] (const std::string& what)
+    {
+        steps->push_back ({ 200, [&host, &ctx, &session, saved, folder, copy, take, what]
+        {
+            ctx.expect (host.modalStackEmpty(), "Cancel left the prompt of the " + what + " open");
+            ctx.expect (filesBelow (folder) == saved->files, "a cancelled " + what + " changed the session's folder");
+            ctx.expect (filesBelow (copy) == saved->destination, "a cancelled " + what + " changed the other folder");
+            ctx.expect (currentSessionDirectory (session) == folder
+                            && session.track (kAudioTrack).regions.front().filePath() == take,
+                        "a cancelled " + what + " moved the session");
+            ctx.expect (session.track (kVst3Track).nativeVst3StateBase64 == saved->state,
+                        "a cancelled " + what + " changed the VST3's saved state");
+            ctx.expect (host.statusMessage().rfind ("Save failed", 0) == 0,
+                        "a cancelled " + what + " did not leave Save failed in the status line");
+            ctx.expect (host.sessionDirty(), "a cancelled " + what + " left the session reading as saved");
+        } });
+    };
+
+    pushSaveSteps (host, ctx, *steps);
+    steps->push_back ({ 0, [&host, &ctx, &session, &probe, &touch, saved, folder, copy]
+    {
+        saved->state = session.track (kVst3Track).nativeVst3StateBase64;
+        ctx.expect (! saved->state.empty(), "the VST3 saved no state");
+        // Closing the notepad saves the notes by itself: what was there before goes back.
+        ctx.expect (host.closeNotepadAfterTyping ("typed since the last save\n")
+                        && dusk::fs::writeStringToFile (folder / "notepad.md", "saved notes\n"),
+                    "could not set up the notes");
+        probe.setParamValue (kProbeGain, 0.25);
+        probe.setParamValue (kProbeStateAnswer, 1.0);
+        touch.setParamValue (kAlpha, 0.6);
+        saved->files = filesBelow (folder);
+        saved->destination = filesBelow (copy);
+    } });
+    pushFileMenuSteps (host, ctx, *steps, "Save");
+    pushAnswer ("Save", "Cancel");
+    pushCancelled ("Save");
+    pushSaveAsSteps (host, ctx, *steps, copy);
+    pushAnswer ("Save As", "Cancel");
+    pushCancelled ("Save As");
+
+    // The state could be read again by the time of the answer. What the prompt listed is
+    // what Save anyway keeps.
+    pushFileMenuSteps (host, ctx, *steps, "Save");
+    steps->push_back ({ 0, [&probe] { probe.setParamValue (kProbeStateAnswer, 0.0); }, asked,
+                        "the second failing Save did not ask" });
+    pushAnswer ("the second Save", "Save anyway");
+    steps->push_back ({ 0, [&host, &ctx, &probe, saved, folder, canonical]
+    {
+        auto json = savedJson (canonical);
+        ctx.expect (json["tracks"][static_cast<std::size_t> (kVst3Track)]["native_vst3_state"] == saved->state,
+                    "Save anyway did not keep the VST3's last saved state");
+        ctx.expect (std::abs (savedParamTouch (json["tracks"][static_cast<std::size_t> (kFreshClapTrack)])[0] - 0.6) < 1.0e-9,
+                    "Save anyway did not take the CLAP's state fresh");
+        ctx.expect (dusk::fs::loadFileAsString (folder / "notepad.md") == "typed since the last save\n",
+                    "Save anyway did not write the notes");
+        ctx.expect (host.sessionDirty(), "Save anyway counted the VST3's change as saved");
+        probe.setParamValue (kProbeStateAnswer, 1.0);
+    }, savedAgain, "Save anyway did not save" });
+    pushSaveAsSteps (host, ctx, *steps, copy);
+    pushAnswer ("the second Save As", "Save anyway");
+    steps->push_back ({ 0, [&host, &ctx, &session, &probe, saved, copy]
+    {
+        auto json = savedJson (copy / "session.json");
+        ctx.expect (currentSessionDirectory (session) == copy, "Save anyway left the session in its old folder");
+        ctx.expect (json["tracks"][static_cast<std::size_t> (kVst3Track)]["native_vst3_state"] == saved->state,
+                    "Save As did not keep the VST3's last saved state");
+        ctx.expect (session.track (kAudioTrack).regions.front().filePath() == copy / "audio" / "take.wav"
+                        && fs::exists (copy / "audio" / "take.wav")
+                        && dusk::fs::loadFileAsString (copy / "audio" / "existing.wav") == "the destination's own audio",
+                    "Save As did not take the audio along");
+        ctx.expect (host.sessionDirty(), "Save As counted the VST3's change as saved");
+        probe.setParamValue (kProbeStateAnswer, 0.0);
+    }, savedAgain, "Save anyway did not finish the Save As" });
+    pushSaveSteps (host, ctx, *steps);
+    steps->push_back ({ 0, [&host, &ctx, saved, copy]
+    {
+        auto json = savedJson (copy / "session.json");
+        const auto& state = json["tracks"][static_cast<std::size_t> (kVst3Track)]["native_vst3_state"];
+        ctx.expect (state.is_string() && state != saved->state, "the Save that could read the VST3 did not take its change");
+        ctx.expect (! host.sessionDirty(), "the Save that could read the VST3 left the session unsaved");
+    } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+#endif
 
 // A Save anyway prompt still up when another session opens belongs to the
 // session it was raised for: answering it then saves nothing and raises nothing.
@@ -1352,6 +1554,16 @@ const ScenarioRegistrar captureFailureSaveAnyway { Scenario {
     "gui.capture_failure_save_anyway", { "gui", "session", "save", "ipc", "messages" }, Needs::Engine | Needs::Gui,
     { "crash_state.vst3" }, {}, 90000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runCaptureFailureSaveAnyway (host, ctx); }
+} };
+const ScenarioRegistrar nativeCaptureFailure { Scenario {
+    "gui.native_capture_failure_save_anyway", { "gui", "session", "save", "plugin", "messages" }, Needs::Engine | Needs::Gui,
+    { "state_probe.vst3", "param_touch.clap" }, {}, 90000,
+#if DUSKSTUDIO_HAS_NATIVE_VST3 && DUSKSTUDIO_HAS_NATIVE_CLAP
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeCaptureFailure (host, ctx); }
+#else
+    [] (GuiHost&, ScenarioContext&) -> std::optional<ScenarioResult>
+    { return ScenarioResult::skip ("native VST3 and CLAP are unavailable"); }
+#endif
 } };
 const ScenarioRegistrar recoverySaveFailure { Scenario {
     "gui.recovery_save_failure_stays_unsaved", { "gui", "session", "autosave", "quit" }, Needs::Engine | Needs::Gui,

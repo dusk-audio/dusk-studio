@@ -16,7 +16,8 @@
 // Parameter writes a CLAP insert has not taken yet - a host write still queued
 // for the audio thread, a MIDI-binding write still queued for the drain timer,
 // an edit the plug-in's GUI asked to have flushed - reach the plug-in through
-// the engine's own Save capture and drain timer, not a stand-in for them.
+// the engine's own Save capture and drain timer, not a stand-in for them. An
+// insert that a refused restart took offline is no exception.
 namespace duskstudio::scenario
 {
 namespace
@@ -31,7 +32,7 @@ constexpr clap_id kBeta  = 41;
 // Ticks of the 30 Hz drain past the idle wait an insert must sit out first.
 constexpr int kDrainWaitMs = 3000;
 
-// The leading members of the fixture's studio.dusk.test.param-touch-host.
+// The fixture's studio.dusk.test.param-touch-host, as the fixture lays it out.
 struct ParamTouchHostControl
 {
     bool (CLAP_ABI *markDirty) (const clap_plugin_t*);
@@ -39,6 +40,12 @@ struct ParamTouchHostControl
     bool (CLAP_ABI *rescan) (const clap_plugin_t*, std::uint32_t flags);
     bool (CLAP_ABI *clear) (const clap_plugin_t*, clap_id id, std::uint32_t flags);
     bool (CLAP_ABI *editFromGui) (const clap_plugin_t*, clap_id id, double value);
+    void (CLAP_ABI *reenter) (const clap_plugin_t*, void (*fn) (void*), void* context);
+    void (CLAP_ABI *markDirtyOnDestroy) (const clap_plugin_t*);
+    const void* (CLAP_ABI *probe) (const clap_plugin_t*);
+    void (CLAP_ABI *markDirtyOnSave) (const clap_plugin_t*);
+    void (CLAP_ABI *failSaves) (const clap_plugin_t*, bool fail);
+    void (CLAP_ABI *refuseActivation) (const clap_plugin_t*, bool refuse);
 };
 
 const ParamTouchHostControl* hostControl (clap::NativeClapSlot& slot)
@@ -57,6 +64,13 @@ std::optional<std::array<double, 2>> savedValues (const std::string& base64)
     std::array<double, 2> values {};
     std::memcpy (values.data(), bytes.data() + 4, sizeof (values));
     return values;
+}
+
+// What the session holds for the track, then for the aux slot.
+std::array<std::optional<std::array<double, 2>>, 2> heldStates (ScenarioContext& ctx)
+{
+    return { savedValues (ctx.session().track (kTrack).nativeClapStateBase64),
+             savedValues (ctx.session().auxLane (kAuxLane).nativeClapStateBase64[(std::size_t) kAuxSlot].toStdString()) };
 }
 
 double liveValue (clap::NativeClapSlot& slot, clap_id id)
@@ -107,9 +121,7 @@ std::optional<ScenarioResult> saveCapturesQueuedEdits (ScenarioContext& ctx)
 
     if (! ctx.expect (engine.publishPluginStateForSave (true), "the Save capture failed"))
         return ctx.verdict();
-    const auto track = savedValues (ctx.session().track (kTrack).nativeClapStateBase64);
-    const auto aux = savedValues (
-        ctx.session().auxLane (kAuxLane).nativeClapStateBase64[(std::size_t) kAuxSlot].toStdString());
+    const auto [track, aux] = heldStates (ctx);
     if (ctx.expect (track.has_value(), "the track's saved state is not the fixture's"))
     {
         ctx.note ("track saved alpha " + std::to_string ((*track)[0]) + ", beta " + std::to_string ((*track)[1]));
@@ -121,6 +133,47 @@ std::optional<ScenarioResult> saveCapturesQueuedEdits (ScenarioContext& ctx)
         ctx.note ("aux saved beta " + std::to_string ((*aux)[1]));
         ctx.expect (std::abs ((*aux)[1] - 0.75) < 1.0e-6, "Save missed the bypassed aux insert's MIDI-binding write");
     }
+    return ctx.verdict();
+}
+
+// A plug-in that could not be restarted is silent, not gone. It still holds what was
+// set on it since the last Save, and nothing else would say that a Save left that out.
+std::optional<ScenarioResult> saveReadsOfflineInserts (ScenarioContext& ctx)
+{
+    if (! loadBoth (ctx)) return ctx.verdict();
+    auto& engine = ctx.engine();
+    auto& strip = engine.getChannelStrip (kTrack);
+    auto& lane = engine.getAuxLaneStrip (kAuxLane);
+    auto& trackSlot = strip.getNativeClapSlot();
+    auto& auxSlot = lane.getNativeClapSlot (kAuxSlot);
+    if (! ctx.expect (hostControl (trackSlot) != nullptr && hostControl (auxSlot) != nullptr,
+                      "the fixture's host control is missing")
+        || ! ctx.expect (engine.publishPluginStateForSave (true), "the first Save capture failed"))
+        return ctx.verdict();
+    trackSlot.setParamValue (kAlpha, 0.25);
+    auxSlot.setParamValue (kBeta, 0.75);
+
+    const auto restart = [&engine, &trackSlot, &auxSlot] (bool refused)
+    {
+        for (auto* slot : { &trackSlot, &auxSlot })
+            hostControl (*slot)->refuseActivation (slot->getInstance()->getPlugin(), refused);
+        engine.prepareForSelfTest (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
+    };
+    restart (true);
+    if (! ctx.expect (strip.nativeClapReloadFailed() && lane.nativeClapReloadFailed (kAuxSlot)
+                          && ! trackSlot.isProcessingOnline() && ! auxSlot.isProcessingOnline(),
+                      "a refused restart did not take the inserts offline"))
+        return ctx.verdict();
+    ctx.expect (engine.publishPluginStateForSave (true), "a Save could not read the offline inserts");
+    const auto [track, aux] = heldStates (ctx);
+    ctx.expect (track.has_value() && std::abs ((*track)[0] - 0.25) < 1.0e-9,
+                "Save left out what was set on the offline track insert");
+    ctx.expect (aux.has_value() && std::abs ((*aux)[1] - 0.75) < 1.0e-9,
+                "Save left out what was set on the offline aux insert");
+
+    restart (false);
+    ctx.expect (trackSlot.isProcessingOnline() && auxSlot.isProcessingOnline(),
+                "the inserts did not come back with the next restart");
     return ctx.verdict();
 }
 
@@ -167,6 +220,11 @@ std::optional<ScenarioResult> idleInsertTakesFlush (ScenarioContext& ctx)
 const ScenarioRegistrar saveRegistrar { Scenario {
     "clap.save_captures_queued_edits", { "clap", "state", "plugin" }, Needs::Engine,
     { "param_touch.clap" }, DUSK_CLAP_CASE (saveCapturesQueuedEdits)
+} };
+
+const ScenarioRegistrar offlineRegistrar { Scenario {
+    "clap.save_reads_offline_inserts", { "clap", "state", "plugin" }, Needs::Engine,
+    { "param_touch.clap" }, DUSK_CLAP_CASE (saveReadsOfflineInserts)
 } };
 
 const ScenarioRegistrar idleRegistrar { Scenario {

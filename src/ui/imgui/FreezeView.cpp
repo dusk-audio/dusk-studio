@@ -30,6 +30,7 @@ constexpr unsigned int kBarText = 0xe0e0e4ff;
 constexpr unsigned int kFocus = 0x6a5aa0ff;
 constexpr float kTitleSize = 15.0f;
 constexpr float kStatusSize = 12.0f;
+constexpr float kStatusRow = 20.0f;
 constexpr float kBarTextSize = 11.0f;
 constexpr const char* kButtonId = "##freeze-button";
 
@@ -59,6 +60,7 @@ public:
     bool followsAppearance() const override { return true; }
     bool wantsPlate() const override { return false; }
     bool marksMissingGlyphs() const override { return true; }
+    GlyphTally nameGlyphsForScenario() const override { return glyphs; }
     bool escapeDismisses() const override { return false; }
     // Space presses the button the focus ring is on rather than starting the transport.
     bool claimsShortcut (ShellShortcut shortcut) const override
@@ -136,10 +138,19 @@ public:
         auto form = ctx;
         form.fonts = &fonts;
         ImFont* const face = nameFace (fonts);
+        glyphs = {};
+        const bool failed = shown->phase() == fz::Phase::failed;
+        laid = fz::layout (failed);
 
         text (ctx, face, shown->title(), laid.title, kTitleSize, light ? theme.textBright : rgba (kTitle));
-        text (ctx, face, shown->status(), laid.status, kStatusSize, light ? theme.textValue : rgba (kStatus));
-        bar (ctx, face, shown->progress());
+        const auto statusColour = light ? theme.textValue : rgba (kStatus);
+        if (failed)
+            reason (ctx, face, shown->status(), statusColour);
+        else
+        {
+            text (ctx, face, shown->status(), laid.status, kStatusSize, statusColour);
+            bar (ctx, face, shown->progress());
+        }
 
         const ScopedFormStyle style (form);
         ImGui::PushStyleColor (ImGuiCol_NavCursor, ImGui::ColorConvertU32ToFloat4 (light ? consolePalette (true).focusRing : rgba (kFocus)));
@@ -161,7 +172,7 @@ private:
     }
 
     void text (const dw::Context& ctx, ImFont* font, const std::string& shown, const fz::Rect& r, float size,
-               ImU32 colour) const
+               ImU32 colour)
     {
         if (shown.empty() || font == nullptr)
             return;
@@ -170,6 +181,18 @@ private:
         const auto tl = at (r.x, r.y);
         const float y = tl.y + (static_cast<float> (r.height) * drawnScale - px) * 0.5f;
         ctx.dl->AddText (font, px, ImVec2 (std::round (tl.x), std::round (y)), colour, cut.c_str());
+        glyphs.add (font, cut);
+    }
+
+    void reason (const dw::Context& ctx, ImFont* font, const std::string& shown, ImU32 colour)
+    {
+        if (font == nullptr)
+            return;
+        const auto& r = laid.status;
+        const float px = ctx.s (kStatusSize);
+        auto tl = at (r.x, r.y);
+        tl.y += (kStatusRow * drawnScale - px) * 0.5f;
+        glyphs.add (font, drawPanelTextWrapped (*ctx.dl, font, px, tl, at (r.x + r.width, r.y + r.height), colour, shown));
     }
 
     void bar (const dw::Context& ctx, ImFont* font, float progress) const
@@ -218,6 +241,7 @@ private:
     ImVec2 drawnOrigin { 0.0f, 0.0f };
     float drawnScale = 0.0f;
     bool ringOnButton = false;
+    GlyphTally glyphs;
 };
 
 a11y::Bounds boundsOf (const fz::Rect& r)
@@ -235,7 +259,8 @@ std::unique_ptr<DuskPanelView> makeFreezeView (std::weak_ptr<const fz::Controlle
 
 std::vector<a11y::Node> freezeNodes (const fz::Controller& c)
 {
-    const auto laid = fz::layout();
+    const bool failed = c.phase() == fz::Phase::failed;
+    const auto laid = fz::layout (failed);
     std::vector<a11y::Node> nodes;
     const auto text = [&nodes] (const char* id, const char* label, const std::string& value, const fz::Rect& r)
     {
@@ -250,15 +275,18 @@ std::vector<a11y::Node> freezeNodes (const fz::Controller& c)
     text ("freeze.title", "Freeze", c.title(), laid.title);
     text ("freeze.status", "Status", c.status(), laid.status);
 
-    a11y::Node progress;
-    progress.id = "freeze.progress";
-    progress.role = a11y::Role::meter;
-    progress.label = "Progress";
-    progress.value = std::clamp (static_cast<double> (c.progress()), 0.0, 1.0);
-    progress.maximum = 1.0;
-    progress.valueText = percentText (c.progress());
-    progress.bounds = boundsOf (laid.bar);
-    nodes.push_back (std::move (progress));
+    if (! failed)
+    {
+        a11y::Node progress;
+        progress.id = "freeze.progress";
+        progress.role = a11y::Role::meter;
+        progress.label = "Progress";
+        progress.value = std::clamp (static_cast<double> (c.progress()), 0.0, 1.0);
+        progress.maximum = 1.0;
+        progress.valueText = percentText (c.progress());
+        progress.bounds = boundsOf (laid.bar);
+        nodes.push_back (std::move (progress));
+    }
 
     a11y::Node button;
     button.id = "freeze.button";

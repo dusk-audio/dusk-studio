@@ -27,11 +27,11 @@ std::string_view textOf (const std::vector<std::uint8_t>& bytes)
 
 // Adds the LV2 states a session file names. It is searched for the key rather
 // than parsed, because a save reads every backup for these strings alone. False
-// when the file is there and cannot be read.
+// when the file cannot be read.
 bool addStatesOf (const std::filesystem::path& sessionFile, StateHashes& states)
 {
     std::vector<std::uint8_t> bytes;
-    if (lv2::statepaths::readStateFile (sessionFile, bytes) == lv2::statepaths::StateFileRead::failed)
+    if (lv2::statepaths::readStateFile (sessionFile, bytes) != lv2::statepaths::StateFileRead::read)
         return false;
 
     static constexpr std::string_view key = "\"native_lv2_state\"";
@@ -70,10 +70,8 @@ void dropUnnamed (const std::filesystem::path& sessionDir)
     }
     if (slots.empty()) return;
 
-    auto copies = sessionbackups::all (sessionDir, ec);
+    const auto copies = sessionbackups::savedCopies (sessionDir, ec);
     if (ec) return;
-    copies.push_back (sessionDir / "session.json");
-    copies.push_back (sessionDir / "session.json.autosave");
 
     StateHashes named;
     for (const auto& copy : copies)
@@ -84,20 +82,5 @@ void dropUnnamed (const std::filesystem::path& sessionDir)
         {
             return named.count (std::hash<std::string_view> {} (textOf (state))) != 0;
         });
-}
-
-std::filesystem::path otherSessionHolding (const std::filesystem::path& sessionDir, const std::string& slotTag)
-{
-    std::error_code ec;
-    const auto slot = sessionDir / "state" / "lv2" / slotTag;
-    if (dusk::fs::linkedFolderBelow (sessionDir, slot, ec).empty()) return {};
-    const auto slots = std::filesystem::weakly_canonical (slot, ec).parent_path();
-    if (ec || slots.filename() != "lv2" || slots.parent_path().filename() != "state") return {};
-
-    auto owner = slots.parent_path().parent_path();
-    if (std::filesystem::equivalent (owner, sessionDir, ec)) return {};
-    for (const auto* name : { "session.json", "session.json.autosave" })
-        if (std::filesystem::exists (owner / name, ec)) return owner;
-    return {};
 }
 } // namespace duskstudio::savedlv2states

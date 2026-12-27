@@ -23,7 +23,9 @@
 // that removes files there, and only files with backup names: it keeps the 20
 // newest and the newest of each of the last 30 days (UTC), today included, and
 // any backup a Pin holds. It removes nothing when backups/ is a link to another
-// folder.
+// folder, and when that is another session's backups/ nothing is kept in it or
+// offered from it: that session's own saves would thin out this one's backups, and
+// take one of them for its last save.
 //
 // Nothing here throws. The session folder must exist; backups/ is made in it
 // when needed, and a session folder that has gone is never made again.
@@ -56,6 +58,7 @@ struct Failure
 
 struct Result
 {
+    bool unkept = false;   // could not establish that a backup holds the bytes to keep
     std::vector<std::filesystem::path> written;
     std::vector<std::filesystem::path> removed;
     std::vector<Failure>               failures;
@@ -65,9 +68,13 @@ std::string fileName (std::chrono::system_clock::time_point savedAt, int copy = 
 bool isBackupName (std::string_view name) noexcept;
 
 // Before a save replaces session.json: keeps a copy of it named keptAt, the
-// save's own time, unless the newest backup already holds its bytes. Nothing
-// when there is no session.json.
+// save's own time, unless the newest backup already holds its bytes. A missing
+// session.json needs no copy. A failed inspection or read sets unkept.
 Result keepCurrent (const std::filesystem::path& sessionDir, std::chrono::system_clock::time_point keptAt) noexcept;
+
+// Whether keepCurrent would find a session.json it can read, or none, and a backups folder
+// of this session's to keep it in. Writes nothing, so a full disk shows only once the copy is made.
+bool canKeepCurrent (const std::filesystem::path& sessionDir) noexcept;
 
 // After a save wrote bytes to session.json: keeps a copy named savedAt, unless
 // the newest backup already holds exactly these bytes.
@@ -84,8 +91,19 @@ std::vector<std::string> namesToRemove (std::vector<std::string> names,
 // not be read to its end, so some may be missing from the list.
 std::vector<std::filesystem::path> all (const std::filesystem::path& sessionDir, std::error_code& error);
 
+// Everything the session can be opened from that is there: its backups, its session.json
+// and its autosave, readable or not. An error means what it does for all.
+std::vector<std::filesystem::path> savedCopies (const std::filesystem::path& sessionDir, std::error_code& error);
+
+// Whether a folder has something another session than this one can be opened from. One
+// that cannot be read counts as having it. This session can keep its own backups there,
+// with a link to them in its folder. A session.json or autosave there is another's even
+// when this session's is a link to it, as a save puts a file of its own in the link's place.
+bool holdsAnotherSession (const std::filesystem::path& folder, const std::filesystem::path& sessionDir);
+
 // The newest backup of the session, or, when before is a backup in its
-// backups folder, the newest one older than that.
+// backups folder, the newest one older than that. None when the folder is
+// another session's.
 std::optional<std::filesystem::path> newest (const std::filesystem::path& sessionDir,
                                              const std::filesystem::path& before = {});
 

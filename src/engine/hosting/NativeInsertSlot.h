@@ -185,6 +185,11 @@ public:
     // Bypass: processStereo passes audio through untouched (the plugin stays loaded).
     void setBypassed (bool b) noexcept { bypassed.store (b, std::memory_order_relaxed); }
     bool isBypassed()   const noexcept { return bypassed.load (std::memory_order_relaxed); }
+    // Whether a loaded plug-in plays the slot's blocks, rather than being
+    // bypassed or taken offline. Any thread.
+    bool plays() const noexcept { return isLoaded() && isProcessingOnline() && ! isBypassed(); }
+    // Audio thread, after a block: whether a plug-in that plays() did not play it.
+    bool lastBlockFailed() const noexcept { return blockFailed && isLoaded(); }
 
     // The effective latency of the audio path. Bypassed and quarantined slots
     // pass dry audio without delay, so PDC must treat them as zero-latency.
@@ -243,6 +248,7 @@ public:
             if (outR != nullptr) std::memset (outR, 0, n);
         };
 
+        blockFailed = false;
         if (! ready.load (std::memory_order_acquire) || instance == nullptr
             || inL == nullptr)
         {
@@ -278,6 +284,7 @@ public:
         if (! instance->isActive())
         {
             clearOutputs();
+            blockFailed = true;
             return std::nullopt;
         }
 
@@ -295,13 +302,15 @@ public:
         const float* r = (inR != nullptr) ? inR : inL;
         if (outR != r)  std::memcpy (outR, r, n);
 
-        if (numFrames > maxProcessFrames.load (std::memory_order_acquire)) return std::nullopt;
+        blockFailed = numFrames > maxProcessFrames.load (std::memory_order_acquire);
+        if (blockFailed) return std::nullopt;
         const int blockLatency = adapter.outputChannels() > 0 ? instance->getLatencySamples() : 0;
         adapter.process (*instance, outL, outR, numFrames,
                          nullptr, nullptr, settleOwedReset (midiIn), transport,
                          offlineRender.load (std::memory_order_acquire),
                          offlineCancel.load (std::memory_order_relaxed));
         if (adapter.outputChannels() == 0) return std::nullopt;
+        blockFailed = instance->lastBlockFailed();
         return dusk::ProcessedBlock { blockLatency,
             historyResetPending.exchange (false, std::memory_order_acq_rel) };
     }
@@ -395,6 +404,7 @@ protected:
     std::atomic<bool>          ready    { false };
     std::atomic<bool>          processingOnline { false };
     std::atomic<bool>          bypassed { false };
+    bool                       blockFailed = false;   // audio thread
     // Audio thread, and the message thread with the engine gate holding it out.
     static constexpr std::size_t kOwedResetMidiBytes = 4096;
     bool                       owesMidiReset = false;

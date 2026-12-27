@@ -77,7 +77,8 @@ public:
     // changed (outside a patch:Get answer), and a restore.
     std::uint64_t stateRevision() const noexcept override;
 
-    // Delivers queued patch and UI atoms in a zero-frame run(), and folds what
+    // Delivers queued patch and UI atoms in zero-frame runs, and with them the
+    // control ports to a plug-in that saves a state of its own, and folds what
     // the plug-in reported back into the read-back before returning. Without a
     // live plug-in instance the atoms wait for the next one and this is false.
     bool flushPendingWrites() override;
@@ -87,12 +88,15 @@ public:
     // + in-memory state:interface - the pre-file-state behaviour). Set by
     // the engine before saveState/loadState. saveState stages a new generation,
     // then rotates <dir>/prev <- <dir>/cur only after serialization succeeds;
-    // loadState resolves the blob's abstract paths against cur/.
+    // loadState resolves the blob's abstract paths against cur/. When a link makes
+    // the directory another session's (statepaths::otherSessionHolding), nothing in
+    // it changes: loadState works on a copy and saveState fails.
     void setStateDirectory (const std::filesystem::path& dir);
 
     // After an accepted loadState: the files its state uses that are not there,
     // by the name or path the user knows them under. The plug-in has its
-    // settings and runs without them.
+    // settings and runs without them. One of the user's that is there again when
+    // the state is saved, or when the editor is given a file, is left out from then.
     const std::vector<std::string>& missingStateFiles() const noexcept;
 
     int getLatencySamples() const noexcept override;
@@ -119,10 +123,8 @@ public:
     // Joins the LV2 Worker thread without deactivating the plugin.
     void stopHelperThreads() noexcept override;
 
-    // UI -> plugin control-port write (ui:floatProtocol). Staged into a lock-free
-    // ring; the audio thread applies it at the top of its next processBlock so
-    // nothing writes portValues while run() reads it. Only input control ports
-    // take a write.
+    // UI -> plugin control-port write (ui:floatProtocol). Only input control
+    // ports accept writes. The audio thread applies them before the next run().
     void setControlPortValue (uint32_t portIndex, float value) noexcept;
     // Same, from the plugin's OWN editor - also stamps the MIDI Learn
     // last-touched tracker (host-initiated writes must not self-stamp).
@@ -130,10 +132,10 @@ public:
     // Port index for the suil port-index-by-symbol callback; -1 when unknown.
     int portIndexForSymbol (const char* symbol) const noexcept;
 
-    // Message thread (engine drain timer): fold the plugin's outgoing
-    // patch:Set / patch:Put responses into the read-back shadow, so
-    // plugin-side property changes (a preset loaded in its own UI) don't
-    // leave getParamValue stale.
+    // Message thread (engine drain timer): hand on the messages that waited for
+    // room in the queue, and fold the plugin's outgoing patch:Set / patch:Put
+    // responses into the read-back shadow, so plugin-side property changes (a
+    // preset loaded in its own UI) don't leave getParamValue stale.
     void drainPatchFeedback();
 
     // ui:eventTransfer writes from the plugin's own editor (message thread):

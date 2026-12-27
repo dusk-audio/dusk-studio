@@ -965,6 +965,7 @@ target_sources(DuskStudio PRIVATE
     src/Main.cpp
     src/DuskStudioApp.cpp
     src/foundation/Fft.cpp
+    src/foundation/FolderRoute.cpp
     src/foundation/MessageThread.cpp
     src/foundation/RtWakeEvent.cpp
     src/foundation/ThreadName.cpp
@@ -976,6 +977,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/RealtimeScheduling.cpp
     src/engine/BounceEngine.cpp
     src/engine/BounceTargets.cpp
+    src/engine/RenderDestination.cpp
     src/engine/DpAligner.cpp
     src/engine/DpImporter.cpp
     src/engine/LameMp3Writer.cpp
@@ -1079,6 +1081,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/scenario/cases/transport.cpp
     src/engine/scenario/cases/vst3_io_restart.cpp
     src/engine/scenario/cases/vst3_noteoff_fallback.cpp
+    src/engine/scenario/cases/vst3_queued_changes.cpp
     src/engine/scenario/cases/vst3_standard_session_migration.cpp
     src/engine/scenario/cases/vst3_stop_ends_mapped_synth_notes.cpp
     src/dsp/AuxLaneStrip.cpp
@@ -1187,6 +1190,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/scenario/cases/gui_timeline_drawing.cpp
     src/ui/scenario/cases/gui_tracks.cpp
     src/ui/MainComponent.cpp
+    src/ui/MissingSoundfontFiles.cpp
     src/ui/ScreenshotCapture.cpp
     src/ui/MultiImportTargetPicker.cpp
     src/ui/MasteringView.cpp

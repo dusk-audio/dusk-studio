@@ -1,17 +1,20 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "engine/MidiPanic.h"
 #include "engine/audiofile/FileWriter.h"
 #include "engine/multisample/NativeMultisampleSlot.h"
 #include "TestTempDirectory.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <random>
 #include <string>
@@ -83,6 +86,62 @@ float peakAfterNoteOn (duskstudio::NativeMultisampleSlot& slot, int blockSize)
     }
     return peak;
 }
+
+// The instrument `text` makes, in a slot of its own.
+class PlayingSlot
+{
+public:
+    static constexpr double sampleRate = 48000.0;
+    static constexpr int blockSize = 256;
+    using Message = std::array<std::uint8_t, 3>;
+
+    PlayingSlot (const std::filesystem::path& soundfont, const std::string& text)
+    {
+        {
+            std::ofstream file (soundfont);
+            file << text;
+            REQUIRE (file.good());
+        }
+        std::string error;
+        auto primed = duskstudio::NativeMultisampleSlot::prime (soundfont, sampleRate, blockSize, error);
+        INFO (error);
+        REQUIRE (primed);
+        REQUIRE (slot.commit (primed, blockSize));
+        slot.setOfflineRender (true, nullptr);
+        midi.reserveBytes (2048);
+    }
+
+    duskstudio::NativeMultisampleSlot* operator->() noexcept { return &slot; }
+    duskstudio::DuskMultisampleProcessor& instrument() { return *slot.getInstance(); }
+
+    // The peak of the few blocks that start with these messages.
+    float play (std::initializer_list<Message> messages, bool behindAStop = false)
+    {
+        midi.clear();
+        if (behindAStop) REQUIRE (duskstudio::midi::emitTransportStopReset (midi, 0));
+        for (const auto& message : messages) REQUIRE (midi.addEvent (message.data(), 3, 0));
+        std::vector<float> left ((std::size_t) blockSize), right ((std::size_t) blockSize);
+        float peak = 0.0f;
+        for (int block = 0; block < 8; ++block)
+        {
+            std::fill (left.begin(), left.end(), 0.0f);
+            std::fill (right.begin(), right.end(), 0.0f);
+            slot.processStereo (left.data(), right.data(), left.data(), right.data(), blockSize,
+                                block == 0 ? &midi : nullptr);
+            for (const float sample : left) peak = std::max (peak, std::abs (sample));
+        }
+        return peak;
+    }
+
+private:
+    duskstudio::NativeMultisampleSlot slot;
+    dusk::MidiBuffer midi;
+};
+
+constexpr float kAudible = 1.0e-3f;
+
+PlayingSlot::Message down (int key) { return { 0x90, (std::uint8_t) key, 100 }; }
+PlayingSlot::Message up (int key) { return { 0x80, (std::uint8_t) key, 0 }; }
 } // namespace
 
 // Every soundfont the app loads while audio runs arrives through prime() and
@@ -177,8 +236,6 @@ TEST_CASE ("An offline render plays a soundfont's samples to their end", "[multi
     CHECK (cutShort == 0);
 }
 
-// With the file of a sample gone, a note gets no further than the start sfizz
-// has in memory. The render that plays it has to hear about that.
 // The engine prepares every slot again before a render and after it.
 TEST_CASE ("A soundfont that is prepared again stops what it was playing", "[multisample][slot]")
 {
@@ -213,6 +270,148 @@ TEST_CASE ("A soundfont that is prepared again stops what it was playing", "[mul
     CHECK (peakAfterNoteOn (slot, blockSize) > 1.0e-3f);
 }
 
+TEST_CASE ("A key held when a soundfont is prepared again or a render starts is not down for the notes after",
+           "[multisample][slot]")
+{
+    const duskstudio::test::TempDirectory folder ("dusk-multisample-held-key");
+    PlayingSlot slot (folder.path() / "held.sfz",
+                      "<region> key=60 trigger=first sample=*sine\n"
+                      "<region> key=62 trigger=legato sample=*sine\n"
+                      "<region> key=64 sw_lokey=30 sw_hikey=31 sw_down=30 sample=*sine\n"
+                      "<region> key=66 sw_lokey=40 sw_hikey=41 sw_last=41 sample=*sine\n");
+    REQUIRE (slot.play ({ down (66) }) < kAudible);
+    slot.play ({ up (66), down (41) });
+    slot.play ({ up (41), down (30) });
+    REQUIRE (slot.play ({ down (60) }) < kAudible);
+    REQUIRE (slot.play ({ up (60), down (62) }) > kAudible);
+    REQUIRE (slot.play ({ up (62), down (64) }) > kAudible);
+
+    SECTION ("prepared again")
+    {
+        std::string error;
+        REQUIRE (slot->reactivate (PlayingSlot::sampleRate, PlayingSlot::blockSize, error));
+    }
+    SECTION ("a realtime render, which prepares nothing")
+    {
+        slot.instrument().startRender();
+    }
+    CHECK (slot.play ({}) < kAudible);
+    CHECK (slot.play ({ down (62) }) < kAudible);
+    CHECK (slot.play ({ up (62), down (64) }) < kAudible);
+    CHECK (slot.play ({ up (64), down (60) }) > kAudible);
+    // The keyswitch pressed last goes on choosing the articulation.
+    CHECK (slot.play ({ up (60), down (66) }) > kAudible);
+}
+
+// Stop sends every channel a controller reset, which means the player's
+// controllers and not the knobs of the instrument's own panel. A knob that comes
+// back from the reset must not start the regions that turning it starts.
+TEST_CASE ("The knobs of a soundfont keep their settings through a Stop", "[multisample][slot]")
+{
+    const duskstudio::test::TempDirectory folder ("dusk-multisample-knobs");
+    PlayingSlot slot (folder.path() / "knobs.sfz",
+                      "<control> set_cc20=0 set_cc11=127\n"
+                      "<region> key=60 sample=*sine amplitude_oncc20=100\n"
+                      "<region> key=62 sample=*sine amplitude_oncc11=100\n"
+                      "<region> hikey=-1 sample=*sine on_locc21=1 on_hicc21=127\n");
+    REQUIRE (slot.play ({ down (60) }) < kAudible);
+    slot.instrument().setHDCC (20, 1.0f);
+    REQUIRE (slot.play ({ up (60), down (60) }) > kAudible);
+    slot.play ({ up (60) });
+    REQUIRE (slot.play ({ { 0xB0, 11, 0 }, down (62) }) < kAudible);
+    slot.instrument().setHDCC (21, 0.5f);
+    REQUIRE (slot.play ({}) > kAudible);
+
+    SECTION ("for a note behind it in the same block")
+    {
+        CHECK (slot.play ({ down (60) }, true) > kAudible);
+    }
+    SECTION ("for a note in a later one")
+    {
+        CHECK (slot.play ({}, true) < kAudible);
+        CHECK (slot.play ({ down (60) }) > kAudible);
+    }
+    SECTION ("while a controller goes back to its own default")
+    {
+        CHECK (slot.play ({ down (62) }, true) > kAudible);
+    }
+}
+
+// The message thread takes the sampler to itself for a change like this one. A live
+// block then passes in silence, which in a file would be a note that never sounds.
+TEST_CASE ("An offline render loses no note to a change made to its soundfont", "[multisample][slot]")
+{
+    const duskstudio::test::TempDirectory folder ("dusk-multisample-busy");
+    PlayingSlot slot (folder.path() / "busy.sfz", "<region> key=60 sample=*sine\n");
+    static constexpr int kChanges = 20;
+    std::atomic<int> changes { 0 };
+    std::thread messageThread ([&]
+    {
+        // Another count each time: setting the one it has takes the sampler no time.
+        for (int change = 0; change < kChanges; ++change)
+        {
+            slot.instrument().setPolyphony (change % 2 == 0 ? 128 : 256);
+            changes.store (change + 1, std::memory_order_release);
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        }
+    });
+    int notes = 0, silent = 0;
+    while (changes.load (std::memory_order_acquire) < kChanges)
+    {
+        ++notes;
+        if (slot.play ({ up (60), down (60) }) < kAudible) ++silent;
+    }
+    messageThread.join();
+    INFO (notes << " notes");
+    CHECK (notes > 0);
+    CHECK (silent == 0);
+}
+
+// The soundfont loads and plays what it has. A note that needs the rest is one a
+// render cannot give, until the user has agreed to go without it.
+TEST_CASE ("A soundfont loaded without one of its samples counts the notes that need it", "[multisample][slot]")
+{
+    const duskstudio::test::TempDirectory folder ("dusk-multisample-missing");
+    REQUIRE (writeLongSample (folder.path() / "here.wav", PlayingSlot::sampleRate, 4096));
+    PlayingSlot slot (folder.path() / "partial.sfz",
+                      "<region> key=60 sample=here.wav\n<region> key=62 sample=gone.wav\n");
+    auto& instrument = slot.instrument();
+    const auto failsOn = [&] (int key)
+    {
+        slot.play ({ up (key), down (key) });
+        return instrument.takeFailedSampleReads();
+    };
+    CHECK (instrument.getNumRegions() == 1);
+    CHECK (instrument.getMissingFiles() == std::vector<std::string> { "gone.wav" });
+    CHECK (instrument.getLastLoadError() == "1 file could not be loaded: gone.wav");
+    CHECK (failsOn (60) == 0);
+    CHECK (failsOn (62) == 1);
+
+    instrument.playWithoutMissingFiles();
+    CHECK (instrument.getMissingFiles().empty());
+    CHECK (failsOn (62) == 0);
+
+    // The answer was about the soundfont as it was loaded then, also when no
+    // block has come to apply it.
+    std::string error;
+    REQUIRE (instrument.reloadCurrentFile (error));
+    CHECK (failsOn (62) == 1);
+    instrument.playWithoutMissingFiles();
+    REQUIRE (instrument.reloadCurrentFile (error));
+    CHECK (instrument.getMissingFiles().size() == 1);
+    CHECK (failsOn (62) == 1);
+
+    REQUIRE (writeLongSample (folder.path() / "gone.wav", PlayingSlot::sampleRate, 4096));
+    REQUIRE (instrument.reloadCurrentFile (error));
+    CHECK (instrument.getNumRegions() == 2);
+    CHECK (instrument.getMissingFiles().empty());
+    CHECK (instrument.getLastLoadError().empty());
+    CHECK (failsOn (62) == 0);
+    CHECK (slot.play ({ up (62), down (62) }) > kAudible);
+}
+
+// With the file of a sample gone, a note gets no further than the start sfizz
+// has in memory. The render that plays it has to hear about that.
 TEST_CASE ("A sample that cannot be read in an offline render is counted", "[multisample][slot]")
 {
     const ScopedPathCleanup cleanup { createUniqueTempDirectory() };
@@ -302,7 +501,7 @@ TEST_CASE ("A read that failed before a render is not counted by it", "[multisam
     {
         // Counted by a block and left with the instrument, as a muted track does
         slot.processStereo (left.data(), right.data(), left.data(), right.data(), blockSize, nullptr);
-        slot.getInstance()->forgetUncountedFailedReads();
+        slot.getInstance()->startRender();
         CHECK (play (nullptr) == 0);
         CHECK (play (&noteOn) == 1);
     }
@@ -459,13 +658,18 @@ TEST_CASE ("Soundfonts whose reads hang are freed on only a few threads", "[mult
     const int held = DuskMultisampleProcessor::synthsBeingFreedForTest();
     const int threads = DuskMultisampleProcessor::synthFreeingThreadsForTest();
 
-    std::filesystem::remove (sample);
     close (pipe);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
     while ((DuskMultisampleProcessor::synthsBeingFreedForTest() > 0
             || DuskMultisampleProcessor::synthFreeingThreadsForTest() > 0)
            && std::chrono::steady_clock::now() < deadline)
+    {
+        // macOS 27 ends the reads of only some of the threads waiting on a pipe
+        // when its last writer closes. Another that comes and goes ends more.
+        const int again = open (sample.c_str(), O_WRONLY | O_NONBLOCK);
+        if (again >= 0) close (again);
         std::this_thread::sleep_for (std::chrono::milliseconds (5));
+    }
 
     CHECK (held > DuskMultisampleProcessor::kMaxSynthFreeingThreads);
     CHECK (threads == DuskMultisampleProcessor::kMaxSynthFreeingThreads);

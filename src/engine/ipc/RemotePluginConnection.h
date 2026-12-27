@@ -158,6 +158,8 @@ public:
     // in SHM is filled and ready to read, and `midi` has been overwritten
     // with whatever the plugin emitted (matching JUCE's processBlock
     // contract - input MIDI is consumed, output MIDI replaces it).
+    // `renderCancelled` is the cancel flag of the offline render the block is
+    // part of: once it is set, at most kCancelledRenderNs of the wait is left.
     //
     // Audio data is `numIn` channel pointers each `numSamples` long;
     // they're memcpy'd into the SHM input region. After successful
@@ -182,11 +184,13 @@ public:
     // wrong numOut breaks instrument plugins (numIn=0, numOut=2): with
     // numIn used as numOut, the child writes 0 channels and the parent
     // reads stale SHM.
+    static constexpr long long kCancelledRenderNs = 2'000'000'000LL;
     bool processBlockSync (const float* const* inChannels, int numIn, int numOut,
                             int numSamples,
                             dusk::MidiBuffer& midi,
                             long long timeoutNs,
-                            const dusk::TransportPosition* transport = nullptr) noexcept;
+                            const dusk::TransportPosition* transport = nullptr,
+                            const std::atomic<bool>* renderCancelled = nullptr) noexcept;
 
     // Read the i'th output channel from SHM. Valid pointer for the life
     // of the connection. Audio thread calls this after processBlockSync

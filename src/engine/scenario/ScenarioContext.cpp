@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <system_error>
 #include <utility>
 
@@ -28,6 +29,19 @@ std::filesystem::path currentSessionDirectory (const Session& session)
 {
     return std::filesystem::u8path (
         session.getSessionDirectory().getFullPathName().toStdString());
+}
+
+bool linkFolder (std::filesystem::path target, std::filesystem::path link)
+{
+   #if defined (_WIN32)
+    const auto command = L"mklink /J \"" + link.make_preferred().native() + L"\" \""
+                       + target.make_preferred().native() + L"\" >nul";
+    return _wsystem (command.c_str()) == 0;
+   #else
+    std::error_code error;
+    std::filesystem::create_directory_symlink (target, link, error);
+    return ! error;
+   #endif
 }
 
 ScenarioContext::ScenarioContext (Session& s, AudioEngine& e,

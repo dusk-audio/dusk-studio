@@ -4,9 +4,10 @@
 #include "../imgui/RenderProgressView.h"
 #include "../../foundation/MessageThread.h"
 
-#include <filesystem>
+#include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace duskstudio
@@ -14,6 +15,7 @@ namespace duskstudio
 class AudioEngine;
 class BounceEngine;
 class Session;
+struct RenderDestination;
 
 namespace mastering
 {
@@ -24,7 +26,7 @@ public:
     ~MasterExport() override;
 
     using Window = imgui::DuskPanelWindow;
-    bool open (Session&, AudioEngine&, const std::filesystem::path&, int preset,
+    bool open (Session&, AudioEngine&, const RenderDestination&, int preset,
                std::uintptr_t parent, Window::Callbacks, std::function<void()> close,
                std::function<void (const std::string&)> copy);
     bool isRenderRunning() const override;
@@ -32,6 +34,8 @@ public:
     const char* renderName() const override { return "master export"; }
     void cancelRender() override;
     bool clickForScenario (const std::string& label);
+    // That button's middle in the dialog's own pixels, once the dialog takes the pointer.
+    std::optional<std::array<float, 2>> controlForScenario (const std::string& label) const;
     void setShown (bool shown);
 
 private:

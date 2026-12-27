@@ -271,14 +271,6 @@ public:
     // How often a sample of the strip's soundfonts could not be read when a note
     // needed it, while the strip was heard (setHeard). Any thread; only goes up.
     std::uint32_t soundfontReadFailures() const noexcept { return multisampleReadFailures.load (std::memory_order_relaxed); }
-    // Starts the count of soundfontFailuresSinceMark over, so that a render is
-    // not blamed for a note played before it. On the audio thread between
-    // blocks, or with the engine detached from it.
-    void markSoundfontFailures() noexcept
-    {
-        if (auto* instrument = nativeMultisampleSlot.getInstance()) instrument->forgetUncountedFailedReads();
-        multisampleFailuresMark.store (soundfontReadFailures(), std::memory_order_relaxed);
-    }
     std::uint32_t soundfontFailuresSinceMark() const noexcept
     {
         return soundfontReadFailures() - multisampleFailuresMark.load (std::memory_order_relaxed);
@@ -288,9 +280,40 @@ public:
     void unloadNativeMultisample() noexcept {}
     bool nativeMultisampleReloadFailed() const noexcept { return false; }
     std::uint32_t soundfontReadFailures() const noexcept { return 0; }
-    void markSoundfontFailures() noexcept {}
     std::uint32_t soundfontFailuresSinceMark() const noexcept { return 0; }
 #endif
+
+    // Counts a block in which the track's regions lost audio their files should
+    // have given (PlaybackEngine::BlockRead), if the strip is heard. Engine,
+    // audio thread, once setHeard has the block's answer.
+    void countTakeFailure() noexcept
+    {
+        if (heard) takeReadFailures.fetch_add (1, std::memory_order_relaxed);
+    }
+    std::uint32_t takeFailuresSinceMark() const noexcept
+    {
+        return takeReadFailures.load (std::memory_order_relaxed) - takeFailuresMark.load (std::memory_order_relaxed);
+    }
+    // The next block is the first of a render: the soundfont starts it from rest,
+    // and soundfontFailuresSinceMark and takeFailuresSinceMark start over, so that
+    // the render is not blamed for what was played before it. On the audio thread
+    // between blocks, or with the engine detached from it.
+    void startRender() noexcept
+    {
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+        if (auto* instrument = nativeMultisampleSlot.getInstance()) instrument->startRender();
+        multisampleFailuresMark.store (soundfontReadFailures(), std::memory_order_relaxed);
+#endif
+        takeFailuresMark.store (takeReadFailures.load (std::memory_order_relaxed), std::memory_order_relaxed);
+    }
+    // Notes whether the strip has a plug-in that plays, for insertLoss. A
+    // render that prepares the engine does so before that, as a plug-in can refuse
+    // its rate or block size, and counts one the prepare is to restore. With the
+    // engine detached, or without beforePrepare on the audio thread between blocks.
+    void expectInsert (bool beforePrepare) noexcept;
+    // What has since become of that plug-in, in a block of the strip that was
+    // heard (setHeard). Any thread.
+    hosting::InsertLoss insertLoss() const noexcept { return insertLost.load (std::memory_order_relaxed); }
 
     // Built-in unit rung - same contract as the CLAP block above, with a
     // registry id in place of a bundle path. Never compile-gated: the suite
@@ -816,6 +839,25 @@ private:
     const ChannelStrip* keySourceStrip = nullptr;
     bool keyTapWanted = false;
     bool heard = true;
+    std::atomic<std::uint32_t> takeReadFailures { 0 };
+    std::atomic<std::uint32_t> takeFailuresMark { 0 };
+    // Whether `ask` says yes for one of the slots an insert can be loaded in.
+    template <typename Ask> bool anyInsert (Ask&& ask) const noexcept;
+    bool insertPlays() const noexcept;
+    bool insertRestorePending() const noexcept;
+    // Audio thread, once the strip's plug-in has had the block and left what it
+    // made of it in `left` and `right`. One that is still there but did not play
+    // it is lost only if that cut something off: what the block gave it to play,
+    // or the sound its last block ended with.
+    template <typename HadInput>
+    void noteInsertPlayed (HadInput&& hadInput, const float* left, const float* right, int numSamples) noexcept;
+    // Files that a plug-in started just now did not find, for the user to be told of
+    // and for insertLoss.
+    void noteFilesGone (std::string pluginName, const std::vector<std::string>& files);
+    bool insertExpected = false;
+    bool insertSounding = false;
+    bool insertLacksFiles = false;
+    std::atomic<hosting::InsertLoss> insertLost { hosting::InsertLoss::none };
     const float* keyOutL = nullptr;
     const float* keyOutR = nullptr;
     const float* busKeyOutL = nullptr;

@@ -316,6 +316,8 @@ public:
     }
     void releaseRender() noexcept;
     bool isRenderClaimed() const noexcept { return renderClaimed.load (std::memory_order_acquire); }
+    // A plug-in of some track or aux lane is still being loaded. Message thread.
+    bool hasPendingPluginLoads() const;
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     bool requestNativeMultisampleLoad (
         int trackIndex, std::filesystem::path path,
@@ -729,8 +731,8 @@ public:
     {
         return rtBounceAborted.load (std::memory_order_acquire);
     }
-    // True once the armed sinks have a block to print. The strips' soundfont
-    // failures are marked (ChannelStrip::markSoundfontFailures) just before it.
+    // True once the armed sinks have a block to print. The strips are told that a
+    // render starts (ChannelStrip::startRender) just before it.
     bool hasRealtimeBounceRolled() const noexcept
     {
         return rtBounceRolled.load (std::memory_order_acquire);
@@ -888,9 +890,15 @@ public:
         };
         std::array<Slot, Session::kNumTracks> tracks;
         std::array<std::array<Slot, AuxLaneParams::kMaxLanePlugins>, Session::kNumAuxLanes> aux;
-        // Owners whose LV2 plug-in keeps its last saved state, because a link
-        // makes its state folder another session's.
-        std::vector<int> lv2Kept;
+        // The slots of native plug-ins, by pluginStateIndex, that keep the state the
+        // session holds: a link makes an LV2 plug-in's folder another session's, the
+        // state could not be read, or the plug-in refused the changes queued for it.
+        struct NativeSlot { std::size_t index = 0; std::string failure; };
+        std::vector<NativeSlot> nativeKept;
+
+        bool keepsNative (std::size_t index) const noexcept;
+        // Every slot that keeps an earlier state, and why, one per line.
+        std::string failures() const;
     };
     // Message thread only; consume the prepared snapshot before yielding to other edits.
     // Preparation changes no Session fields or native sidecar files. A slot whose
@@ -904,8 +912,11 @@ public:
     bool preparePluginStateForSave (PreparedPluginState&, std::string& error,
                                     const PreparedPluginState* keepFrom = nullptr,
                                     const std::filesystem::path& lv2StateRoot = {});
+    // A capture reads the native plug-ins here. False when one could not be read or
+    // refused the changes queued for it: it is one of prepared's kept slots then, all
+    // of which error lists. The Session has the state of every plug-in that was read.
     bool publishPluginStateForSave (bool capturePluginState = false,
-                                     const PreparedPluginState* prepared = nullptr,
+                                     PreparedPluginState* prepared = nullptr,
                                      std::string* error = nullptr,
                                      const std::filesystem::path& lv2StagingRoot = {});
     void setLv2StateSessionDirectory (const std::filesystem::path& sessionRoot);
@@ -1436,6 +1447,7 @@ private:
         // output, so the strip is excluded from parallel lanes and summed on
         // the audio thread, through the crossfade out of the insert too.
         bool         hardwareInsert = false;
+        bool         takeCutShort = false;  // PlaybackEngine::BlockRead::cutShort, of a read the strip plays
     };
     std::array<TrackDspJob, Session::kNumTracks> trackJobs;
 
@@ -1603,6 +1615,10 @@ private:
         midischedule::HeldControls controls;
     };
     std::array<LiveMidiHeld, Session::kNumTracks> liveMidiHeld {};
+
+    // Whether a track's instrument has had any MIDI since the last full reset,
+    // the one Stop sends, put it at rest. Same threading as lastLiveMidiRoute.
+    std::array<bool, Session::kNumTracks> instrumentPlayed {};
 
     // Set when a track's MIDI block lost events and went out as a bare reset
     // instead: the next block resets again and chases the timeline's held

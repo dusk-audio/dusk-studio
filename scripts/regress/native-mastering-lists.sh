@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Every MASTERING list picked from with the compositor's own pointer, under native
-# Wayland and under X11 through Xwayland, in a private headless GNOME session.
+# Every MASTERING list picked from, and the export's progress closed, with the compositor's
+# own pointer, under native Wayland and under X11 through Xwayland, in a private headless
+# GNOME session.
 set -uo pipefail
 
 APP="${1:?usage: native-mastering-lists.sh <DuskStudio binary>}"

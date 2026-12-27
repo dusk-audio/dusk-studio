@@ -20,7 +20,7 @@ struct StripActionHooks
     std::function<CloneTrackAction::Refusal (int source, int destination)> cloneRefusal;
     std::function<std::unique_ptr<dusk::UndoableAction> (int source, int destination)> makeClone;
     // Performs the action as one undo step under the transaction name.
-    std::function<void (const std::string& transaction, std::unique_ptr<dusk::UndoableAction> action)> perform;
+    std::function<bool (const std::string& transaction, std::unique_ptr<dusk::UndoableAction> action)> perform;
 };
 
 // Record arm, track colour and clone, as a native strip's controls and menus ask for

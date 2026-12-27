@@ -81,7 +81,8 @@ public:
     }
     tresult PLUGIN_API performEdit (Vst::ParamID id, Vst::ParamValue v) override
     {
-        if (callbacks != nullptr) callbacks->onPerformEdit ((uint32_t) id, (double) v);
+        if (callbacks != nullptr && ! callbacks->onPerformEdit ((uint32_t) id, (double) v))
+            return kResultFalse;
         return kResultOk;
     }
     tresult PLUGIN_API endEdit (Vst::ParamID id) override

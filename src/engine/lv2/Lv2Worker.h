@@ -28,6 +28,10 @@ public:
     // Message thread, before either side runs. Capacity must be a power of two.
     void allocate (uint32_t capacityBytes);
     uint32_t capacity() const noexcept { return (uint32_t) bytes.size(); }
+    uint32_t writableBytes() const noexcept
+    {
+        return capacity() - (writePos.load (std::memory_order_relaxed) - readPos.load (std::memory_order_acquire));
+    }
 
     // Producer. False, without blocking, when the message does not fit.
     bool write (const void* data, uint32_t size) noexcept;
@@ -134,6 +138,15 @@ public:
     // plugin asked for just before the restart then reaches the carried state.
     void finishQueuedWork();
 
+    // A preset sent by the editor can become a worker request of the same
+    // size. Budget against what earlier blocks have left in the request ring.
+    uint32_t requestSpace() const noexcept { return iface != nullptr ? requests.writableBytes() : kRingBytes; }
+
+    // Message thread, audio fenced. A live block, or the plug-in's editor, may
+    // already have handed the edit to the worker when Save begins. Returns with
+    // everything queued before the call done, and what the replies asked for.
+    void flushForSave();
+
     // Message thread, audio fenced: join the thread and drop every pending
     // request and reply. HostCallScope schedule_work keeps working, so the
     // plugin's deactivate may still use it.
@@ -154,6 +167,12 @@ public:
     // renderCancelled (when given) turns true.
     void beginRun() noexcept { runThread.store (std::this_thread::get_id(), std::memory_order_relaxed); }
     void finishRun (bool offlineRender, const std::atomic<bool>* renderCancelled = nullptr) noexcept;
+
+    // Same thread: the requests made from run() so far, and whether that many are
+    // done and the plug-in has the replies to them. Once the thread has stopped
+    // there is nothing left to wait for.
+    std::uint64_t requestsSoFar() const noexcept { return requestsQueued; }
+    bool hasFinished (std::uint64_t count) const noexcept { return ! isRunning() || requestsFinished >= count; }
 
 private:
     static constexpr int kOfflineWaitMs = 10;
@@ -196,10 +215,13 @@ private:
 
     std::uint64_t              requestsQueued = 0;   // ring producer
     std::atomic<std::uint64_t> requestsDone { 0 };   // ring consumer
+    std::uint64_t              requestsFinished = 0; // whoever consumes `responses`
 
-    std::mutex                        otherLock;      // never taken on the audio thread
-    std::deque<std::vector<uint8_t>>  otherRequests;  // otherLock
-    std::size_t                       otherBytes = 0; // otherLock
+    std::mutex                        otherLock;       // never taken on the audio thread
+    std::deque<std::vector<uint8_t>>  otherRequests;   // otherLock
+    std::size_t                       otherBytes = 0;  // otherLock
+    std::uint64_t                     othersQueued = 0; // otherLock
+    std::atomic<std::uint64_t>        othersDone { 0 }; // worker thread
 
     std::mutex            workMutex;   // never taken on the audio thread
     std::atomic<bool>     stopRequested { false };

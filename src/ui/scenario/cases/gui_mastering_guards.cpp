@@ -1173,15 +1173,30 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
                     "the press that closed the Target menu switched the EQ panel under it");
     } });
 
-    // The Export master menu: its first preset opens the file browser.
+    // The Export master menu: its first preset opens the file browser. The modules that
+    // closed for the browser open again under the export's progress, which takes the press.
     openMenu ("export", "open the Export master menu");
     pushRealInput (ctx, *steps, "click",
                    [&host] { return host.contextMenuItemPoint ("WAV 24-bit \xe2\x80\x94 session rate"); },
                    "pick the archive WAV from the Export master menu",
                    [&host] { return ! host.contextMenuNative() && ! host.modalStackEmpty(); }, kBoundMs);
-    steps->push_back ({ 300, [&host] { drainModals (host); } });
-    steps->push_back ({ 0, [] {}, [&host] { return host.modalStackEmpty(); },
-                        "the export file browser did not close", {}, kBoundMs });
+    const auto master = ctx.tempDir() / "master.wav";
+    steps->push_back ({ 300, [&host, &ctx, master]
+    {
+        ctx.expect (host.focusFileName(), "the export file browser has no name field");
+        typeReplacing (host, master.string());
+    } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Save"); },
+                        "the export file browser did not take the name", {}, kBoundMs });
+    steps->push_back ({ 0, [] {}, [&host]
+    {
+        return host.masteringPanelsOpen() == host.masteringPanelsExpected() && host.modalButtonPoint ("Close").size() >= 2;
+    }, "the export did not finish with every module open again", {}, kBoundMs });
+    steps->push_back ({ 300, [&host, &ctx]
+    { ctx.expect (topmostOrUnknown (host, "render"), "a module covers the export's progress"); } });
+    pushRealInput (ctx, *steps, "click", [&host] { return host.modalButtonPoint ("Close"); },
+                   "press Close in the export's progress", [&host] { return host.hostedRenderCount() == 0; }, kBoundMs);
+    steps->push_back ({ 0, [&ctx, master] { ctx.expect (std::filesystem::exists (master), "the export wrote no master"); } });
 
     // The compact module picker, under X11 only: out of full screen a native
     // Wayland window does not say where it is, so the driver cannot aim into it.

@@ -193,17 +193,90 @@ TEST_CASE ("A session.json about to be replaced is kept when no backup holds it"
 
     SECTION ("no session.json keeps nothing")
     {
+        CHECK (backups::canKeepCurrent (dir));
         const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
         CHECK (result.written.empty());
         CHECK (result.failures.empty());
+        CHECK_FALSE (result.unkept);
         CHECK_FALSE (stdfs::exists (folder));
+    }
+
+    SECTION ("a folder at session.json is not a missing file")
+    {
+        REQUIRE (stdfs::create_directory (current));
+        CHECK_FALSE (backups::canKeepCurrent (dir));
+        const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
+        CHECK (result.unkept);
+        REQUIRE (result.failures.size() == 1);
+        CHECK (result.failures.front().path == current);
+        CHECK_FALSE (stdfs::exists (folder));
+    }
+
+   #if ! defined(_WIN32)
+    SECTION ("an unreadable file cannot be replaced during recovery")
+    {
+        write (current, "the only copy");
+        stdfs::permissions (current, stdfs::perms::none);
+        const bool readable = std::ifstream (current).is_open();
+        const bool canKeep = backups::canKeepCurrent (dir);
+        const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
+        stdfs::permissions (current, stdfs::perms::owner_read | stdfs::perms::owner_write);
+        if (readable) SKIP ("file permissions do not stop this process reading");
+        CHECK_FALSE (canKeep);
+        CHECK (result.unkept);
+        REQUIRE (result.failures.size() == 1);
+        CHECK (result.failures.front().path == current);
+        CHECK_FALSE (stdfs::exists (folder));
+        CHECK (read (current) == "the only copy");
+    }
+
+    SECTION ("a link whose target cannot be inspected is still there")
+    {
+        SECTION ("a loop") { stdfs::create_symlink (current, current); }
+        SECTION ("a missing target") { stdfs::create_symlink (dir / "offline", current); }
+        CHECK_FALSE (backups::canKeepCurrent (dir));
+        const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
+        CHECK (result.unkept);
+        REQUIRE (result.failures.size() == 1);
+        CHECK (result.failures.front().path == current);
+        CHECK_FALSE (stdfs::exists (folder));
+    }
+
+    SECTION ("a link to a readable session is backed up normally")
+    {
+        write (dir / "original", "the linked session");
+        stdfs::create_symlink ("original", current);
+        CHECK (backups::canKeepCurrent (dir));
+        const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
+        CHECK_FALSE (result.unkept);
+        REQUIRE (result.written.size() == 1);
+        CHECK (read (result.written.front()) == "the linked session");
+    }
+   #endif
+
+    SECTION ("a session.json that cannot be kept is reported")
+    {
+        write (current, "{}");
+        SECTION ("a file where the folder goes") { write (folder, "not a folder"); }
+        SECTION ("a link whose folder has gone")
+        {
+            stdfs::create_directory (dir / "larger drive");
+            duskstudio::test::linkFolder (dir / "larger drive", folder);
+            stdfs::remove (dir / "larger drive");
+        }
+        CHECK_FALSE (backups::canKeepCurrent (dir));
+        CHECK (backups::keepCurrent (dir, utc (kNovember8th143005)).unkept);
+        CHECK (read (current) == "{}");
     }
 
     SECTION ("a session.json with no backup is kept under the save's time")
     {
         write (current, "{\"edited\":\"by hand\"}");
+        CHECK (backups::canKeepCurrent (dir));
+        CHECK_FALSE (stdfs::exists (folder));
         const auto result = backups::keepCurrent (dir, utc (kNovember8th143005) + std::chrono::milliseconds (500));
         CHECK (result.failures.empty());
+        CHECK_FALSE (result.unkept);
         REQUIRE (result.written == std::vector<stdfs::path> { folder / "20261108-143005Z_session.json" });
         CHECK (read (result.written.front()) == "{\"edited\":\"by hand\"}");
 
@@ -216,6 +289,7 @@ TEST_CASE ("A session.json about to be replaced is kept when no backup holds it"
         REQUIRE (backups::keepSaved (dir, utc (kNovember8th143005), "{}").written.size() == 1);
         const auto result = backups::keepCurrent (dir, utc (kNovember8th143005 + 60));
         CHECK (result.written.empty());
+        CHECK_FALSE (result.unkept);
         CHECK (namesIn (folder) == std::vector<std::string> { "20261108-143005Z_session.json" });
     }
 
@@ -357,6 +431,89 @@ TEST_CASE ("Retention removes nothing through a backups folder that is a link", 
     CHECK (result.removed.empty());
     for (const auto& name : old)
         CHECK (read (theirs / name) == name);
+}
+
+TEST_CASE ("A session keeps no backups in another session's folder and is offered none from it", "[session][backups]")
+{
+    const duskstudio::test::TempDirectory temp ("dusk-session-backups-other-");
+    const auto original = temp.path() / "original";
+    const auto theirs = original / "backups";
+    const auto dir = temp.path() / "second";
+    stdfs::create_directories (theirs);
+    stdfs::create_directory (dir);
+    const auto old = namesFrom (Clock::now() - Days (100), 25, std::chrono::seconds (1));
+    for (const auto& name : old)
+        write (theirs / name, name);
+
+    SECTION ("by a link to it")
+    {
+        duskstudio::test::linkFolder (theirs, dir / "backups");
+    }
+    SECTION ("by a link to one that is a link itself")
+    {
+        stdfs::create_directory (temp.path() / "larger");
+        stdfs::rename (theirs, temp.path() / "larger" / "backups");
+        duskstudio::test::linkFolder (temp.path() / "larger" / "backups", theirs);
+        duskstudio::test::linkFolder (theirs, dir / "backups");
+    }
+    SECTION ("by a link to what the other session's own link leads to")
+    {
+        stdfs::rename (theirs, original / "backups of June");
+        duskstudio::test::linkFolder (original / "backups of June", theirs);
+        duskstudio::test::linkFolder (original / "backups of June", dir / "backups");
+    }
+
+    write (dir / "session.json", "this session's");
+    for (const char* name : { "session.json", "session.json.autosave" })
+    {
+        CAPTURE (name);
+        write (original / name, "the other session's");
+        CHECK_FALSE (backups::canKeepCurrent (dir));
+        for (const auto& result : { backups::keepCurrent (dir, Clock::now()),
+                                    backups::keepSaved (dir, Clock::now(), "this session's") })
+        {
+            CHECK (result.unkept);
+            CHECK (result.written.empty());
+            CHECK (result.removed.empty());
+            REQUIRE (result.failures.size() == 1);
+            CHECK (result.failures.front().path == dir / "backups");
+        }
+        CHECK (namesIn (theirs) == old);
+        CHECK_FALSE (backups::newest (dir));
+        CHECK (backups::newest (original) == theirs / old.back());
+        stdfs::remove (original / name);
+    }
+
+    // With no session beside them they are this one's own, on a larger drive for example.
+    CHECK (backups::newest (dir) == dir / "backups" / old.back());
+    CHECK (backups::canKeepCurrent (dir));
+    const auto result = backups::keepCurrent (dir, Clock::now());
+    CHECK (result.failures.empty());
+    CHECK_FALSE (result.unkept);
+    CHECK (result.written.size() == 1);
+    CHECK (result.removed.empty());
+    CHECK (namesIn (theirs).size() == old.size() + 1);
+}
+
+TEST_CASE ("A session keeps its backups in a folder of its own that lies in another session's", "[session][backups]")
+{
+    const duskstudio::test::TempDirectory temp ("dusk-session-backups-inside-");
+    const auto other = temp.path() / "other";
+    const auto store = other / "backups of the song";
+    const auto dir = temp.path() / "song";
+    stdfs::create_directories (store);
+    stdfs::create_directories (other / "backups");
+    stdfs::create_directory (dir);
+    write (other / "session.json", "the other session's");
+    write (other / "backups" / "20261108-143005Z_session.json", "the other session's");
+    duskstudio::test::linkFolder (store, dir / "backups");
+
+    const auto result = backups::keepSaved (dir, utc (kNovember8th143005), "the song's");
+    CHECK (result.failures.empty());
+    CHECK_FALSE (result.unkept);
+    CHECK (namesIn (store) == std::vector<std::string> { "20261108-143005Z_session.json" });
+    CHECK (backups::newest (dir) == dir / "backups" / "20261108-143005Z_session.json");
+    CHECK (read (other / "backups" / "20261108-143005Z_session.json") == "the other session's");
 }
 
 TEST_CASE ("Retention keeps a pinned backup until its pin goes", "[session][backups]")

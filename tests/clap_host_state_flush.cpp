@@ -51,6 +51,10 @@ struct HostControl
     void (CLAP_ABI *reenter) (const clap_plugin_t*, void (*fn) (void*), void* context);
     void (CLAP_ABI *markDirtyOnDestroy) (const clap_plugin_t*);
     const HostProbe* (CLAP_ABI *probe) (const clap_plugin_t*);
+    void (CLAP_ABI *markDirtyOnSave) (const clap_plugin_t*);
+    void (CLAP_ABI *failSaves) (const clap_plugin_t*, bool fail);
+    void (CLAP_ABI *refuseActivation) (const clap_plugin_t*, bool refuse);
+    void (CLAP_ABI *failBlocks) (const clap_plugin_t*, bool fail);
 };
 
 const HostControl& hostControl (const clap_plugin_t* plugin)
@@ -134,6 +138,29 @@ TEST_CASE ("CLAP host takes mark_dirty and value rescans as persistent state cha
     // the instance's first member, so that lands on live storage.
     f.control->markDirtyOnDestroy (f.plugin);
     f.instance.reset();
+}
+
+// A Save asks about a state it could not read, and must not about a plug-in that has
+// none to read.
+TEST_CASE ("ClapInstance tells a state that could not be saved from a plug-in without one",
+           "[clap][instance][state]")
+{
+    Fixture f;
+    std::vector<std::uint8_t> blob;
+    f.control->failSaves (f.plugin, true);
+    CHECK_FALSE (f.instance->saveState (blob));
+    f.control->failSaves (f.plugin, false);
+    CHECK (f.instance->saveState (blob));
+    CHECK (blob.size() == 20);
+
+    ClapBundle bundle;
+    ClapInstance without;
+    REQUIRE (bundle.load (DUSKSTUDIO_LATENCY_CLAP_FIXTURE_PATH, f.error));
+    REQUIRE (without.create (bundle, bundle.plugins().front().id, f.error));
+    const auto* plugin = without.getPlugin();
+    REQUIRE (plugin->get_extension (plugin, CLAP_EXT_STATE) == nullptr);
+    CHECK (without.saveState (blob));
+    CHECK (blob.empty());
 }
 
 TEST_CASE ("CLAP host stops handing back cookies once the plug-in rescans everything",
@@ -268,6 +295,34 @@ TEST_CASE ("ClapInstance answers request_flush with process() when it runs and f
     f.instance->serviceIdleParams (running + 5s);
     CHECK (f.probe().flushCalls == 2);
     CHECK_FALSE (f.probe().overlapped);
+}
+
+// A plug-in may fail a block before it reads the events that came with it, while it
+// loads a preset for one.
+TEST_CASE ("ClapInstance hands the changes of a failed block over again",
+           "[clap][instance][params][regression]")
+{
+    Fixture f;
+    f.instance->setParamValue (kAlpha, 0.25);
+    f.instance->setParamValue (kBeta, 0.75);
+    f.control->failBlocks (f.plugin, true);
+    f.process();
+    CHECK (f.instance->lastBlockFailed());
+    CHECK_THAT (f.value (kBeta), WithinAbs (0.0, 1e-12));
+    f.instance->setParamValue (kAlpha, 0.5);
+    f.process();
+    f.control->failBlocks (f.plugin, false);
+    const auto failed = f.instance->stateRevision();
+
+    SECTION ("with the next block") { f.process(); }
+    SECTION ("when it is saved") { REQUIRE (f.instance->flushPendingWrites()); }
+
+    CHECK_THAT (f.value (kAlpha), WithinAbs (0.5, 1e-12));
+    CHECK_THAT (f.value (kBeta), WithinAbs (0.75, 1e-12));
+    const auto applied = f.instance->stateRevision();
+    CHECK (applied > failed);
+    f.process();
+    CHECK (f.instance->stateRevision() == applied);
 }
 
 TEST_CASE ("ClapInstance answers is_audio_thread on whichever thread runs the block",

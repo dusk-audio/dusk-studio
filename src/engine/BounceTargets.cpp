@@ -1,16 +1,7 @@
 #include "BounceEngine.h"
-#include "../foundation/Fs.h"
-
-#include <system_error>
 
 namespace duskstudio
 {
-bool BounceEngine::isFileThere (const std::filesystem::path& file)
-{
-    std::error_code ignored;
-    return std::filesystem::is_regular_file (dusk::fs::nativeIOPath (file), ignored);
-}
-
 std::vector<BounceEngine::StemDestination> BounceEngine::collectStemTargets (const Session& session,
                                                                              const std::filesystem::path& base)
 {
@@ -19,8 +10,7 @@ std::vector<BounceEngine::StemDestination> BounceEngine::collectStemTargets (con
     {
         auto file = kind == StemTarget::Kind::Track ? stemOutputFile (base, index, name)
                                                     : namedStemOutputFile (base, tag, name);
-        const bool replaces = isFileThere (file);
-        targets.push_back ({ kind, index, std::move (file), replaces });
+        targets.push_back ({ RenderDestination (std::move (file)), kind, index });
     });
     return targets;
 }

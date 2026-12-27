@@ -231,6 +231,12 @@ public:
                               int   numDeviceInputs             = 0,
                               float* const*       deviceOutputs = nullptr,
                               int   numDeviceOutputs            = 0) noexcept;
+    // As ChannelStrip::expectInsert and insertLoss, for the lane's plug-ins.
+    // One is lost when it does not play what is sent to the lane, or goes after
+    // that, when it may still be sounding.
+    void expectInserts (bool beforePrepare) noexcept;
+    hosting::InsertLoss insertLoss() const noexcept { return insertLost.load (std::memory_order_relaxed); }
+
     // Audio thread only: return gain/mute must not hide a cue tail.
     float getPreReturnPeak() const noexcept { return preReturnPeak; }
 
@@ -240,6 +246,20 @@ private:
     // False from prepare until the first block, which starts at the setting.
     bool returnGainPrimed = false;
     float preReturnPeak = 0.0f;
+    template <typename Ask> bool anyInsert (std::size_t slot, Ask&& ask) const noexcept;
+    bool insertPlays (std::size_t slot) const noexcept;
+    bool insertRestorePending (std::size_t slot) const noexcept;
+    // As ChannelStrip::noteInsertPlayed.
+    void noteInsertPlayed (std::size_t slot, const float* left, const float* right,
+                           int numSamples, bool heard) noexcept;
+    // As ChannelStrip::noteFilesGone.
+    void noteFilesGone (std::size_t slot, std::string pluginName, const std::vector<std::string>& files);
+    std::array<bool, kMaxPlugins> insertExpected {};
+    // It has been sent something or has made a sound since.
+    std::array<bool, kMaxPlugins> insertUsed {};
+    std::array<bool, kMaxPlugins> insertSounding {};
+    std::array<bool, kMaxPlugins> insertLacksFiles {};
+    std::atomic<hosting::InsertLoss> insertLost { hosting::InsertLoss::none };
 
     std::array<PluginSlot, kMaxPlugins> slots;
     std::array<HardwareInsertSlot, kMaxPlugins> hardwareSlots;

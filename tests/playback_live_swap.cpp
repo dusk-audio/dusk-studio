@@ -405,6 +405,106 @@ TEST_CASE ("A rebuild whose file stops reading hands over without waiting for it
     engine.stopPlayback();
 }
 
+TEST_CASE ("A read says when a region's file gave it no audio", "[playback]")
+{
+    static constexpr int kLong = 128000;
+    test::TempDirectory dir { "dusk-lost-audio-" };
+    const auto kept = writeConstantMono (dir.path(), "kept.wav", kLevelA, kLong);
+    const auto other = writeConstantMono (dir.path(), "other.wav", kLevelB, kLong);
+    const auto otherPath = dir.path() / "audio" / "other.wav";
+    const auto session = std::make_unique<Session>();
+    session->setSessionDirectory (kept.getParentDirectory().getParentDirectory());
+    auto& regions = session->track (kTrack).regions;
+    regions = { wholeRegion (kept, 4000), wholeRegion (other, kLong) };
+    regions.back().timelineStart = 5000;
+    Transport transport;
+    PlaybackEngine engine { *session, false };
+    engine.bindTransport (transport);
+    engine.prepare (kBlock);
+    std::vector<float> out ((std::size_t) kBlock);
+    const auto cutShortAt = [&] (std::int64_t playhead, std::int64_t loopStart = -1, std::int64_t loopEnd = -1)
+    {
+        engine.primeAt (playhead);
+        return engine.readForTrack (kTrack, playhead, out.data(), nullptr, kBlock, loopStart, loopEnd).cutShort;
+    };
+
+    SECTION ("Files that read lose nothing, between regions and past their ends too")
+    {
+        engine.preparePlayback();
+        for (const std::int64_t at : { 0, 3900, 4400, 4900, 5000, 60000, 132900, 200000 })
+        {
+            INFO ("at " << at);
+            CHECK_FALSE (cutShortAt (at));
+        }
+    }
+    SECTION ("A region that reaches past the end of its file is silent there and loses nothing")
+    {
+        regions.back().lengthInSamples = kLong + 48000;
+        engine.preparePlayback();
+        CHECK_FALSE (cutShortAt (5000 + kLong - 100));
+        CHECK_FALSE (cutShortAt (5000 + kLong + 1000));
+        CHECK_THAT (out.back(), WithinAbs (0.0f, 1e-6));
+    }
+    SECTION ("A region whose file is gone is lost wherever a block reaches it")
+    {
+        std::filesystem::remove (otherPath);
+        engine.preparePlayback();
+        CHECK_FALSE (cutShortAt (0));
+        CHECK_FALSE (cutShortAt (5000 - kBlock));
+        CHECK (cutShortAt (5001 - kBlock));
+        CHECK (cutShortAt (60000));
+        CHECK (cutShortAt (5000 + kLong - 1));
+        CHECK_FALSE (cutShortAt (5000 + kLong));
+    }
+    SECTION ("A region whose file has no audio in it is lost as well")
+    {
+        writeConstantMono (dir.path(), "other.wav", kLevelB, 0);
+        engine.preparePlayback();
+        CHECK_FALSE (cutShortAt (5000 - kBlock));
+        CHECK (cutShortAt (5000));
+        CHECK (cutShortAt (60000));
+    }
+    SECTION ("A block that goes round a loop loses only what lies inside it")
+    {
+        std::filesystem::remove (otherPath);
+        transport.setLoopEnabled (true);
+        const auto cutShortRound = [&] (std::int64_t start, std::int64_t end)
+        {
+            transport.setLoopRange (start, end);
+            engine.preparePlayback();
+            return cutShortAt (end - 100, start, end);
+        };
+        CHECK_FALSE (cutShortRound (0, 3000));
+        CHECK (cutShortRound (6000, 9000));
+    }
+    SECTION ("A track whose only region has no file still says so")
+    {
+        std::filesystem::remove (otherPath);
+        regions.erase (regions.begin());
+        engine.preparePlayback();
+        CHECK_FALSE (cutShortAt (0));
+        CHECK (cutShortAt (5000));
+        CHECK_THAT (out.back(), WithinAbs (0.0f, 1e-6));
+    }
+    SECTION ("A muted region has nothing to lose")
+    {
+        std::filesystem::remove (otherPath);
+        regions.back().muted = true;
+        engine.preparePlayback();
+        CHECK_FALSE (cutShortAt (60000));
+    }
+    SECTION ("A file that stops reading is lost from there on")
+    {
+        engine.preparePlayback();
+        // Cut short after it was opened, as a pulled drive leaves it.
+        const auto header = std::filesystem::file_size (otherPath) - (std::uintmax_t) kLong * sizeof (float);
+        std::filesystem::resize_file (otherPath, header + 100 * sizeof (float));
+        CHECK (cutShortAt (110000));
+        CHECK_FALSE (cutShortAt (0));
+    }
+    engine.stopPlayback();
+}
+
 TEST_CASE ("A track rebuilt with nothing to play fades to silence", "[playback][live-swap]")
 {
     Rig rig;

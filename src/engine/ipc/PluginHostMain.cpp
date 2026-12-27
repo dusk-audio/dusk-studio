@@ -1812,10 +1812,12 @@ void handleSetParamAsync (HostState& host,
 
 #if defined (__linux__)
 // Above the parent's 100 ms block deadline (PluginSlot's kOopProcessTimeoutNs),
-// so the guard moves the audio thread off realtime only in a block the parent
-// has already given up on. It is also the soft limit the engine's guard keeps
-// under the 200 ms hard one RTKit asks of the app, so a child that inherits the
-// app's limits and one that sets its own stop at the same point.
+// so in live playback the guard moves the audio thread off realtime only in a
+// block the parent has already given up on. An offline render waits longer, and
+// audioWorkerLoop takes realtime back behind such a block. It is also the soft
+// limit the engine's guard keeps under the 200 ms hard one RTKit asks of the
+// app, so a child that inherits the app's limits and one that sets its own stop
+// at the same point.
 constexpr rlim_t kRenderRealtimeCpuMicros = 150000;
 
 // Main thread, before any thread here can take realtime. The engine's guard
@@ -1909,6 +1911,7 @@ void audioWorkerLoop (HostState& host) noexcept
 {
    #if defined (__linux__)
     takeRenderThreadScheduling (host);
+    int demotions = duskstudio::rt::realtimeDemotions().count;
    #elif defined (_WIN32)
     const auto proAudio = takeRenderThreadScheduling (host);
    #endif
@@ -2008,6 +2011,16 @@ void audioWorkerLoop (HostState& host) noexcept
         lastSeq = cmd;
         host.hdr->replySeq.store (cmd, std::memory_order_release);
         host.replySignal.wake (&host.hdr->replySeq);
+       #if defined (__linux__)
+        if (const int now = duskstudio::rt::realtimeDemotions().count; now != demotions)
+        {
+            demotions = now;
+            // The sleep restarts the CPU-time count the overrun ran up, which would
+            // have the next tick move the thread off again (RealtimeRestorer::restore).
+            if (duskstudio::rt::applyRealtimeSchedRR (duskstudio::rt::queryRealtimePriority().jucePriority))
+                std::this_thread::sleep_for (std::chrono::microseconds (1));
+        }
+       #endif
     }
    #if defined (_WIN32)
     duskstudio::rt::leaveProAudioTask (proAudio);

@@ -4,6 +4,7 @@
 
 #include "MultisampleBundle.h"
 #include "../hosting/INativeInstance.h"
+#include "../../foundation/SpinLock.h"
 
 #include <array>
 #include <atomic>
@@ -43,6 +44,7 @@ public:
     bool reactivate (double sampleRate, int maxBlockFrames, std::string& errorOut) override;
     bool isActive() const noexcept override { return active.load (std::memory_order_acquire); }
     void processBlock (const hosting::PortBuffers& io) noexcept override;
+    bool lastBlockFailed() const noexcept override { return blockFailed; }
     bool saveState (std::vector<uint8_t>& out) const override;
     bool loadState (const std::vector<uint8_t>& in) override;
     bool loadStateWithResolvedFile (const std::vector<uint8_t>& in,
@@ -96,20 +98,30 @@ public:
     }
     const juce::String& getLoadedFilePath() const noexcept { return loadedFilePath; }
 
-    // Number of regions sfizz currently holds. A failure before sfizz is
+    // Number of regions that have a sample to play. A failure before sfizz is
     // touched retains the previous count; destructive failures return 0.
     int getNumRegions() const noexcept;
 
-    // How often, since it was last asked, a sample file could not be read when a
-    // note needed the rest of it, which cuts the note short. Any thread.
+    // The files the soundfont names and could not be loaded with: samples and
+    // included SFZ files. A note that needs one counts as a failed read, which
+    // stops a render, until playWithoutMissingFiles or the next load. Empty once
+    // the user has agreed to that, and while a load is pending. Message thread.
+    std::vector<std::string> getMissingFiles() const;
+    void playWithoutMissingFiles();
+    // The first few of them and how many more, for one line of text.
+    static std::string nameFiles (const std::vector<std::string>& files);
+
+    // How often, since it was last asked, a note was cut short or left out because
+    // a sample file could not be read when it was needed or had not been loaded
+    // with the soundfont. Any thread.
     std::uint32_t takeFailedSampleReads() noexcept
     {
         return failedSampleReads.exchange (0, std::memory_order_relaxed);
     }
-    // A read can fail after the last block that would have counted it, and a count
-    // can wait for a muted track to be heard. The next block leaves out what failed
-    // before it. Any thread.
-    void forgetUncountedFailedReads() noexcept { forgetFailedReads.store (true, std::memory_order_release); }
+    // The next block is the first of a render: it cuts off what still sounds and lets
+    // go of the keys that are down, and takeFailedSampleReads leaves out what failed
+    // before it, reads that no block has counted yet among them. Any thread.
+    void startRender() noexcept { renderStarts.store (true, std::memory_order_release); }
 
     // Reload the retained soundfont path from disk. No-op when no path is
     // retained. Returns true on success.
@@ -158,7 +170,8 @@ public:
     // Surfaces the most-recent error from loadState / loadSfzFile when
     // called from the deserialiser. Editor polls it so a missing-file
     // restore shows "(file not found)" instead of silent emptiness.
-    // Cleared when a load succeeds.
+    // Cleared when a load succeeds with every file it needs; one that some are
+    // missing from names them here.
     std::string getLastLoadError() const { return lastLoadError; }
 
     // Override parameters. Phase 1 v1: master volume, master tune,
@@ -178,7 +191,7 @@ public:
     // High-definition CC control (drives ARIA custom-UI widgets)
     // setHDCC is called from the message thread (editor widget drag);
     // it caches the value and flags the CC lock-free, and the audio thread
-    // pushes the cached value to sfizz_send_hdcc at block top. Repeated sets
+    // pushes the cached value to sfizz_hold_hdcc at block top. Repeated sets
     // between two blocks collapse - sfizz sees only the newest value.
     // cc is 0..kNumHdcc-1 (sfizz's extended CC space). normValue 0..1.
     static constexpr int kNumHdcc = 512;
@@ -191,7 +204,7 @@ public:
     static constexpr int kMaxSynthFreeingThreads = 4;
 
    #if defined(DUSKSTUDIO_TESTS)
-    // Observes successful sfizz_send_hdcc dispatches at block top. Kept out
+    // Observes successful sfizz_hold_hdcc dispatches at block top. Kept out
     // of production builds; tests use it to verify the coalescer without
     // reaching through the sfizz pimpl.
     using HdccDispatchObserverForTest = void (*) (void*, int, float);
@@ -241,7 +254,7 @@ private:
     double currentSampleRate = 0.0;   // guarded by sfizzLock; 0 until activate()
     unsigned synthFailedReads = 0;    // guarded by sfizzLock; the current synth's own count
     std::atomic<std::uint32_t> failedSampleReads { 0 };
-    std::atomic<bool> forgetFailedReads { false };
+    std::atomic<bool> renderStarts { false };
     // Distinguishes a retained retry path from an instrument sfizz still holds.
     std::atomic<bool> runtimeLoaded { false };
     juce::String loadedFilePath;     // retained across failed loads
@@ -254,6 +267,12 @@ private:
     int                persistedSf2PresetIndex { -1 };
     void publishLoadedState (const juce::String& path, int presetIndex);
     std::pair<std::string, int> getPersistedStateSnapshot() const;
+    // Takes sfizz's list of missing files over after a load that worked and says
+    // what is missing, or nothing. Under sfizzLock.
+    std::string noteMissingFiles();
+    std::vector<std::string> missingFiles;
+    // Set by the UI, applied by the next block; a load takes it back.
+    std::atomic<bool> leaveMissingFilesOut { false };
     std::string lastLoadError;      // most recent loadState / load failure
     Overrides overrides;
 
@@ -290,9 +309,10 @@ private:
     int   lastAppliedPolyphony { 64 };
 
     // Serialises sfizz mutations (load/unload/voice-count) against
-    // processBlock: the audio thread TRY-locks and passes one silent block
-    // when a mutator holds it (PluginSlot's prepare<->process pattern).
-    juce::SpinLock sfizzLock;
+    // processBlock: when a mutator holds it, a live block passes in silence and
+    // one of an offline render waits (PluginSlot's prepare<->process pattern).
+    mutable dusk::SpinLock sfizzLock;
+    bool blockFailed = false;   // audio thread
 
     // sfizz handle owned via pimpl so the public header doesn't drag
     // in sfizz.h (keeps compile time + ABI surface clean). The .cpp

@@ -16,6 +16,7 @@
 #include "MultiImportTargetPicker.h"
 #include "AppConfig.h"
 #include "../engine/AudioEngine.h"
+#include "../engine/BounceEngine.h"
 #include "../foundation/MessageThread.h"
 #include "../session/Session.h"
 #include "../session/SessionSerializer.h"
@@ -146,17 +147,31 @@ private:
     // Screenshot-harness only: open the panel and ask it to read its own steady frame
     // back into `capturePath`. False when the panel did not open to take the request.
     bool openAudioSettingsForCapture (const std::string& capturePath);
+    // What the user has answered to the questions before a bounce of the session.
+    // What each is about can change while another is up: a soundfont finishes loading
+    // or a device drops one, a control surface unmutes a track or switches an insert
+    // on, another program writes a file. So every answer starts the bounce over with
+    // the ones so far, and it renders in the turn that finds nothing left to ask.
+    struct BounceAnswers
+    {
+        std::vector<int> withoutSoundfont;          // tracks to leave silent, their soundfont offline
+        std::optional<bool> realtime;
+        std::vector<RenderDestination> replacing;   // the files to replace, as they were then
+
+        bool mayReplace (const RenderDestination& destination) const;
+    };
     void openBounceDialog();
+    // Renders the master mix to `named`, or to a .wav of that name in realtime.
+    void bounceMix (const std::filesystem::path& named, BounceEngine::Format format, const BounceAnswers& answers = {});
     void openBounceStemsDialog();
-    // Renders the stems named after `base` once every existing file it would
-    // replace is in `replaceable` and realtime is chosen, asking for whichever
-    // is missing.
-    void bounceStems (const std::filesystem::path& base, std::vector<std::filesystem::path> replaceable,
-                      std::optional<bool> realtime);
+    // Renders the stems named after `base`.
+    void bounceStems (const std::filesystem::path& base, const BounceAnswers& answers = {});
     bool toggleFullScreen();
-    // Hardware inserts print dry offline; when the session has any, ask
-    // whether to bounce in realtime instead. launch receives the choice.
-    void askBounceRealtime (std::function<void (bool realtime)> launch);
+    // Asks what every bounce asks and `answers` leaves open, and returns true, or false
+    // when nothing is. Soundfonts can miss files (askAboutMissingSoundfontFiles).
+    // Hardware inserts print dry offline; when the session has any, ask whether to
+    // bounce in realtime instead. `again` gets the answers with the new one.
+    bool askBeforeBounce (const BounceAnswers& answers, std::function<void (const BounceAnswers&)> again);
     void cleanOutUnreferencedFiles();
     // Alerts and answers true when Clean out must not run now.
     bool refuseCleanOut();
@@ -176,7 +191,7 @@ private:
     // the live view. syncStageUi shows it; the post-load pre-warm leaves it hidden so
     // a session with aux inserts builds the plugin editors off the first-switch path.
     class AuxView* ensureAuxView();
-    void doMixdown();
+    void doMixdown (const BounceAnswers& answers = {});
     void releaseMasteringMixFor (const std::filesystem::path& target);
     void reloadMasteringMixAfterRender (const std::filesystem::path& target);
 
@@ -359,6 +374,9 @@ private:
     juce::File getAutosaveFileFor (const juce::File& sessionDir) const;
     bool autosaveIsNewerThan (const juce::File& sessionJson, const std::filesystem::path& sessionDir) const;
     void deleteAutosaveFor   (const juce::File& sessionDir) const;
+    // Don't Save: the changes since the last save go, and the autosave with them. One
+    // that was opened and could not be saved yet stays, as nothing else holds that work.
+    void discardAutosave() const;
     // The folder writeAutosave and saveNotepadNow write into (see
     // savecheck::sidecarFolder). Empty when there is nowhere safe.
     std::filesystem::path sidecarFolder() const;
@@ -378,11 +396,12 @@ private:
     // keeps its recovery file until a save or load succeeds.
     bool saveIncomplete = false;
     // False while a failed recovery save leaves the recovered work, which the
-    // saved baseline holds, on disk only as the autosave.
+    // saved baseline holds, on disk only as the autosave or the backup it came
+    // from. session.json is then still the file that this save would replace.
     bool savedBaselineOnDisk = true;
-    // Moves with every session load, so a prompt raised for one session can
-    // tell that another has replaced it.
-    int sessionLoadSerial = 0;
+    // Renewed by every session load, so that a prompt raised for one session can
+    // tell that another has replaced it, or that the window is gone.
+    std::shared_ptr<char> loadedSession = std::make_shared<char>();
     juce::String lastSavedSessionJson;
     juce::String lastWrittenAutosaveJson;
     std::string lastWrittenAutosaveComparisonJson;

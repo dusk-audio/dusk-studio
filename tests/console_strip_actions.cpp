@@ -30,6 +30,7 @@ struct Probe
     std::vector<ShownAlert> alerts;
     std::vector<int> inputSettingsOpened;
     CloneTrackAction::Refusal refusal = CloneTrackAction::Refusal::None;
+    bool canPerform = true;
     std::vector<std::pair<int, int>> clonesMade;
     console::StripActions actions { session, hooks() };
 
@@ -59,7 +60,7 @@ struct Probe
         h.perform = [this] (const std::string& transaction, std::unique_ptr<dusk::UndoableAction> action)
         {
             undo.beginNewTransaction (transaction);
-            undo.perform (action.release());
+            return canPerform && undo.perform (action.release());
         };
         return h;
     }
@@ -152,8 +153,18 @@ TEST_CASE ("Strip clone refuses with the reason and leaves the undo history alon
         CHECK (p.alerts[0].message == "Stop playback, then clone the track again.");
     }
 
+    SECTION ("the plug-in state could not be captured")
+    {
+        p.canPerform = false;
+        CHECK_FALSE (p.actions.clone (5, 6));
+        REQUIRE (p.alerts.size() == 1);
+        CHECK (p.alerts[0].message == "A plug-in on one of these tracks could not provide its current settings. "
+                                      "Check both inserts and try again.");
+    }
+
+    REQUIRE (p.alerts.size() == 1);
     CHECK (p.alerts[0].title == "Can't clone track");
-    CHECK (p.clonesMade.empty());
+    CHECK (p.clonesMade.size() == (p.canPerform ? 0u : 1u));
     CHECK_FALSE (p.undo.canUndo());
 }
 

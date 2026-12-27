@@ -20,6 +20,8 @@ constexpr float kTailSilence = 1.0e-7f;
 // Sunset idles on modelled noise near -110 dBFS. It may rest under the
 // meter floor once the EQ has shaped it and the compressor adds no gain.
 constexpr float kInstrumentFloor = 1.0e-5f;
+// Louder than this, what goes into an insert or comes out of it is not silence.
+constexpr float kInsertSound = 1.0e-6f;
 
 bool canRestOnInstrumentNoise (const ChannelStripParams& p) noexcept
 {
@@ -35,6 +37,8 @@ bool canRestOnInstrumentNoise (const ChannelStripParams& p) noexcept
 const CompStageBlock kNoCompStage {};
 } // namespace
 
+using dusk::audio::endsExceeding;
+using dusk::audio::exceeds;
 using dusk::audio::findSignedMinMax;
 
 // Always-on console drive for the channel EQ. The FourKEQDSP's
@@ -186,6 +190,7 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     {
         const auto pluginName = hosting::nativePluginName (nativeLv2Slot.getPath(),
                                                            nativeLv2Slot.getPluginId());
+        const auto missingBefore = nativeLv2Slot.missingStateFiles();
         std::string err;
         const bool loaded = nativeLv2Slot.reactivate (
             preparedSampleRate, preparedBlockSize, err);
@@ -197,6 +202,9 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
             ! reason.empty(), std::memory_order_relaxed);
         if (! reason.empty() && ! wasFailed)
             nativeRestoreFailures.push_back ({ "LV2", pluginName, reason });
+        // It is started afresh and reads its files again.
+        if (reason.empty())
+            noteFilesGone (pluginName, hosting::newlyMissing (nativeLv2Slot.missingStateFiles(), missingBefore));
     }
     else if (! pendingLv2Path.empty())
     {
@@ -219,8 +227,8 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
             lv2ReloadFailed.store (! reason.empty(), std::memory_order_relaxed);
             if (! reason.empty())
                 nativeRestoreFailures.push_back ({ "LV2", pluginName, reason });
-            else if (auto missing = hosting::missingFilesReason (nativeLv2Slot.missingStateFiles()); ! missing.empty())
-                nativeRestoreFailures.push_back ({ "LV2", pluginName, std::move (missing), -1, true });
+            else
+                noteFilesGone (pluginName, nativeLv2Slot.missingStateFiles());
         }
         // Consumed either way - a CLAP-suppressed pending must not replay on a
         // later prepare() once the CLAP is unloaded.
@@ -1180,6 +1188,78 @@ void ChannelStrip::setPendingBuiltin (std::string unitId,
     pendingBuiltinState = std::move (state);
 }
 
+template <typename Ask>
+bool ChannelStrip::anyInsert (Ask&& ask) const noexcept
+{
+    return ask (pluginSlot) || ask (builtinSlot)
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+        || ask (nativeClapSlot)
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+        || ask (nativeLv2Slot)
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+        || ask (nativeVst3Slot)
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_AU
+        || ask (nativeAuSlot)
+#endif
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+        || ask (nativeMultisampleSlot)
+#endif
+        ;
+}
+
+bool ChannelStrip::insertPlays() const noexcept
+{
+    return anyInsert ([] (const auto& slot) { return slot.plays(); });
+}
+
+bool ChannelStrip::insertRestorePending() const noexcept
+{
+    return ! pendingBuiltinId.empty()
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+        || hasPendingNativeClapRestore()
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+        || hasPendingNativeLv2Restore()
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+        || hasPendingNativeVst3Restore()
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_AU
+        || hasPendingNativeAuRestore()
+#endif
+        ;
+}
+
+void ChannelStrip::noteFilesGone (std::string pluginName, const std::vector<std::string>& files)
+{
+    if (files.empty()) return;
+    nativeRestoreFailures.push_back ({ "LV2", std::move (pluginName), hosting::missingFilesReason (files), -1, true });
+    insertLacksFiles = true;
+}
+
+void ChannelStrip::expectInsert (bool beforePrepare) noexcept
+{
+    insertExpected = insertPlays() || (beforePrepare && insertRestorePending());
+    insertSounding = false;
+    insertLacksFiles = false;
+    insertLost.store (hosting::InsertLoss::none, std::memory_order_relaxed);
+}
+
+template <typename HadInput>
+void ChannelStrip::noteInsertPlayed (HadInput&& hadInput, const float* left, const float* right, int numSamples) noexcept
+{
+    if (! insertExpected) return;
+    const bool failed = anyInsert ([] (const auto& slot) { return slot.lastBlockFailed(); });
+    if (heard && (insertLacksFiles || ! insertPlays() || (failed && (insertSounding || hadInput()))))
+        insertLost.store (insertLacksFiles ? hosting::InsertLoss::files : hosting::InsertLoss::stopped,
+                          std::memory_order_relaxed);
+    if (! failed)
+        insertSounding = endsExceeding (left, numSamples, kInsertSound) || endsExceeding (right, numSamples, kInsertSound);
+}
+
 void ChannelStrip::relatchPdcIfDrained (float blockPeakAbs, int numSamples) noexcept
 {
     // Inspect the history before consuming this block so resumed audio can
@@ -1872,6 +1952,10 @@ void ChannelStrip::processAndAccumulate (const float* inL,
     }
     else if (silentSkipEligible)
     {
+        // An instrument that the render's own prepare could not keep has left a MIDI
+        // track nothing to run, and what follows would take that for silence.
+        if (isMidi && ! isFrozen && insertExpected && heard)
+            insertLost.store (hosting::InsertLoss::stopped, std::memory_order_relaxed);
         const auto peakAbs = [] (const float* buf, int n) -> float
         {
             if (buf == nullptr || n <= 0) return 0.0f;
@@ -2010,6 +2094,9 @@ void ChannelStrip::processAndAccumulate (const float* inL,
                 fillPluginMidiScratch (owedReset);
                 insertResult = pluginSlot.processMonoBlock (tempMono.data(), numSamples, pluginMidiScratch, transport);
             }
+            if (! insertBypassed)
+                noteInsertPlayed ([&] { return exceeds (insertScratchL.data(), numSamples, kInsertSound); },
+                                  tempMono.data(), tempMono.data(), numSamples);
         }
         else if (activeInsertMode == kInsertHardware)
         {
@@ -2192,6 +2279,12 @@ void ChannelStrip::processAndAccumulate (const float* inL,
                 builtinSlot.processStereo (L, R, L, R, numSamples, &nativeMidiScratch, transport);
             else
             pluginSlot.processStereoBlock (L, R, numSamples, trackMidi, transport);
+            noteInsertPlayed ([this]
+            {
+                for (const auto event : nativeMidiScratch)
+                    if (event.numBytes >= 3 && (event.data[0] & 0xF0) == 0x90 && event.data[2] > 0) return true;
+                return false;
+            }, L, R, numSamples);
             insertOwesMidiReset = false;
             for (int i = 0; i < numSamples; ++i)
                 activeInsertGain.getNextValue();
@@ -2248,6 +2341,12 @@ void ChannelStrip::processAndAccumulate (const float* inL,
                     fillPluginMidiScratch (owedReset);
                     insertResult = pluginSlot.processStereoBlock (L, R, numSamples, pluginMidiScratch, transport);
                 }
+                if (! insertBypassed)
+                    noteInsertPlayed ([&]
+                    {
+                        return exceeds (insertScratchL.data(), numSamples, kInsertSound)
+                            || exceeds (insertScratchR.data(), numSamples, kInsertSound);
+                    }, L, R, numSamples);
             }
             else if (activeInsertMode == kInsertHardware)
             {

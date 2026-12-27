@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <vector>
@@ -30,6 +31,21 @@ struct SavedInsert
     std::string path, pluginId, state;
 };
 
+[[maybe_unused]] SavedInsert savedClap (const Track& track)
+{
+    return { track.nativeClapPath, track.nativeClapPluginId, track.nativeClapStateBase64 };
+}
+
+[[maybe_unused]] SavedInsert savedLv2 (const Track& track)
+{
+    return { track.nativeLv2Path, track.nativeLv2PluginId, track.nativeLv2StateBase64 };
+}
+
+[[maybe_unused]] SavedInsert savedVst3 (const Track& track)
+{
+    return { track.nativeVst3Path, track.nativeVst3PluginId, track.nativeVst3StateBase64 };
+}
+
 template <typename ReadFn, typename LoadFn, typename LoadedFn>
 void runFormat (ScenarioContext& ctx, const char* format, ReadFn&& read,
                 LoadFn&& load, LoadedFn&& isLoaded)
@@ -41,7 +57,8 @@ void runFormat (ScenarioContext& ctx, const char* format, ReadFn&& read,
     if (! ctx.expect (load (kSourceTrack), prefix + "could not load the fixture on the source track"))
         return;
 
-    engine.publishPluginStateForSave (true);
+    if (! ctx.expect (engine.publishPluginStateForSave (true), prefix + "the initial save failed"))
+        return;
     const SavedInsert source = read (session.track (kSourceTrack));
     if (! ctx.expect (! source.state.empty(), prefix + "the source published no state"))
         return;
@@ -65,7 +82,7 @@ void runFormat (ScenarioContext& ctx, const char* format, ReadFn&& read,
     // path here - the state a slot serialises depends on whether it has a
     // file-state directory, so a blob captured by the action and one captured by
     // the save path are not comparable byte for byte.
-    engine.publishPluginStateForSave (true);
+    ctx.expect (engine.publishPluginStateForSave (true), prefix + "the save after cloning failed");
     const SavedInsert savedSource = read (session.track (kSourceTrack));
     ctx.expect (read (session.track (kCloneTrack)).state == savedSource.state,
                 prefix + "the cloned plugin published different state from the source");
@@ -80,12 +97,75 @@ void runFormat (ScenarioContext& ctx, const char* format, ReadFn&& read,
 
     ctx.expect (undo.redo(), prefix + "redo refused");
     ctx.expect (isLoaded (kCloneTrack), prefix + "redo left the destination slot empty");
-    engine.publishPluginStateForSave (true);
+    ctx.expect (engine.publishPluginStateForSave (true), prefix + "the save after redo failed");
     ctx.expect (read (session.track (kCloneTrack)).state == read (session.track (kSourceTrack)).state,
                 prefix + "redo restored different state");
 
     undo.clearUndoHistory();
 }
+
+// No block has run since the edit, so the plug-in has yet to be handed it. A save writes
+// it all the same, and the copy has it.
+template <typename ReadFn, typename LoadFn, typename EditFn>
+void runAfterAnEdit (ScenarioContext& ctx, const char* format, ReadFn&& read,
+                     LoadFn&& load, EditFn&& edit)
+{
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    const std::string prefix = std::string (format) + " with an edit still queued: ";
+
+    if (! ctx.expect (load (kSourceTrack), prefix + "could not load the fixture on the source track"))
+        return;
+    engine.publishPluginStateForSave (true);
+    const auto unedited = read (session.track (kSourceTrack)).state;
+
+    auto& undo = engine.getUndoManager();
+    undo.clearUndoHistory();
+    undo.beginNewTransaction();
+    edit (kSourceTrack);
+    if (ctx.expect (undo.perform (new CloneTrackAction (session, engine, kSourceTrack, kCloneTrack)),
+                    prefix + "the clone action refused to run"))
+    {
+        engine.publishPluginStateForSave (true);
+        const auto edited = read (session.track (kSourceTrack)).state;
+        ctx.expect (edited != unedited, prefix + "a save did not write it");
+        ctx.expect (read (session.track (kCloneTrack)).state == edited, prefix + "the clone missed it");
+    }
+    undo.clearUndoHistory();
+}
+
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+// A plug-in that refuses the state it is given is left out, with that state kept, and a
+// copy of it is no different. Loaded, the copy would play at its defaults, and the next
+// save would write those over the state.
+void runRefusedState (ScenarioContext& ctx, const std::filesystem::path& fixture)
+{
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    const std::string refused = "AH9C";   // three bytes that are no state of the fixture's
+    auto& source = session.track (kSourceTrack);
+    source.nativeClapPath = fixture.u8string();
+    source.nativeClapPluginId = "studio.dusk.test.multi-bus";
+    source.nativeClapStateBase64 = refused;
+    engine.getChannelStrip (kSourceTrack).markNativeClapRestoreFailed();
+
+    auto& undo = engine.getUndoManager();
+    undo.clearUndoHistory();
+    undo.beginNewTransaction();
+    if (ctx.expect (undo.perform (new CloneTrackAction (session, engine, kSourceTrack, kCloneTrack)),
+                    "CLAP with a refused state: the clone action refused to run"))
+    {
+        const auto& strip = engine.getChannelStrip (kCloneTrack);
+        ctx.expect (! strip.isNativeClapLoaded() && strip.nativeClapReloadFailed(),
+                    "CLAP with a refused state: the clone plays at its defaults");
+        ctx.expect (engine.publishPluginStateForSave (true), "CLAP with a refused state: a save failed");
+        ctx.expect (savedClap (session.track (kCloneTrack)).state == refused
+                        && savedClap (source).state == refused,
+                    "CLAP with a refused state: a save wrote over it");
+    }
+    undo.clearUndoHistory();
+}
+#endif
 
 void clearTracks (ScenarioContext& ctx)
 {
@@ -113,19 +193,18 @@ void clearTracks (ScenarioContext& ctx)
 ScenarioResult runClone (ScenarioContext& ctx)
 {
     auto& engine = ctx.engine();
-    int formatsRun = 0;
+    std::string missing;
+    const auto find = [&ctx, &missing] (const char* name)
+    {
+        auto path = ctx.fixture (name);
+        if (! path) missing += (missing.empty() ? "" : ", ") + std::string (name);
+        return path;
+    };
 
    #if DUSKSTUDIO_HAS_NATIVE_CLAP
-    if (const auto fixture = ctx.fixture ("multi_bus.clap"))
+    if (const auto fixture = find ("multi_bus.clap"))
     {
-        ++formatsRun;
-        runFormat (ctx, "CLAP",
-                   [] (const Track& track) -> SavedInsert
-                   {
-                       return { track.nativeClapPath,
-                                track.nativeClapPluginId,
-                                track.nativeClapStateBase64 };
-                   },
+        runFormat (ctx, "CLAP", savedClap,
                    [&] (int track)
                    {
                        auto& slot = engine.getChannelStrip (track).getNativeClapSlot();
@@ -147,24 +226,29 @@ ScenarioResult runClone (ScenarioContext& ctx)
                    },
                    [&] (int track) { return engine.getChannelStrip (track).isNativeClapLoaded(); });
         clearTracks (ctx);
+        runRefusedState (ctx, *fixture);
+        clearTracks (ctx);
     }
-    else
+    if (const auto fixture = find ("param_touch.clap"))
     {
-        ctx.note ("CLAP leg skipped: multi_bus.clap did not resolve");
+        const auto slotOf = [&engine] (int track) -> auto& { return engine.getChannelStrip (track).getNativeClapSlot(); };
+        runAfterAnEdit (ctx, "CLAP", savedClap,
+                        [&] (int track)
+                        {
+                            std::string error;
+                            return slotOf (track).load (*fixture, ScenarioContext::kSampleRate,
+                                                        ScenarioContext::kBlockSize, error,
+                                                        "studio.dusk.test.param-touch");
+                        },
+                        [&] (int track) { slotOf (track).setParamValue (slotOf (track).paramInfo (0)->id, 0.25); });
+        clearTracks (ctx);
     }
    #endif
 
    #if DUSKSTUDIO_HAS_NATIVE_LV2
-    if (const auto fixture = ctx.fixture ("file_state.lv2"))
+    if (const auto fixture = find ("file_state.lv2"))
     {
-        ++formatsRun;
-        runFormat (ctx, "LV2",
-                   [] (const Track& track) -> SavedInsert
-                   {
-                       return { track.nativeLv2Path,
-                                track.nativeLv2PluginId,
-                                track.nativeLv2StateBase64 };
-                   },
+        runFormat (ctx, "LV2", savedLv2,
                    [&] (int track)
                    {
                        auto& slot = engine.getChannelStrip (track).getNativeLv2Slot();
@@ -185,23 +269,30 @@ ScenarioResult runClone (ScenarioContext& ctx)
                    [&] (int track) { return engine.getChannelStrip (track).isNativeLv2Loaded(); });
         clearTracks (ctx);
     }
-    else
+    if (const auto fixture = find ("state_probe.lv2"))
     {
-        ctx.note ("LV2 leg skipped: file_state.lv2 did not resolve");
+        const auto slotOf = [&engine] (int track) -> auto& { return engine.getChannelStrip (track).getNativeLv2Slot(); };
+        runAfterAnEdit (ctx, "LV2", savedLv2,
+                        [&] (int track)
+                        {
+                            std::string error;
+                            return slotOf (track).load (*fixture, ScenarioContext::kSampleRate,
+                                                        ScenarioContext::kBlockSize, error);
+                        },
+                        [&] (int track)
+                        {
+                            for (int i = 0; i < slotOf (track).paramCount(); ++i)
+                                if (const auto* info = slotOf (track).paramInfo (i); info->isPatchProperty)
+                                    slotOf (track).setParamValue (info->id, 0.25);
+                        });
+        clearTracks (ctx);
     }
    #endif
 
    #if DUSKSTUDIO_HAS_NATIVE_VST3
-    if (const auto fixture = ctx.fixture ("relayout.vst3"))
+    if (const auto fixture = find ("relayout.vst3"))
     {
-        ++formatsRun;
-        runFormat (ctx, "VST3",
-                   [] (const Track& track) -> SavedInsert
-                   {
-                       return { track.nativeVst3Path,
-                                track.nativeVst3PluginId,
-                                track.nativeVst3StateBase64 };
-                   },
+        runFormat (ctx, "VST3", savedVst3,
                    [&] (int track)
                    {
                        auto& slot = engine.getChannelStrip (track).getNativeVst3Slot();
@@ -216,24 +307,40 @@ ScenarioResult runClone (ScenarioContext& ctx)
                            if (const auto* info = slot.paramInfo (i);
                                info != nullptr && info->name == "Latency Mode")
                                slot.setParamValue (info->id, 1.0);
-                       return true;
+                       // This fixture requires audio buses and refuses a zero-sample flush.
+                       std::array<float, ScenarioContext::kBlockSize> left {}, right {};
+                       slot.processStereo (left.data(), right.data(), left.data(), right.data(),
+                                           ScenarioContext::kBlockSize);
+                       return ! slot.lastBlockFailed();
                    },
                    [&] (int track) { return engine.getChannelStrip (track).isNativeVst3Loaded(); });
         clearTracks (ctx);
     }
-    else
+    // Its processor keeps its own copy of the gain, changed only by an edit handed to it.
+    if (const auto fixture = find ("state_probe.vst3"))
     {
-        ctx.note ("VST3 leg skipped: relayout.vst3 did not resolve");
+        const auto slotOf = [&engine] (int track) -> auto& { return engine.getChannelStrip (track).getNativeVst3Slot(); };
+        runAfterAnEdit (ctx, "VST3", savedVst3,
+                        [&] (int track)
+                        {
+                            std::string error;
+                            return slotOf (track).load (*fixture, ScenarioContext::kSampleRate,
+                                                        ScenarioContext::kBlockSize, error);
+                        },
+                        [&] (int track)
+                        {
+                            for (int i = 0; i < slotOf (track).paramCount(); ++i)
+                                if (const auto* info = slotOf (track).paramInfo (i); info->name == "Gain")
+                                    slotOf (track).setParamValue (info->id, 0.25);
+                        });
+        clearTracks (ctx);
     }
    #endif
 
     const auto verdict = ctx.verdict();
-    if (verdict.status == ScenarioStatus::Fail)
-        return verdict;
-    if (formatsRun == 0)
-        return ScenarioResult::skip ("no native plugin fixture resolved");
-    ctx.note ("formats covered: " + std::to_string (formatsRun));
-    return ScenarioResult::pass();
+    if (verdict.status != ScenarioStatus::Fail && ! missing.empty())
+        return ScenarioResult::skip ("missing fixture: " + missing);
+    return verdict;
 }
 #endif
 

@@ -2248,7 +2248,7 @@ void AuxLaneComponent::rebuildSlots (int requestedEditor)
                     if (floating && ! showForeign) continue;
                     if (! requireForeignDisplay()) return;
                     // Dry-pass this lane while the editor constructs.
-                    const juce::SpinLock::ScopedLockType processExclusion (
+                    const std::lock_guard<dusk::SpinLock> processExclusion (
                         strip.getPluginSlot (i).getProcessLock());
                     platform::withX11PeerCreation ([&]
                     {

@@ -18,6 +18,10 @@ constexpr int kPriority       = 3;
 constexpr int kThreadId       = 4;   // the calling thread, as the system names it within the process
 constexpr int kReportLength   = 5;
 
+// Linux: the left input sample that holds how many milliseconds of processor
+// time the block takes before it writes its report.
+constexpr int kBusyMillisInput = 0;
+
 // Linux: names a folder. initialize() writes its process id to `held` there,
 // then waits until `release` appears, so a test can look at a scan child while
 // it is still loading the plug-in.

@@ -57,7 +57,7 @@ namespace Probe = duskstudio::test::renderprobevst3;
 using Report = std::array<long, Probe::kReportLength>;
 
 constexpr int kBlockSize = 64;
-constexpr long long kBlockTimeoutNs = 500'000'000LL;
+constexpr long long kBlockTimeoutNs = 2'000'000'000LL;
 
 std::string readUntilClosed (duskstudio::ScanProcess& child)
 {
@@ -96,9 +96,10 @@ void loadProbe (duskstudio::ipc::RemotePluginConnection& connection, const std::
     REQUIRE (numOut == 2);
 }
 
-Report render (duskstudio::ipc::RemotePluginConnection& connection)
+Report render (duskstudio::ipc::RemotePluginConnection& connection, float busyMillis = 0.0f)
 {
     std::array<float, kBlockSize> left {}, right {};
+    left[Probe::kBusyMillisInput] = busyMillis;
     const float* inputs[] { left.data(), right.data() };
     dusk::MidiBuffer midi;
     REQUIRE (connection.processBlockSync (inputs, 2, 2, kBlockSize, midi, kBlockTimeoutNs));
@@ -159,6 +160,18 @@ std::string captureChildStderr (const std::filesystem::path& directory, Fn&& fn)
 #endif
 
 #if defined (__linux__)
+// Where the test cannot take SCHED_RR itself, neither can the child it starts:
+// it inherits the same RLIMIT_RTPRIO. A case about the realtime thread then has
+// nothing to show.
+bool realtimeAttainable()
+{
+    const int jucePriority = duskstudio::rt::queryRealtimePriority().jucePriority;
+    bool attainable = false;
+    if (jucePriority >= 0)
+        std::thread ([&] { attainable = duskstudio::rt::applyRealtimeSchedRR (jucePriority); }).join();
+    return attainable;
+}
+
 class ScopedRealtimePriorityCeiling
 {
 public:
@@ -247,18 +260,13 @@ TEST_CASE ("A sandboxed plug-in renders with denormals flushed", "[ipc][plugin]"
 }
 
 #if defined (__linux__)
-// Where the test cannot take SCHED_RR itself, neither can the child it starts:
-// it inherits the same RLIMIT_RTPRIO. The case then has nothing to show.
 TEST_CASE ("A sandboxed plug-in renders on a realtime thread at the priority of the DSP threads",
            "[ipc][plugin][realtime-fixture]")
 {
-    const int jucePriority = duskstudio::rt::queryRealtimePriority().jucePriority;
-    bool attainable = false;
-    if (jucePriority >= 0)
-        std::thread ([&] { attainable = duskstudio::rt::applyRealtimeSchedRR (jucePriority); }).join();
-    if (! attainable)
+    if (! realtimeAttainable())
         SKIP ("RLIMIT_RTPRIO grants this host no SCHED_RR, so the child's own request is refused here "
               "and the realtime priority it renders at cannot be shown");
+    const int jucePriority = duskstudio::rt::queryRealtimePriority().jucePriority;
 
     const auto xml = probeDescriptionXml();
     REQUIRE (xml.has_value());
@@ -278,6 +286,32 @@ TEST_CASE ("A sandboxed plug-in renders on a realtime thread at the priority of 
     CHECK (limit.rlim_cur != RLIM_INFINITY);
     CHECK ((limit.rlim_max == RLIM_INFINITY || limit.rlim_cur < limit.rlim_max));
     CHECK (catchesSignal (connection.getChildPid(), SIGXCPU));
+}
+
+// An offline render waits for a block that runs past the guard, and the child
+// plays on after it.
+TEST_CASE ("A sandboxed plug-in is back on its realtime thread after a block that ran past the CPU-time guard",
+           "[ipc][plugin][realtime-fixture]")
+{
+    if (! realtimeAttainable())
+        SKIP ("RLIMIT_RTPRIO grants this host no SCHED_RR, so there is no realtime priority to lose here");
+
+    const auto xml = probeDescriptionXml();
+    REQUIRE (xml.has_value());
+    duskstudio::ipc::RemotePluginConnection connection;
+    std::string error;
+    REQUIRE (connection.connect (DUSKSTUDIO_PLUGIN_HOST_PATH, "--ipc-host", error));
+    loadProbe (connection, *xml);
+
+    const auto limit = realtimeCpuLimitOf (connection.getChildPid());
+    REQUIRE (limit.rlim_cur <= 500'000);
+    const auto before = render (connection);
+    const auto over   = render (connection, (float) (limit.rlim_cur / 1000 + 50));
+    const auto after  = render (connection);
+    CHECK (before[Probe::kPolicy] == SCHED_RR);
+    CHECK (over[Probe::kPolicy] == SCHED_OTHER);
+    CHECK (after[Probe::kPolicy] == SCHED_RR);
+    CHECK (after[Probe::kPriority] == before[Probe::kPriority]);
 }
 
 // A child whose RLIMIT_RTPRIO refuses realtime still loads and renders. It

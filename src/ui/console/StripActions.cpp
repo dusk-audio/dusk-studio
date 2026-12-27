@@ -64,7 +64,10 @@ bool StripActions::clone (int source, int destination)
                      {});
         return false;
     }
-    hooks.perform ("Clone track", hooks.makeClone (source, destination));
-    return true;
+    if (hooks.perform ("Clone track", hooks.makeClone (source, destination))) return true;
+    hooks.alert ("Can't clone track",
+                 "A plug-in on one of these tracks could not provide its current settings. "
+                 "Check both inserts and try again.", {});
+    return false;
 }
 } // namespace duskstudio::console

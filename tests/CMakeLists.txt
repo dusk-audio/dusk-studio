@@ -256,6 +256,7 @@ add_executable(dusk-studio-tests
     foundation_undo_manager_parity.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/McuReceiver.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/McuController.cpp
+    ${CMAKE_SOURCE_DIR}/src/foundation/FolderRoute.cpp
     ${CMAKE_SOURCE_DIR}/src/foundation/MessageThread.cpp
     ${CMAKE_SOURCE_DIR}/src/foundation/ThreadName.cpp
     ${CMAKE_SOURCE_DIR}/src/foundation/UndoManager.cpp
@@ -291,6 +292,8 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/session/SessionBackups.cpp
     ${CMAKE_SOURCE_DIR}/src/session/SavedLv2States.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/BounceTargets.cpp
+    render_destination.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/RenderDestination.cpp
     session_open_alerts.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/DpImporter.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/DpAligner.cpp
@@ -413,6 +416,7 @@ target_sources(dusk-studio-tests PRIVATE
     foundation_text.cpp
     foundation_text_format.cpp
     foundation_vector_ops.cpp
+    spin_lock.cpp
     foundation_fs.cpp
     foundation_atomic_file.cpp
     log_file.cpp
@@ -793,8 +797,10 @@ if(DUSKSTUDIO_NATIVE_LV2)
             ${CMAKE_SOURCE_DIR}/src/engine/lv2/Lv2Instance.cpp
             ${CMAKE_SOURCE_DIR}/src/engine/lv2/Lv2Editor.cpp
             ${CMAKE_SOURCE_DIR}/src/engine/lv2/Lv2Worker.cpp
+            ${CMAKE_SOURCE_DIR}/src/foundation/FolderRoute.cpp
             ${CMAKE_SOURCE_DIR}/src/foundation/RtWakeEvent.cpp
-            ${CMAKE_SOURCE_DIR}/src/foundation/ThreadName.cpp)
+            ${CMAKE_SOURCE_DIR}/src/foundation/ThreadName.cpp
+            ${CMAKE_SOURCE_DIR}/src/session/SessionBackups.cpp)
         target_compile_features(dusk-lv2-editor-tests PRIVATE cxx_std_17)
         target_include_directories(dusk-lv2-editor-tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
         target_compile_definitions(dusk-lv2-editor-tests PRIVATE

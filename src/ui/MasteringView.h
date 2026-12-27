@@ -22,6 +22,7 @@ namespace duskstudio
 {
 class AudioEngine;
 class Session;
+struct RenderDestination;
 namespace mastering { class MasterExport; }
 
 namespace imgui
@@ -82,6 +83,8 @@ public:
     void shellChanged();
     bool exporting() const;
     bool clickExportForScenario (const std::string& label);
+    // That button of the export dialog, in the page's pixels.
+    std::optional<std::array<float, 2>> exportControlForScenario (const std::string& label) const;
     // Closes the export dialog whatever it shows, cancelling a render under it. The
     // cancelled render does not give the audio callback back.
     void dropExportForScenario();
@@ -214,7 +217,10 @@ private:
     void doLoadLatestMixdown();
     void doExport (float x, float y);
     void openExportBrowser (int preset);
-    void beginExport (const std::filesystem::path& target, int preset);
+    void beginExport (const RenderDestination& destination, int preset);
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    mastering::Rect exportArea() const;
+   #endif
 
     Session& session;
     AudioEngine& engine;
@@ -257,5 +263,7 @@ private:
     bool windowFocused = false, uncoveredAtSync = false;
 
     std::shared_ptr<char> alive = std::make_shared<char>();
+    // Renewed when a session is loaded: Replace, asked in the one before it, then does nothing.
+    std::shared_ptr<char> loadedSession = std::make_shared<char>();
 };
 } // namespace duskstudio

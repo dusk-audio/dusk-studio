@@ -2,6 +2,7 @@
 #include "OutputPairRouting.h"
 #include "../foundation/Decibels.h"
 #include "../foundation/ScopedNoDenormals.h"
+#include "../foundation/VectorOps.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -73,6 +74,7 @@ void AuxLaneStrip::prepare (double sampleRate, int blockSize)
         if (nls.isLoaded())
         {
             const auto pluginName = hosting::nativePluginName (nls.getPath(), nls.getPluginId());
+            const auto missingBefore = nls.missingStateFiles();
             std::string err;
             const bool loaded = nls.reactivate (preparedSampleRate, preparedBlockSize, err);
             const auto reason = hosting::enforceReactivationPolicy (
@@ -83,6 +85,9 @@ void AuxLaneStrip::prepare (double sampleRate, int blockSize)
                 ! reason.empty(), std::memory_order_relaxed);
             if (! reason.empty() && ! wasFailed)
                 nativeRestoreFailures.push_back ({ "LV2", pluginName, reason, s });
+            // It is started afresh and reads its files again.
+            if (reason.empty())
+                noteFilesGone ((size_t) s, pluginName, hosting::newlyMissing (nls.missingStateFiles(), missingBefore));
         }
         else if (! pendingLv2Path[(size_t) s].empty())
         {
@@ -107,8 +112,8 @@ void AuxLaneStrip::prepare (double sampleRate, int blockSize)
                                                    std::memory_order_relaxed);
                 if (! reason.empty())
                     nativeRestoreFailures.push_back ({ "LV2", pluginName, reason, s });
-                else if (auto missing = hosting::missingFilesReason (nls.missingStateFiles()); ! missing.empty())
-                    nativeRestoreFailures.push_back ({ "LV2", pluginName, std::move (missing), s, true });
+                else
+                    noteFilesGone ((size_t) s, pluginName, nls.missingStateFiles());
             }
             // Consumed either way - a CLAP-suppressed pending must not replay on a
             // later prepare() once the CLAP is unloaded.
@@ -510,6 +515,83 @@ void AuxLaneStrip::updateGainTarget() noexcept
     else                                        returnGain.setCurrentAndTargetValue (gain);
 }
 
+template <typename Ask>
+bool AuxLaneStrip::anyInsert (std::size_t slot, Ask&& ask) const noexcept
+{
+    return ask (slots[slot]) || ask (builtinSlots[slot])
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+        || ask (nativeClapSlots[slot])
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+        || ask (nativeLv2Slots[slot])
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+        || ask (nativeVst3Slots[slot])
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_AU
+        || ask (nativeAuSlots[slot])
+#endif
+        ;
+}
+
+bool AuxLaneStrip::insertPlays (std::size_t slot) const noexcept
+{
+    return anyInsert (slot, [] (const auto& candidate) { return candidate.plays(); });
+}
+
+bool AuxLaneStrip::insertRestorePending (std::size_t slot) const noexcept
+{
+    return ! pendingBuiltinId[slot].empty()
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+        || hasPendingNativeClapRestore ((int) slot)
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+        || hasPendingNativeLv2Restore ((int) slot)
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+        || hasPendingNativeVst3Restore ((int) slot)
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_AU
+        || hasPendingNativeAuRestore ((int) slot)
+#endif
+        ;
+}
+
+void AuxLaneStrip::noteFilesGone (std::size_t slot, std::string pluginName, const std::vector<std::string>& files)
+{
+    if (files.empty()) return;
+    nativeRestoreFailures.push_back ({ "LV2", std::move (pluginName), hosting::missingFilesReason (files), (int) slot, true });
+    insertLacksFiles[slot] = true;
+}
+
+void AuxLaneStrip::expectInserts (bool beforePrepare) noexcept
+{
+    for (std::size_t slot = 0; slot < insertExpected.size(); ++slot)
+        insertExpected[slot] = insertPlays (slot) || (beforePrepare && insertRestorePending (slot));
+    insertUsed.fill (false);
+    insertSounding.fill (false);
+    insertLacksFiles.fill (false);
+    insertLost.store (hosting::InsertLoss::none, std::memory_order_relaxed);
+}
+
+void AuxLaneStrip::noteInsertPlayed (std::size_t slot, const float* left, const float* right,
+                                     int numSamples, bool heard) noexcept
+{
+    if (! insertExpected[slot]) return;
+    static constexpr float kSound = 1.0e-6f;
+    const bool failed = anyInsert (slot, [] (const auto& candidate) { return candidate.lastBlockFailed(); });
+    const bool fed = dusk::audio::exceeds (insertScratchL.data(), numSamples, kSound)
+                  || dusk::audio::exceeds (insertScratchR.data(), numSamples, kSound);
+    const bool cutsOff = fed || insertSounding[slot];
+    insertUsed[slot] = insertUsed[slot] || cutsOff;
+    if (heard && (insertPlays (slot) && ! insertLacksFiles[slot] ? failed && cutsOff : insertUsed[slot]))
+        insertLost.store (insertLacksFiles[slot] ? hosting::InsertLoss::files : hosting::InsertLoss::stopped,
+                          std::memory_order_relaxed);
+    if (! failed)
+        insertSounding[slot] = dusk::audio::endsExceeding (left, numSamples, kSound)
+                            || dusk::audio::endsExceeding (right, numSamples, kSound);
+}
+
 void AuxLaneStrip::processStereoBlock (float* L, float* R, int numSamples,
                                           const float* const* deviceInputs,
                                           int   numDeviceInputs,
@@ -622,6 +704,7 @@ void AuxLaneStrip::processStereoBlock (float* L, float* R, int numSamples,
                 builtinSlots[sIdx].processStereo (L, R, L, R, numSamples, nullptr, transport);
             else
                 slots[sIdx].processStereoBlock (L, R, numSamples, pluginMidiScratch, transport);
+            noteInsertPlayed (sIdx, L, R, numSamples, ! muted);
         }
         else if (activeInsertMode[sIdx] == kInsertHardware)
         {

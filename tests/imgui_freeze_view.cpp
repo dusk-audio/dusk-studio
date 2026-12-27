@@ -5,6 +5,7 @@
 #include "ui/imgui/FreezeView.h"
 #include <DearImGui/imgui_internal.h>
 
+#include <cfloat>
 #include <memory>
 #include <string>
 #include <utility>
@@ -220,6 +221,24 @@ TEST_CASE ("The freeze commits before Close is offered", "[freeze]")
     rig.headless.click ("close");
     CHECK (rig.closes == 1);
     CHECK (rig.worker->commits == 1);
+}
+
+TEST_CASE ("A freeze that failed shows the whole reason, where the bar was", "[freeze]")
+{
+    const std::string reason = "The plug-in on track 24 could not find every file it uses. Put the files back and open "
+                               "the session again, or render again to go without them.";
+    Rig rig;
+    rig.stop (reason);
+    REQUIRE (rig.controller->phase() == fz::Phase::failed);
+    CHECK (rig.headless.view->nameGlyphsForScenario().text == "Freeze failed\n" + reason);
+    ImVec2 min, max;
+    REQUIRE (rig.headless.view->controlRectForScenario ("status", min, max));
+    auto* const font = ImGui::GetIO().Fonts->Fonts.front();
+    CHECK (font->CalcTextSizeA (12.0f, FLT_MAX, max.x - min.x, reason.c_str()).y < max.y - min.y);
+    CHECK_FALSE (rig.headless.reports ("bar"));
+    CHECK (rig.headless.reports ("close"));
+    for (const auto& node : duskstudio::imgui::freezeNodes (*rig.controller))
+        CHECK (node.id != "freeze.progress");
 }
 
 TEST_CASE ("Tab reaches the freeze button, and Return, Enter or Space presses it there", "[freeze]")

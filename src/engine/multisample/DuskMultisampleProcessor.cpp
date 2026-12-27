@@ -220,7 +220,7 @@ std::filesystem::path DuskMultisampleProcessor::getControlImagePath() const
         // sfizz documents send_message as an RT-thread call; serialise it
         // against sfizz_render_block (which dry-passes on this lock) instead
         // of racing the audio thread from here on the message thread.
-        const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
         sfizz_send_message (impl->synth, client, 0, "/image", "", nullptr);
     }
     sfizz_delete_client (client);
@@ -326,7 +326,7 @@ bool DuskMultisampleProcessor::activate (double sampleRate, int maxBlockFrames,
         // so processBlock dry-passes instead of racing them. The block-size
         // publish lives in here too: the audio thread reads it under the same
         // lock, so it can never see a size sfizz has not been resized to yet.
-        const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
         if (impl == nullptr || impl->synth == nullptr)
         {
             errorOut = "sfizz synth not initialised";
@@ -361,7 +361,41 @@ int DuskMultisampleProcessor::getNumRegions() const noexcept
 {
     // A background load is mutating the synth off-thread - don't read it.
     if (isLoadPending() || impl == nullptr || impl->synth == nullptr) return 0;
-    return sfizz_get_num_regions (impl->synth);
+    return sfizz_get_num_playable_regions (impl->synth);
+}
+
+std::string DuskMultisampleProcessor::noteMissingFiles()
+{
+    missingFiles.clear();
+    leaveMissingFilesOut.store (false, std::memory_order_relaxed);
+    const auto count = (int) sfizz_get_num_missing_files (impl->synth);
+    for (int i = 0; i < count; ++i)
+        missingFiles.emplace_back (sfizz_get_missing_file_name (impl->synth, i));
+    if (missingFiles.empty()) return {};
+    return std::to_string (count) + (count == 1 ? " file" : " files") + " could not be loaded: " + nameFiles (missingFiles);
+}
+
+std::string DuskMultisampleProcessor::nameFiles (const std::vector<std::string>& files)
+{
+    static constexpr std::size_t kNamed = 3;
+    std::string text;
+    for (std::size_t i = 0; i < std::min (files.size(), kNamed); ++i)
+        text += (i > 0 ? ", " : "") + files[i];
+    if (files.size() > kNamed) text += " and " + std::to_string (files.size() - kNamed) + " more";
+    return text;
+}
+
+std::vector<std::string> DuskMultisampleProcessor::getMissingFiles() const
+{
+    if (isLoadPending()) return {};
+    return missingFiles;
+}
+
+void DuskMultisampleProcessor::playWithoutMissingFiles()
+{
+    if (isLoadPending()) return;
+    missingFiles.clear();
+    leaveMissingFilesOut.store (true, std::memory_order_release);
 }
 
 bool DuskMultisampleProcessor::reloadCurrentFile (std::string& errorMessage)
@@ -394,7 +428,7 @@ void DuskMultisampleProcessor::clearRuntimeState (bool preservePresetMetadata)
         // takes its place, set up as the old one was.
         auto* replaced = createSynth();
         {
-            const juce::SpinLock::ScopedLockType lock (sfizzLock);
+            const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
             if (replaced == nullptr)
             {
                 if (impl->synth != nullptr) sfizz_load_string (impl->synth, "", "");
@@ -412,6 +446,8 @@ void DuskMultisampleProcessor::clearRuntimeState (bool preservePresetMetadata)
                 synthFailedReads = 0;
                 std::swap (impl->synth, replaced);
             }
+            missingFiles.clear();
+            leaveMissingFilesOut.store (false, std::memory_order_relaxed);
         }
         synthRetirer().retire (replaced, std::exchange (impl->sf2TempDir, {}));
     }
@@ -627,12 +663,16 @@ bool DuskMultisampleProcessor::applySf2Preset (const juce::File& sf2,
     // rendering during it.
     bool loaded = false;
     int regions = 0;
+    std::string missing;
     const bool preservePresetMetadata = publishState;
     {
-        const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
         loaded = sfizz_load_string (impl->synth, pathStr.c_str(), body.c_str());
         if (loaded)
-            regions = sfizz_get_num_regions (impl->synth);
+        {
+            regions = sfizz_get_num_playable_regions (impl->synth);
+            missing = noteMissingFiles();
+        }
     }
     if (! loaded)
     {
@@ -646,7 +686,7 @@ bool DuskMultisampleProcessor::applySf2Preset (const juce::File& sf2,
     {
         errorMessage = "Converted SF2 preset contains no playable regions";
         newDir.deleteRecursively();
-        // sfizz accepted the SFZ text but discarded every region, so its old
+        // sfizz accepted the SFZ text but has nothing to play for it, so its old
         // instrument is already gone. Clear its runtime and temp samples while
         // leaving the persisted retry snapshot untouched; direct preset
         // switches also preserve the cached preset list.
@@ -673,7 +713,7 @@ bool DuskMultisampleProcessor::applySf2Preset (const juce::File& sf2,
         loadedFilePath = sf2.getFullPathName();
         publishLoadedState (loadedFilePath, appliedPresetIndex);
     }
-    lastLoadError.clear();
+    lastLoadError = missing;
     return true;
 }
 
@@ -687,7 +727,7 @@ void DuskMultisampleProcessor::setPolyphony (int newPolyphony)
         // sfizz_set_num_voices is marked OFF (not callable while RT
         // functions run) - hold the render lock so processBlock dry-passes
         // for the duration instead of racing it.
-        const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
         if (impl->synth == nullptr) return;
         sfizz_set_num_voices (impl->synth, clamped);
         lastAppliedPolyphony = clamped;
@@ -714,24 +754,27 @@ bool DuskMultisampleProcessor::loadSfzFile (const juce::File& sfz,
     }
     bool ok = false;
     int regions = 0;
+    std::string missing;
     {
-        const juce::SpinLock::ScopedLockType lock (sfizzLock);
+        const std::lock_guard<dusk::SpinLock> lock (sfizzLock);
         ok = sfizz_load_file (impl->synth, path.c_str());
-        if (ok) regions = sfizz_get_num_regions (impl->synth);
+        regions = sfizz_get_num_playable_regions (impl->synth);
+        missing = noteMissingFiles();
     }
     // Once an SFZ attempt reaches sfizz, stale SF2 choices no longer describe
     // its runtime. Both destructive failure paths discard that cached list,
     // while the retained path and preset index remain available for Retry.
     if (! ok)
     {
-        errorMessage = "sfizz_load_file failed for " + file.filename().u8string();
+        errorMessage = "sfizz_load_file failed for " + file.filename().u8string()
+                     + (missing.empty() ? "" : " - " + missing);
         clearRuntimeState();
         lastLoadError = errorMessage;
         return false;
     }
-    // sfizz drops every region whose sample= it cannot resolve and still reports
-    // success, so a zero-region load is a silent instrument. Name the real
-    // problem instead of leaving the user with a loaded slot that makes no sound.
+    // sfizz reports success however many regions it has no sample for, so a load
+    // with nothing to play is a silent instrument. Name the real problem instead
+    // of leaving the user with a loaded slot that makes no sound.
     if (regions == 0)
     {
         errorMessage = "No playable regions in " + file.filename().u8string()
@@ -753,7 +796,7 @@ bool DuskMultisampleProcessor::loadSfzFile (const juce::File& sfz,
     runtimeLoaded.store (true, std::memory_order_release);
     loadedFilePath = sfz.getFullPathName();
     publishLoadedState (loadedFilePath, -1);
-    lastLoadError.clear();
+    lastLoadError = missing;
     return true;
 }
 
@@ -761,6 +804,7 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
 {
     dusk::audio::ScopedNoDenormals noDenormals;
     const int numSamples = io.numFrames;
+    blockFailed = true;
     // The adapter pre-clears the output scratch, so every bail here is silence.
     if (numSamples <= 0) return;
     if (io.mainOut == nullptr || io.mainOutChannels < 2) return;
@@ -769,21 +813,26 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
     if (! active.load (std::memory_order_acquire)) return;
     if (impl == nullptr) return;
 
-    // Loads mutate the sfizz synth from the loader thread; TRY-lock and pass
-    // one silent block instead of racing them (PluginSlot's prepare<->process
-    // pattern). The message-thread mutators take this lock blocking.
-    const juce::SpinLock::ScopedTryLockType renderLock (sfizzLock);
-    if (! renderLock.isLocked() || impl->synth == nullptr) return;
+    // Loads mutate the sfizz synth from the loader thread; a live block passes
+    // in silence instead of racing them (PluginSlot's prepare<->process
+    // pattern), and one of an offline render waits. The message-thread mutators
+    // take this lock blocking.
+    const auto renderLock = dusk::lockForBlock (sfizzLock, io.offlineRender, io.renderCancelled);
+    if (! renderLock || impl->synth == nullptr) return;
 
     // Under the render lock: sfizz is sized for the activate() block size and a
     // longer block would run past its scratch.
     if (numSamples > currentBlockSize.load (std::memory_order_acquire)) return;
+    blockFailed = false;
 
-    if (forgetFailedReads.exchange (false, std::memory_order_acquire))
+    if (renderStarts.exchange (false, std::memory_order_acquire))
     {
+        sfizz_all_sound_off (impl->synth);
         synthFailedReads = sfizz_get_num_failed_sample_loads (impl->synth);
         failedSampleReads.store (0, std::memory_order_relaxed);
     }
+    if (leaveMissingFilesOut.exchange (false, std::memory_order_acquire))
+        sfizz_ignore_missing_files (impl->synth);
 
     // Apply RT-safe override drift before MIDI dispatch. Each
     // setter is a no-op when the cached "last applied" equals the
@@ -810,9 +859,10 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
     }
 
     // Push UI-driven CC changes (ARIA custom-UI knobs/faders) flagged by
-    // setHDCC on the message thread. sfizz_send_hdcc is the RT-side entry
-    // point; delay 0 applies at block start. Bits left set by a block that
-    // bailed early are picked up by the next one.
+    // setHDCC on the message thread. sfizz_hold_hdcc is the RT-side entry
+    // point; delay 0 applies at block start. A controller reset, as Stop sends,
+    // then leaves the knob where it is. Bits left set by a block that bailed
+    // early are picked up by the next one.
     for (size_t w = 0; w < ccDirty.size(); ++w)
     {
         auto bits = ccDirty[w].exchange (0, std::memory_order_acquire);
@@ -821,7 +871,7 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
             if ((bits & 1ull) == 0) continue;
             const size_t cc = w * 64 + (size_t) b;
             const float value = ccCache[cc].load (std::memory_order_relaxed);
-            sfizz_send_hdcc (impl->synth, 0, (int) cc, value);
+            sfizz_hold_hdcc (impl->synth, 0, (int) cc, value);
            #if defined(DUSKSTUDIO_TESTS)
             if (hdccDispatchObserver != nullptr)
                 hdccDispatchObserver (hdccDispatchObserverContext, (int) cc, value);

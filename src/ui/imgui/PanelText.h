@@ -52,6 +52,11 @@ std::string panelTextWrapped (std::string_view utf8, ImFont* font, float size, f
 // from the cursor.
 std::string panelTextWrapped (std::string_view utf8);
 
+// Draws text in a box, broken into lines that fit its width, and leaves out the lines the
+// box has no room for. Returns it as drawn.
+std::string drawPanelTextWrapped (ImDrawList& drawList, ImFont* font, float size, ImVec2 topLeft,
+                                  ImVec2 bottomRight, ImU32 colour, std::string_view utf8);
+
 // The characters a view drew in its names over one frame, how many of them the face
 // had no glyph for, and the names as drawn, one per line, for a scenario to read.
 struct GlyphTally

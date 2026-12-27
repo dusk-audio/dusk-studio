@@ -4,6 +4,7 @@
 #include "ui/imgui/DuskTheme.h"
 #include "ui/imgui/RenderProgressView.h"
 
+#include <cfloat>
 #include <memory>
 #include <string>
 #include <utility>
@@ -154,6 +155,33 @@ TEST_CASE ("The render dialog offers Cancel while the render runs, then Close an
         REQUIRE (dialog.click ("Close"));
         CHECK (dialog.calls == std::vector<std::string> { "cancel", "copy-path", "close" });
     }
+}
+
+TEST_CASE ("A render that failed shows the whole reason, where the bar was", "[bounce][imgui]")
+{
+    using Button = RenderProgressView::Button;
+    HeadlessDialog dialog;
+    const std::string reason = "The plug-in on track 24 could not find every file it uses. Put the files back and open "
+                               "the session again, or render again to go without them.";
+    dialog.state.title = "Bounce failed";
+    dialog.state.status = reason;
+    dialog.state.finished = dialog.state.failed = true;
+    dialog.frame();
+    CHECK (dialog.view->nameGlyphsForScenario().text == "Bounce failed\n" + reason);
+    for (const auto& node : dialog.view->accessibleNodes())
+        CHECK (node.id != "render.progress");
+
+    const auto laid = RenderProgressView::layout (520.0f, 200.0f, true, true);
+    auto* const font = ImGui::GetIO().Fonts->Fonts.front();
+    CHECK (font->CalcTextSizeA (13.0f, FLT_MAX, laid.status.w, reason.c_str()).y < laid.status.h);
+    CHECK_THAT (laid.bar.h, WithinAbs (0.0, 1e-6));
+    CHECK (laid.warning.y >= laid.status.y + laid.status.h);
+    CHECK (laid.buttons[static_cast<int> (Button::close)].y >= laid.warning.y + laid.warning.h);
+
+    // Only the lines the box has room for count as shown.
+    dialog.state.status = "one\ntwo\nthree\nfour\nfive\nsix";
+    dialog.frame();
+    CHECK (dialog.view->nameGlyphsForScenario().text == "Bounce failed\none\ntwo\nthree\nfour");
 }
 
 TEST_CASE ("The render dialog's stamp moves with the bar a pixel or a percent at a time", "[bounce][imgui]")

@@ -45,8 +45,8 @@ import os, pathlib, sys, time
 spec, log, seconds = sys.argv[1:]
 state = pathlib.Path(os.environ["FAKE_STATE"])
 names = pathlib.Path(spec).read_text().removeprefix("gui:").split(",")
-with open(state / "runs", "a") as runs:
-    runs.write(",".join(names) + "\n")
+# A file per run: two apps that append to one can write over each other on Windows
+(state / "runs" / f"{time.time_ns()}-{os.getpid()}").write_text(",".join(names))
 out, counts = open(log, "w", encoding="utf-8-sig"), [0, 0, 0]
 if (state / "dead-start").exists():
     (state / "dead-start").unlink()
@@ -88,6 +88,7 @@ def prepare(root, part="1/1", instances=1, rerun=True, suite="window", skips=Non
         (state / name.replace("gui_", "gui.", 1)).write_text(mode)
     (state / "list").write_text(LIST)
     (state / "app.py").write_text(FAKE_APP)
+    (state / "runs").mkdir()
     (state / "times").write_text("gui.long\t9000\ngui.first\t1000\n")
     command = [sys.executable, str(SCRIPT), "run", "--suite", suite, "--list", str(state / "list"), "--part", part,
                "--times", str(state / "none"), "--times", str(state / "times"),
@@ -101,7 +102,7 @@ def prepare(root, part="1/1", instances=1, rerun=True, suite="window", skips=Non
 def run(root, **options):
     state, command, environment = prepare(root, **options)
     done = subprocess.run(command, env=environment, timeout=60)
-    runs = (state / "runs").read_text().splitlines()
+    runs = [file.read_text() for file in sorted((state / "runs").iterdir())]
     return (done.returncode, json.loads((state / "out/result.json").read_text()),
             (state / "out/all.log").read_text(), runs, state)
 

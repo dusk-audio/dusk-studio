@@ -583,20 +583,6 @@ bool freezeNow (ScenarioContext& ctx, int track)
     return true;
 }
 
-// A junction on Windows, which any account may create, unlike a symbolic link.
-bool linkFolder (std::filesystem::path target, std::filesystem::path link)
-{
-   #if defined (_WIN32)
-    const auto command = L"mklink /J \"" + link.make_preferred().native() + L"\" \""
-                       + target.make_preferred().native() + L"\" >nul";
-    return _wsystem (command.c_str()) == 0;
-   #else
-    std::error_code error;
-    std::filesystem::create_directory_symlink (target, link, error);
-    return ! error;
-   #endif
-}
-
 // A session saved while a track was frozen names that render. Whatever is
 // frozen after it, session.json and a backup open onto the audio they were saved
 // with or onto the live track, and unfreezing deletes no file but the track's own.

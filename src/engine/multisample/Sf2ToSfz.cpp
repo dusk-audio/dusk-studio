@@ -68,7 +68,7 @@ std::string fmtF(double v, int dp)
     return std::string(buf);
 }
 
-enum class SampleWrite { Written, Invalid, Failed };
+enum class SampleWrite { Written, Empty, Damaged, Failed };
 
 // Extract one mono sample [start,end) of 16-bit PCM from the smpl chunk.
 SampleWrite writeSampleWav(juce::FileInputStream& in,
@@ -81,10 +81,11 @@ SampleWrite writeSampleWav(juce::FileInputStream& in,
     // smpl chunk's actual byte size before sizing any allocation (a crafted
     // end of 0x7FFFFFFF would otherwise request a ~4 GB buffer, and
     // frames*2 in int is signed-overflow UB).
-    if (s.end <= s.start) return SampleWrite::Invalid;
+    if (s.end == s.start) return SampleWrite::Empty;
+    if (s.end < s.start) return SampleWrite::Damaged;
     const std::int64_t frames64 = (std::int64_t) s.end - (std::int64_t) s.start;
-    if (smplSize <= 0 || (std::int64_t) s.end * 2 > smplSize) return SampleWrite::Invalid;
-    if (frames64 > 0x10000000) return SampleWrite::Invalid;
+    if (smplSize <= 0 || (std::int64_t) s.end * 2 > smplSize) return SampleWrite::Damaged;
+    if (frames64 > 0x10000000) return SampleWrite::Damaged;
     const int numFrames = (int) frames64;
 
     if (! in.setPosition(smplOffset + (std::int64_t) s.start * 2)) return SampleWrite::Failed;
@@ -295,18 +296,20 @@ Sf2Conversion convertSf2Preset(const juce::File& sf2,
                 env += " ampeg_release=" + fmtF(tcToSec(it->second), 4);
 
             // Lowpass filter
-            // initialFilterFc is absolute cents (8.176 Hz reference);
-            // default 13500 cents (~20 kHz) = effectively open, skip.
+            // initialFilterFc is absolute cents (8.176 Hz reference). From the
+            // default of 13500 cents (~20 kHz) up, a filter without resonance
+            // does nothing. One with a resonance needs its cutoff written too:
+            // the engine starts a filter that has none at 0 Hz.
             const int fcCents = genOr(eff, kGenInitialFilterFc, 13500)
                               + genOr(presetLayer, kGenInitialFilterFc, 0);
-            if (fcCents < 13500)
-            {
-                const double hz = 8.176 * std::pow(2.0, (double) fcCents / 1200.0);
-                env += " cutoff=" + fmtF(std::clamp(hz, 20.0, 22000.0), 1)
-                     + " fil_type=lpf_2p";
-            }
             const int resCb = genOr(eff, kGenInitialFilterQ, 0)
                             + genOr(presetLayer, kGenInitialFilterQ, 0);
+            if (fcCents < 13500 || resCb > 0)
+            {
+                const double hz = 8.176 * std::pow(2.0, (double) fcCents / 1200.0);
+                env += " cutoff=" + fmtF(std::clamp(hz, 20.0, 20000.0), 1)
+                     + " fil_type=lpf_2p";
+            }
             if (resCb > 0)
                 env += " resonance=" + fmtF((double) resCb / 10.0, 2);
 
@@ -327,14 +330,17 @@ Sf2Conversion convertSf2Preset(const juce::File& sf2,
                                         + sanitize(smp.name) + ".wav";
                 const auto wav = outDir.getChildFile(fname);
                 const auto written = writeSampleWav(in, parsed.smplOffset, parsed.smplSize, smp, wav);
-                if (written == SampleWrite::Invalid) continue;
+                if (written == SampleWrite::Empty) continue;
                 if (written == SampleWrite::Failed)
                 {
                     conv.error = "Could not write SF2 sample \"" + smp.name + "\" to "
                                + wav.getFullPathName().toStdString();
                     return conv;
                 }
-                exIt = extracted.emplace(sampleIdx, fname).first;
+                // A sample whose data is not in the file keeps its region, so that the
+                // engine reports it as missing. No file bears its bare name.
+                exIt = extracted.emplace(sampleIdx, written == SampleWrite::Damaged ? sanitize(smp.name)
+                                                                                    : fname).first;
             }
             const auto& wavName = exIt->second;
 

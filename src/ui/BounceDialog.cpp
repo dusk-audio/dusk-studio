@@ -25,7 +25,7 @@ std::string elideMiddle (const std::string& path, std::size_t budget = 64)
 
 BounceDialog::BounceDialog (AudioEngine& e,
                               Session& s,
-                              const std::filesystem::path& f,
+                              const RenderDestination& destination,
                               BounceEngine::Mode mode,
                               BounceEngine::Format format,
                               int mp3BitrateKbps,
@@ -34,7 +34,7 @@ BounceDialog::BounceDialog (AudioEngine& e,
                               bool realtime,
                               std::function<void()> beforeRender,
                               std::optional<std::vector<BounceEngine::StemDestination>> stems)
-    : outputFile (f.u8string()),
+    : outputFile (destination.file.u8string()),
       renderMode (mode),
       progressBar (progressValue)
 {
@@ -110,12 +110,12 @@ BounceDialog::BounceDialog (AudioEngine& e,
     // atomics and updates the bar / status. This dodges all the lifetime
     // complexity of marshalling callbacks back to a Component that might be
     // closing.
-    const bool started = bounceEngine->start (f, sampleRate, 1024, 5.0, renderMode, format,
+    const bool started = bounceEngine->start (destination, sampleRate, 1024, 5.0, renderMode, format,
                                              mp3BitrateKbps, bitDepth, realtime, std::move (stems));
     if (! started)
     {
         finished = true;
-        succeeded = false;
+        failed = true;
         const auto reason = bounceEngine->getLastError();
         statusLabel.setText (reason.empty() ? std::string ("Could not start bounce (already in progress?)")
                                             : reason,
@@ -163,14 +163,15 @@ void BounceDialog::resized()
     auto area = getLocalBounds().reduced (16);
     titleLabel.setBounds (area.removeFromTop (24));
     area.removeFromTop (4);
-    statusLabel.setBounds (area.removeFromTop (20));
+    // Why a bounce failed takes a sentence or two, and the bar's room.
+    statusLabel.setBounds (area.removeFromTop (failed ? 56 : 20));
     if (hwWarnLabel.isVisible())
     {
         area.removeFromTop (2);
         hwWarnLabel.setBounds (area.removeFromTop (18));
     }
     area.removeFromTop (12);
-    progressBar.setBounds (area.removeFromTop (24));
+    progressBar.setBounds (area.removeFromTop (failed ? 0 : 24));
     area.removeFromTop (16);
 
     auto buttons = area.removeFromBottom (30);
@@ -253,6 +254,8 @@ void BounceDialog::finalizeIfStopped()
     {
         titleLabel.setText ("Bounce failed", juce::dontSendNotification);
         statusLabel.setText (err, juce::dontSendNotification);
+        failed = true;
+        resized();
         std::fprintf (stderr, "[Dusk Studio/bounce] failed: %s\n", err.c_str());
     }
 

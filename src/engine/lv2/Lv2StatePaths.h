@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../../foundation/FolderRoute.h"
+#include "../../session/SessionBackups.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -84,6 +87,82 @@ inline std::filesystem::path normalizeStateDirectory (
     std::error_code ec;
     const auto canonical = std::filesystem::weakly_canonical (stateDir, ec);
     return ec ? stateDir.lexically_normal() : canonical;
+}
+
+// The links directly in a folder, by their own names.
+inline std::vector<std::filesystem::path> linksIn (const std::filesystem::path& folder, std::error_code& ec)
+{
+    std::vector<std::filesystem::path> links;
+    std::filesystem::directory_iterator it (folder, ec);
+    if (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory) ec.clear();
+    const std::filesystem::directory_iterator end;
+    for (; ! ec && it != end; it.increment (ec))
+    {
+        std::error_code notALink;
+        if (! std::filesystem::read_symlink (it->path(), notALink).empty()) links.push_back (it->path());
+    }
+    return links;
+}
+
+// The session whose folders a link makes this one use for a slot, whose own is
+// <session>/state/lv2/<slot>, or for a generation or store in it. Empty when the links in
+// the session's folder come through no other session, or go on to where that one keeps no
+// slots: a folder of its own on a larger drive is still its own. The other session can
+// have links to its folders too, so what counts is where both end. A folder that two
+// sessions both link to, outside either, does not tell of the other one.
+inline std::filesystem::path otherSessionHolding (const std::filesystem::path& slotDir)
+{
+    const auto given = slotDir.parent_path().parent_path().parent_path();
+    std::error_code ec;
+    const auto session = std::filesystem::canonical (given, ec);
+    if (ec) return {};
+
+    bool linked = false;
+    std::vector<std::filesystem::path> used, passed;
+    const auto use = [&] (const std::filesystem::path& folder)
+    {
+        const auto route = dusk::fs::routeOf (folder);
+        used.push_back (route.end);
+        passed.insert (passed.end(), route.passed.begin(), route.passed.end());
+        linked = linked || route.linked;
+    };
+    use (session / slotDir.lexically_relative (given));
+    for (const auto& link : linksIn (used.front(), ec)) use (link);
+    // A cycle has no destination, and its repeated names are not sessions.
+    if (ec == std::errc::too_many_symbolic_link_levels) return {};
+    // Even without list permission, recovery and save can reach these by name.
+    if (ec)
+        for (const auto* name : { "cur", "prev", "prev.old", "next", "copy", "link" })
+            use (used.front() / name);
+    if (! linked) return {};
+
+    const auto isIn = [&used] (const std::filesystem::path& folder)
+    {
+        return std::any_of (used.begin(), used.end(), [place = dusk::fs::routeOf (folder).end] (auto at)
+        {
+            for (; at.has_relative_path(); at = at.parent_path())
+                if (dusk::fs::isSamePlace (at, place)) return true;
+            return false;
+        });
+    };
+    for (const auto& folder : passed)
+    {
+        if (! sessionbackups::holdsAnotherSession (folder, session)) continue;
+        const auto slots = folder / "state" / "lv2";
+        if (isIn (slots.parent_path()) || isIn (slots)) return folder;
+        std::filesystem::directory_iterator other (slots, ec);
+        if (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory) continue;
+        const std::filesystem::directory_iterator end;
+        for (; ! ec && other != end; other.increment (ec))
+        {
+            const auto links = linksIn (other->path(), ec);
+            if (ec || isIn (other->path()) || std::any_of (links.begin(), links.end(), isIn)) return folder;
+        }
+        // A link can still reach a writable slot by name when the directory
+        // containing that name cannot be listed. Do not assume the slot is ours.
+        if (ec) return folder;
+    }
+    return {};
 }
 
 // Match SessionSerializer's durability policy without coupling this pure
@@ -392,6 +471,53 @@ inline bool isWithin (const std::filesystem::path& root,
         && *relative.begin() != std::filesystem::path ("..");
 }
 
+// The state folders of every slot in the session, or only this one's when a link
+// has put it somewhere else.
+inline std::filesystem::path slotsFolder (const std::filesystem::path& stateDir)
+{
+    const auto parent = stateDir.parent_path();
+    return parent.filename() == "lv2" ? parent : stateDir;
+}
+
+// An absolute path without "." and "..", with the links in it by their own names, but for
+// one that a ".." comes right behind.
+inline std::filesystem::path withoutDots (const std::filesystem::path& path)
+{
+    auto plain = path.root_path();
+    for (const auto& name : path.relative_path())
+    {
+        if (name.empty() || name == ".") continue;
+        std::error_code unknown;
+        if (name != "..") plain /= name;
+        else plain = (std::filesystem::is_symlink (plain, unknown) ? dusk::fs::routeOf (plain).end : plain).parent_path();
+    }
+    return plain;
+}
+
+// The file each link names in turn, from the one a link itself does to the last.
+inline std::vector<std::filesystem::path> linkTargets (const std::filesystem::path& link)
+{
+    std::vector<std::filesystem::path> targets;
+    for (auto file = link; targets.size() < 8; targets.push_back (file))
+    {
+        std::error_code ec;
+        const auto target = std::filesystem::read_symlink (file, ec);
+        if (ec) break;
+        file = withoutDots (file.parent_path() / target);
+    }
+    return targets;
+}
+
+// The file a link leads to, through others on the way, whether or not it is there.
+inline std::filesystem::path linkedFile (const std::filesystem::path& link)
+{
+    std::error_code ec;
+    const auto file = std::filesystem::canonical (link, ec);
+    if (! ec) return file;
+    const auto targets = linkTargets (link);
+    return targets.empty() ? link : targets.back();
+}
+
 // Every generation in a state folder: all its folders but lilv's stores.
 inline std::vector<std::filesystem::path> generationsIn (const std::filesystem::path& stateDir,
                                                          std::error_code& ec)
@@ -618,6 +744,112 @@ inline void keepLinksToMissingFiles (const std::filesystem::path& cur, const std
     }
 }
 
+inline bool sameContents (const std::filesystem::path& a, const std::filesystem::path& b)
+{
+    std::error_code ec;
+    if (std::filesystem::equivalent (a, b, ec)) return true;
+    const auto size = std::filesystem::file_size (a, ec);
+    if (ec || std::filesystem::file_size (b, ec) != size || ec) return false;
+
+    std::ifstream first (a, std::ios::binary), second (b, std::ios::binary);
+    std::vector<char> one (65536), two (one.size());
+    for (std::uintmax_t left = size; left > 0;)
+    {
+        const auto chunk = static_cast<std::size_t> (std::min<std::uintmax_t> (left, one.size()));
+        if (! first.read (one.data(), static_cast<std::streamsize> (chunk))
+            || ! second.read (two.data(), static_cast<std::streamsize> (chunk))
+            || std::memcmp (one.data(), two.data(), chunk) != 0)
+            return false;
+        left -= chunk;
+    }
+    return first && second;
+}
+
+// The copy of a file in lilv's store, made when none there has its contents. A
+// second one of the same name keeps the extension: plug-ins go by it.
+inline std::filesystem::path storedCopy (const std::filesystem::path& file, const std::filesystem::path& store,
+                                         std::error_code& ec)
+{
+    ec.clear();
+    auto copy = store / file.filename();
+    for (int number = 2;; ++number)
+    {
+        std::error_code unknown;
+        if (! std::filesystem::exists (std::filesystem::symlink_status (copy, unknown)))
+        {
+            std::filesystem::copy_file (file, copy, ec);
+            return copy;
+        }
+        if (sameContents (file, copy)) return copy;
+        copy = store / file.stem();
+        copy += "-" + std::to_string (number);
+        copy += file.extension();
+    }
+}
+
+// A restored plug-in keeps the paths it was given. After a Save As they lead to
+// the folder of the session before, and in a duplicated track to the first one's.
+// lilv links a new generation to those files as to any of the user's, though they
+// go once no generation over there needs them. So next/ gets copies instead.
+// isState tells the files in a state folder from the user's.
+//
+// One can have gone from there already: this slot's last save has it then, or
+// the other slot has just saved without it, which made its cur/ its prev/.
+//
+// To a file of the user's that is missing lilv links by the path the plug-in has,
+// which can be a link over there: next/ gets one straight to where the file was.
+template <typename IsState>
+bool copyFilesOfOtherFolders (const std::filesystem::path& stateDir, const IsState& isState, std::error_code& ec)
+{
+    ec.clear();
+    const auto next = stateDir / "next";
+    std::vector<std::filesystem::path> links;
+    std::filesystem::recursive_directory_iterator it (next, ec);
+    const std::filesystem::recursive_directory_iterator end;
+    while (! ec && it != end)
+    {
+        if (std::filesystem::is_symlink (it->symlink_status (ec))) links.push_back (it->path());
+        if (! ec) it.increment (ec);
+    }
+    if (ec) return false;
+
+    const auto isThere = [] (const std::filesystem::path& file)
+    {
+        std::error_code unknown;
+        return std::filesystem::is_regular_file (file, unknown);
+    };
+    for (const auto& link : links)
+    {
+        auto file = linkedFile (link);
+        if (isWithin (stateDir, file)) continue;
+        if (! isState (file))
+        {
+            const auto way = linkTargets (link);
+            if (std::none_of (way.begin(), way.end(), [&] (const auto& hop)
+                              { return ! isWithin (stateDir, hop) && isState (hop); }))
+                continue;
+        }
+        else if (! isThere (file))
+        {
+            auto cur = file.parent_path();
+            while (cur.has_relative_path() && cur.filename() != "cur") cur = cur.parent_path();
+            const auto rotated = cur.has_relative_path()
+                ? linkedFile (cur.parent_path() / "prev" / file.lexically_relative (cur)) : file;
+            file = linkedFile (stateDir / "cur" / link.lexically_relative (next));
+            if (! isThere (file)) file = rotated;
+        }
+        const bool usersOwn = ! isWithin (stateDir, file) && ! isState (file);
+        if (! usersOwn && ! isThere (file)) continue;
+
+        const auto target = usersOwn ? file : storedCopy (file, stateDir / "copy", ec);
+        if (! ec) std::filesystem::remove (link, ec);
+        if (! ec) std::filesystem::create_symlink (usersOwn ? target : target.lexically_relative (link.parent_path()),
+                                                   link, ec);
+        if (ec) return false;
+    }
+    return true;
+}
+
 // Two saves can name their files alike and hold different ones: a looper writes
 // loop.wav into every generation. A closing comment with a hash over the files
 // makes the state text of each its own, so a backup finds the files it was
@@ -812,11 +1044,75 @@ inline bool publishReadyNext (const std::filesystem::path& stateDir,
     return true;
 }
 
-// Reconcile interrupted rotations before either restore or the next save. When
-// a persisted state blob is available it is the source of truth: select the
-// on-disk generation whose state.ttl matches those exact bytes, however old.
-// state_not_recoverable means that no generation does; any other error, that the
-// folder could not be read or arranged.
+// The generation a persisted state blob was saved with: the one whose state.ttl
+// holds those exact bytes, however old. Without a blob, or with one from before
+// generations were managed, the latest. Empty when the folder holds none.
+// state_not_recoverable means that none is the blob's; any other error, that the
+// folder could not be read.
+inline std::filesystem::path generationFor (const std::filesystem::path& stateDir,
+                                            std::string_view serializedState,
+                                            std::error_code& ec)
+{
+    ec.clear();
+    const auto cur = stateDir / "cur";
+    const auto prev = stateDir / "prev";
+    const auto older = stateDir / "prev.old";
+    const auto next = stateDir / "next";
+
+    if (! std::filesystem::exists (stateDir, ec) || ec) return {};
+    const bool hasCur = std::filesystem::exists (cur, ec);
+    if (ec) return {};
+    const bool hasPrev = std::filesystem::exists (prev, ec);
+    if (ec) return {};
+    const bool hasOlder = std::filesystem::exists (older, ec);
+    if (ec) return {};
+    const bool hasNext = std::filesystem::exists (next, ec);
+    if (ec) return {};
+    const bool nextIsReady = hasNext && generationIsReady (next);
+
+    if (! serializedState.empty())
+    {
+        if (hasCur && generationMatches (cur, serializedState)) return cur;
+        if (hasPrev && generationMatches (prev, serializedState)) return prev;
+        if (nextIsReady && generationMatches (next, serializedState)) return next;
+
+        const auto generations = generationsIn (stateDir, ec);
+        if (ec) return {};
+        const auto match = std::find_if (generations.begin(), generations.end(), [&] (const auto& generation)
+        {
+            return generation != next && generationMatches (generation, serializedState);
+        });
+        if (match != generations.end()) return *match;
+
+        // A pre-generation, blob-only session has no directories and remains
+        // compatible with the string parser. Once generations exist, however,
+        // resolving a non-matching blob against arbitrary cur/ files can hand
+        // a restored plugin the wrong sample bank. Refuse that ambiguous
+        // restore, and say when the one asked for may be there, unreadable.
+        if (nextIsReady || hasOlder
+            || std::any_of (generations.begin(), generations.end(), [&] (const auto& generation)
+               {
+                   return generation != next && generationUsesManagedFormat (generation);
+               }))
+        {
+            const bool allRead = std::all_of (generations.begin(), generations.end(), [] (const auto& generation)
+            {
+                std::vector<std::uint8_t> state;
+                return readStateFile (generation / kStateFileName, state) != StateFileRead::failed;
+            });
+            ec = std::make_error_code (allRead ? std::errc::state_not_recoverable : std::errc::io_error);
+            return {};
+        }
+    }
+    if (hasCur) return cur;
+    if (hasPrev) return prev;
+    if (nextIsReady) return next;
+    return hasOlder ? older : std::filesystem::path {};
+}
+
+// Reconcile interrupted rotations before either restore or the next save, and
+// put the generation generationFor names in cur/. Its errors are generationFor's,
+// or that the folder could not be arranged.
 inline bool recoverGeneration (const std::filesystem::path& stateDir,
                                std::string_view serializedState,
                                std::error_code& ec)
@@ -824,6 +1120,8 @@ inline bool recoverGeneration (const std::filesystem::path& stateDir,
     ec.clear();
     if (stateDir.empty()) return true;
     std::filesystem::create_directories (stateDir, ec);
+    if (ec) return false;
+    const auto chosen = generationFor (stateDir, serializedState, ec);
     if (ec) return false;
 
     const auto cur = stateDir / "cur";
@@ -838,64 +1136,11 @@ inline bool recoverGeneration (const std::filesystem::path& stateDir,
     if (ec) return false;
     const bool hasOlder = std::filesystem::exists (older, ec);
     if (ec) return false;
-    const bool hasNext = std::filesystem::exists (next, ec);
-    if (ec) return false;
-    const bool nextIsReady = hasNext && generationIsReady (next);
 
-    enum class Choice { None, Cur, Prev, Next, Other };
-    Choice choice = Choice::None;
-    auto other = older;
     // Counts the generations this reconcile deletes, which is the only way it
     // can leave a shared-store entry without a referring symlink.
     std::uintmax_t dropped = 0;
-    if (! serializedState.empty())
-    {
-        if (hasCur && generationMatches (cur, serializedState)) choice = Choice::Cur;
-        else if (hasPrev && generationMatches (prev, serializedState)) choice = Choice::Prev;
-        else if (nextIsReady && generationMatches (next, serializedState)) choice = Choice::Next;
-        else
-        {
-            const auto generations = generationsIn (stateDir, ec);
-            if (ec) return false;
-            const auto match = std::find_if (generations.begin(), generations.end(), [&] (const auto& generation)
-            {
-                return generation != next && generationMatches (generation, serializedState);
-            });
-            if (match != generations.end())
-            {
-                choice = Choice::Other;
-                other = *match;
-            }
-            // A pre-generation, blob-only session has no directories and remains
-            // compatible with the string parser. Once generations exist, however,
-            // resolving a non-matching blob against arbitrary cur/ files can hand
-            // a restored plugin the wrong sample bank. Refuse that ambiguous
-            // restore, and say when the one asked for may be there, unreadable.
-            else if (nextIsReady || hasOlder
-                     || std::any_of (generations.begin(), generations.end(), [&] (const auto& generation)
-                        {
-                            return generation != next && generationUsesManagedFormat (generation);
-                        }))
-            {
-                const bool allRead = std::all_of (generations.begin(), generations.end(), [] (const auto& generation)
-                {
-                    std::vector<std::uint8_t> state;
-                    return readStateFile (generation / kStateFileName, state) != StateFileRead::failed;
-                });
-                ec = std::make_error_code (allRead ? std::errc::state_not_recoverable : std::errc::io_error);
-                return false;
-            }
-        }
-    }
-    if (choice == Choice::None)
-    {
-        if (hasCur) choice = Choice::Cur;
-        else if (hasPrev) choice = Choice::Prev;
-        else if (nextIsReady) choice = Choice::Next;
-        else if (hasOlder) choice = Choice::Other;
-    }
-
-    if (choice == Choice::Prev)
+    if (chosen == prev)
     {
         dropped += retireGeneration (stateDir, rejected, ec);
         if (ec) return false;
@@ -927,43 +1172,103 @@ inline bool recoverGeneration (const std::filesystem::path& stateDir,
             if (ec) return false;
         }
     }
-    else if (choice == Choice::Next)
+    else if (chosen == next)
     {
         if (! publishReadyNext (stateDir, ec)) return false;
     }
-    else if (choice == Choice::Other)
+    else if (chosen == cur)
     {
-        if (! makeRoomForGeneration (stateDir, ec)) return false;
-        std::filesystem::rename (other, cur, ec);
+        if (hasOlder && ! hasPrev)
+            std::filesystem::rename (older, prev, ec);
+        else if (hasOlder)
+            dropped += retireGeneration (stateDir, older, ec);
         if (ec) return false;
     }
-    else if (choice == Choice::Cur && hasOlder)
+    else if (! chosen.empty())
     {
-        if (! hasPrev)
-        {
-            std::filesystem::rename (older, prev, ec);
-            if (ec) return false;
-        }
-        else
-        {
-            dropped += retireGeneration (stateDir, older, ec);
-            if (ec) return false;
-        }
+        if (! makeRoomForGeneration (stateDir, ec)) return false;
+        std::filesystem::rename (chosen, cur, ec);
+        if (ec) return false;
     }
 
     // Any staging generation not selected above was never committed by the
     // persisted session. It must not later overwrite the matching cur/.
     std::error_code ignored;
-    if (choice != Choice::Next)
+    if (chosen != next)
         dropped += std::filesystem::remove_all (next, ignored);
     dropped += retireGeneration (stateDir, rejected, ignored);
     std::filesystem::remove (cur / kReadyMarkerName, ignored);
     // Settling on the generation already in cur/ without deleting another one
     // removes no referrer, which is the case the per-save call hits. Anything
     // that discarded or promoted a generation gets the sweep.
-    if (dropped > 0 || choice != Choice::Cur)
+    if (dropped > 0 || chosen != cur)
         pruneUnreferencedSharedFiles (stateDir);
     return true;
+}
+
+// Copies a generation with the files it shares with others. One of the user's own
+// stays a link to where it is, or was. One that the slots have lost is left out.
+inline bool copyGeneration (const std::filesystem::path& generation, const std::filesystem::path& target,
+                            std::error_code& ec)
+{
+    ec.clear();
+    std::filesystem::create_directories (target, ec);
+    if (ec) return false;
+    // The slots the generation was found in, and the ones it is in by a link: another
+    // session's save can be in this one's slot that way.
+    const auto found = slotsFolder (generation.parent_path());
+    const auto actual = slotsFolder (normalizeStateDirectory (generation).parent_path());
+    const auto isStored = [&] (const std::filesystem::path& file)
+    { return isWithin (found, file) || isWithin (actual, file); };
+    std::filesystem::recursive_directory_iterator it (generation, ec);
+    const std::filesystem::recursive_directory_iterator end;
+    while (! ec && it != end)
+    {
+        const auto copy = target / it->path().lexically_relative (generation);
+        const auto status = it->symlink_status (ec);
+        if (ec) break;
+        if (std::filesystem::is_symlink (status))
+        {
+            const auto file = linkedFile (it->path());
+            // One in a store that is such a link is in the other session's folder, but
+            // the way to it shows that it is a store's, not the user's own.
+            const auto way = linkTargets (it->path());
+            std::error_code unknown;
+            if (! isStored (file) && (way.empty() || ! isStored (way.back())))
+                std::filesystem::create_symlink (file, copy, ec);
+            else if (std::filesystem::exists (file, unknown))
+                std::filesystem::copy (file, copy, std::filesystem::copy_options::recursive, ec);
+        }
+        else if (std::filesystem::is_directory (status))
+            std::filesystem::create_directory (copy, ec);
+        else
+            std::filesystem::copy_file (it->path(), copy, ec);
+        if (! ec) it.increment (ec);
+    }
+    return ! ec;
+}
+
+// Puts a copy of the generation a state was saved with in <copyDir>/cur and
+// changes nothing in stateDir, which another session holds. Without one there is
+// no cur/, and ec is generationFor's. That session can be saving, which renames and
+// removes generations, so the copy counts once its generation is still in place
+// behind it.
+inline bool borrowGeneration (const std::filesystem::path& stateDir, std::string_view serializedState,
+                              const std::filesystem::path& copyDir, std::error_code& ec)
+{
+    const auto cur = copyDir / "cur";
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+        const auto generation = generationFor (stateDir, serializedState, ec);
+        if (ec || generation.empty()) return ! ec;
+        const bool copied = copyGeneration (generation, cur, ec);
+        std::error_code changed;
+        if (copied && generationFor (stateDir, serializedState, changed) == generation) return true;
+        std::error_code ignored;
+        std::filesystem::remove_all (cur, ignored);
+    }
+    if (! ec) ec = std::make_error_code (std::errc::io_error);
+    return false;
 }
 
 // Build a save in <dir>/next while <dir>/cur remains untouched. A restored
@@ -1087,24 +1392,23 @@ inline std::string toAbsolute (const std::filesystem::path& stateDir,
     return resolved.u8string();
 }
 
-// What to call a file of a restored state when it is not there: the user's own
-// file, found through the links the session holds to it, or the name of one the
-// session had itself. Empty when the file is there.
-inline std::string missingFileName (const std::filesystem::path& stateDir,
-                                    const std::filesystem::path& file)
+// The user's own file goes by its full path. A session file keeps its path
+// within the generation, so a render can tell two banks' sample.wav apart
+// even after Save As. A plug-in may itself use subfolders called cur.
+template <typename IsState>
+std::string missingFileName (const std::filesystem::path& file, IsState&& isState)
 {
     std::error_code ec;
     if (std::filesystem::status (file, ec).type() != std::filesystem::file_type::not_found)
         return {};
 
-    auto target = file;
-    for (int hop = 0; hop < 8; ++hop)
-    {
-        const auto link = std::filesystem::read_symlink (target, ec);
-        if (ec) break;
-        target = (link.is_absolute() ? link : target.parent_path() / link).lexically_normal();
-    }
-    return (isWithin (stateDir, target) ? file.filename() : target).u8string();
+    const auto target = linkedFile (file);
+    if (! isState (target)) return target.u8string();
+    auto name = target;
+    for (auto parent = file.parent_path(); parent.has_relative_path() && isState (parent); parent = parent.parent_path())
+        if (parent.filename() == "cur")
+            name = file.lexically_relative (parent);
+    return name.generic_u8string();
 }
 
 // Create the leading directories of a cur/-relative request without ever

@@ -29,6 +29,15 @@ TEST_CASE ("The alert for a session that won't open names the file, the reason a
               "The session's MIDI is also kept as Standard MIDI Files in:\n\n    /music/Song/midi");
     CHECK (std::string (openalert::backupButton (report)) == "Open Newest Backup");
 
+    SECTION ("an offer that cannot replace the session.json there yet says so")
+    {
+        report.savesAtOnce = report.keepsFile = false;
+        const auto text = openalert::wontOpenMessage (report);
+        CHECK (text.find ("\n\nOpening one does not save it yet, because no copy of the session.json it would "
+                          "replace can be kept.\n\n") != std::string::npos);
+        CHECK (text.find ("at once") == std::string::npos);
+    }
+
     SECTION ("a backup that would not open offers the next older one")
     {
         report.file = "/music/Song/backups/20261108-142500Z_session.json";
@@ -113,6 +122,16 @@ TEST_CASE ("The alert for a session from a newer Dusk Studio names both formats"
            == "This session was saved by a newer version of Dusk Studio:\n\n    /music/Song/session.json\n\n"
               "It is in session format 12, and this version reads formats up to 11. "
               "Upgrade Dusk Studio to open it. Nothing was changed.");
+}
+
+TEST_CASE ("The alert for an opened autosave or backup that could not be saved says what to do", "[session][alerts]")
+{
+    CHECK (openalert::notSavedYetMessage ("/music/Song/backups")
+           == "The autosave or backup you opened is not saved as session.json yet. A copy of the session.json it would "
+              "replace has to be kept first, and none could be made in:\n\n    /music/Song/backups\n\n"
+              "Check that you can read session.json, that the disk has space, that you can write in that folder and "
+              "that it is not a link to another session's, then save again. Or use Save As to keep this version in "
+              "another folder.");
 }
 
 TEST_CASE ("A time in an alert reads as the local date and minute", "[session][alerts]")

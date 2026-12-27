@@ -218,6 +218,17 @@ LV2_State_Status restore (LV2_Handle instance, LV2_State_Retrieve_Function retri
     std::string payload ((std::istreambuf_iterator<char> (input)),
                          std::istreambuf_iterator<char>());
     self.restoredReadable = input.is_open() && payload == kPayload;
+    if (payload == "dusk-lv2-two-banks")
+    {
+        // Either bank can sound on its own. Restore asks for both each time.
+        for (const auto* name : { "A/sample.wav", "B/sample.wav" })
+        {
+            char* sample = mapPath->absolute_path (mapPath->handle, name);
+            if (sample == nullptr) return LV2_STATE_ERR_UNKNOWN;
+            if (std::ifstream (sample, std::ios::binary).is_open()) self.restoredReadable = true;
+            freePath->free_path (freePath->handle, sample);
+        }
+    }
     if (! self.restoredReadable) return LV2_STATE_ERR_UNKNOWN;
 
     char* restorePath = makePath->path (makePath->handle, "restore/payload.txt");

@@ -56,6 +56,7 @@ public:
     bool isActive() const noexcept override;
 
     void processBlock (const hosting::PortBuffers& io) noexcept override;
+    bool lastBlockFailed() const noexcept override;
 
     bool saveState (std::vector<uint8_t>& out) const override;
     bool loadState (const std::vector<uint8_t>& in) override;
@@ -65,9 +66,9 @@ public:
     // processor-reported change to a writable parameter, and a restore.
     std::uint64_t stateRevision() const noexcept override;
 
-    // Hands the queued parameter changes to the processor in a zero-sample
-    // process call. An inactive instance is activated for that call alone; one
-    // never set up keeps them queued and returns false.
+    // Hands the queued parameter changes to the processor in zero-sample process
+    // calls. An inactive instance is activated for them alone; one never set up
+    // keeps them queued and returns false.
     bool flushPendingWrites() override;
 
     // Parameters (message thread). Enumerated once at create().
@@ -79,13 +80,21 @@ public:
     bool getParamValue (uint32_t id, double& out) const;
     bool paramValueToText (uint32_t id, double value, std::string& out) const;
 
-    // Queue a normalized parameter change. SINGLE PRODUCER: message thread only.
+    // Queue a normalized parameter change. Message thread.
     // Reaches the processor via IParameterChanges on the next audio block, and the
     // controller immediately so an open editor tracks the move. Editor-originated
-    // edits (IComponentHandler::performEdit) feed the same ring - without that a
+    // edits (IComponentHandler::performEdit) join the same queue - without that a
     // spec-compliant plugin's knob moves never reach its processor. A read-only
     // parameter is left alone.
     void setParamValue (uint32_t id, double value) noexcept;
+
+    // Message thread, from the engine's drain timer. An insert that runs no blocks
+    // takes no changes in, so more can be queued than its next block takes: the rest
+    // follows from here. So do the values of a preset the plug-in announced from a
+    // thread of its own, behind those queued before it. The other way, the edit
+    // controller hears here what the processor reported, meters included, and what a
+    // mapped MIDI controller gave it.
+    void moveWaitingChanges();
 
     // The editor asked to resize through IPlugFrame (message thread). The active
     // Vst3Editor installs a handler returning whether the host honoured it.
@@ -100,9 +109,9 @@ public:
     // touched. Message thread.
     int lastTouchedParamIndex() const noexcept;
 
-    // True once after the plugin signalled kLatencyChanged (restartComponent).
-    // The caller reactivates the instance under the engine gate and recomputes
-    // PDC - VST3 only re-reads latency across a setActive cycle.
+    // True once after the plugin signalled kLatencyChanged or kReloadComponent
+    // (restartComponent). The caller reactivates the instance under the engine gate
+    // and recomputes PDC - VST3 only re-reads latency across a setActive cycle.
     bool consumeLatencyChanged() noexcept;
 
     // kIoChanged blocks processBlock until the engine has fenced the audio

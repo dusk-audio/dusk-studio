@@ -19,6 +19,7 @@
 #if ! defined (_WIN32)
  #include <csignal>
  #include <sys/types.h>
+ #include <sys/wait.h>
 #endif
 
 using namespace duskstudio;
@@ -482,7 +483,7 @@ TEST_CASE ("PluginSlot does not capture state while an audio block is still runn
     // for the block never overlaps it.
     std::thread audioThread ([&]
     {
-        const juce::SpinLock::ScopedLockType processGuard (slot.getProcessLock());
+        const std::lock_guard<dusk::SpinLock> processGuard (slot.getProcessLock());
         blockInFlight.store (true, std::memory_order_release);
         const auto parkDeadline = std::chrono::steady_clock::now() + 10s;
         while (slot.getInstance() != nullptr && std::chrono::steady_clock::now() < parkDeadline)
@@ -502,6 +503,40 @@ TEST_CASE ("PluginSlot does not capture state while an audio block is still runn
     CHECK (error.empty());
     CHECK (probe->processCalls == 1);
     CHECK_FALSE (probe->overlapped.load());
+}
+
+// The message thread holds a slot's plug-in while it reads its state or sets it up.
+// A live block passes dry meanwhile, which in a file would be a hole in the effect.
+TEST_CASE ("PluginSlot waits in an offline render for the message thread to let go", "[plugin][lifecycle][ipc]")
+{
+    using namespace std::chrono_literals;
+    PluginManager manager;
+    PluginSlot slot;
+    slot.setManager (manager);
+    slot.prepareToPlay (48000.0, 64);
+    REQUIRE (slot.installInProcessInstanceForTest (std::make_unique<LifecyclePluginInstance>()));
+
+    const auto playsWhileHeld = [&] (bool offline)
+    {
+        slot.setOfflineRender (offline, nullptr);
+        std::atomic<bool> holding { false };
+        std::thread messageThread ([&]
+        {
+            const std::lock_guard<dusk::SpinLock> held (slot.getProcessLock());
+            holding.store (true, std::memory_order_release);
+            std::this_thread::sleep_for (50ms);
+        });
+        while (! holding.load (std::memory_order_acquire)) std::this_thread::yield();
+        float left[64] {}, right[64] {};
+        juce::MidiBuffer midi;
+        const bool played = slot.processStereoBlock (left, right, 64, midi).has_value();
+        messageThread.join();
+        return played;
+    };
+    CHECK_FALSE (playsWhileHeld (false));
+    CHECK (slot.lastBlockFailed());
+    CHECK (playsWhileHeld (true));
+    CHECK_FALSE (slot.lastBlockFailed());
 }
 
 TEST_CASE ("PluginSlot republishes an in-process instance after release and prepare")
@@ -998,6 +1033,70 @@ TEST_CASE ("PluginSlot reports no latency for a crashed sandbox child before or 
     CHECK_FALSE (slot.isRemote());
     CHECK (slot.getLatencySamples() == 0);
 }
+
+// A child held up for a while misses a live block's deadline and is bypassed.
+// An offline render has nowhere to be, so it waits for the block instead, but
+// once it is cancelled no longer than a moment for a child that hangs.
+TEST_CASE ("PluginSlot waits for a late sandbox child in an offline render", "[plugin][ipc]")
+{
+    using namespace std::chrono_literals;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+
+    PluginManager manager;
+    useSandboxStub (manager, "--ipc-load-audio-stub");
+
+    PluginSlot slot;
+    slot.setManager (manager);
+    slot.prepareToPlay (48000.0, 64);
+
+    bool completed = false;
+    bool succeeded = false;
+    slot.loadFromDescriptorAsync (sandboxTestDescriptor(),
+                                  [&] (bool ok, juce::String)
+    {
+        completed = true;
+        succeeded = ok;
+    });
+    pumpUntil ([&] { return completed; }, std::chrono::seconds (15));
+    REQUIRE (succeeded);
+    REQUIRE (slot.isRemote());
+
+    const auto child = (pid_t) slot.getRemoteChildPid();
+    const auto playsHeldUpBlock = [&] (std::function<void()> meanwhile)
+    {
+        // The signal is on its way when kill returns, and until it lands the child
+        // can still play the block.
+        siginfo_t info {};
+        const bool stopped = ::kill (child, SIGSTOP) == 0
+            && ::waitid (P_PID, (id_t) child, &info, WSTOPPED | WNOWAIT) == 0;
+        std::thread other (std::move (meanwhile));
+        float left[64] {}, right[64] {};
+        juce::MidiBuffer midi;
+        const bool played = slot.processStereoBlock (left, right, 64, midi).has_value();
+        other.join();
+        ::kill (child, SIGCONT);
+        CHECK (stopped);
+        return played;
+    };
+    const auto resume = [child] { std::this_thread::sleep_for (300ms); ::kill (child, SIGCONT); };
+
+    std::atomic<bool> cancelled { false };
+    slot.setOfflineRender (true, &cancelled);
+    CHECK (playsHeldUpBlock (resume));
+    CHECK (slot.plays());
+    SECTION ("which a live block does not")
+    {
+        slot.setOfflineRender (false, nullptr);
+        CHECK_FALSE (playsHeldUpBlock (resume));
+    }
+    SECTION ("until the render is cancelled")
+    {
+        const auto asked = std::chrono::steady_clock::now();
+        CHECK_FALSE (playsHeldUpBlock ([&] { cancelled.store (true); }));
+        CHECK (std::chrono::steady_clock::now() - asked < 6s);
+    }
+    CHECK_FALSE (slot.plays());
+}
 #endif
 
 // With no child binary where the loader looks, the sandbox is simply not
@@ -1169,7 +1268,7 @@ TEST_CASE ("PluginSlot rotates the remote ring under the process lock", "[plugin
 
     std::thread audioThread ([&]
     {
-        const juce::SpinLock::ScopedLockType processGuard (slot.getProcessLock());
+        const std::lock_guard<dusk::SpinLock> processGuard (slot.getProcessLock());
         holdingLock.store (true, std::memory_order_release);
         std::this_thread::sleep_for (150ms);
         holdComplete.store (true, std::memory_order_release);

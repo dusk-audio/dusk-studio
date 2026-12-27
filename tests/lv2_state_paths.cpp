@@ -14,6 +14,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace duskstudio::lv2::statepaths;
@@ -760,23 +761,44 @@ TEST_CASE ("LV2 missing files are named the way the user knows them",
            "[lv2][state][regression][issue-1102]")
 {
     TempDirectory temp ("dusk-lv2-state-generation-");
-    const auto dir = temp.path() / "track01";
+    const auto root = stdfs::canonical (temp.path());
+    const auto dir = root / "track01";
+    const auto before = root / "the session before Save As" / "track01";
+    const auto missingName = [&] (const stdfs::path& file)
+    {
+        return missingFileName (file, [&] (const auto& named) { return isWithin (dir, named) || isWithin (before, named); });
+    };
     writeText (dir / "cur" / "present.wav", "present");
-    CHECK (missingFileName (dir, dir / "cur" / "present.wav").empty());
-    CHECK (missingFileName (dir, dir / "cur" / "takes" / "loop.wav") == "loop.wav");
+    CHECK (missingName (dir / "cur" / "present.wav").empty());
+    CHECK (missingName (dir / "cur" / "takes" / "loop.wav") == "takes/loop.wav");
+    CHECK (missingName (before / "cur" / "takes" / "loop.wav") == "takes/loop.wav");
+    CHECK (missingName (dir / "cur" / "loops" / "loop.wav") == "loops/loop.wav");
+    CHECK (missingName (dir / "cur" / "takes" / "cur" / "loop.wav") == "takes/cur/loop.wav");
+    CHECK (missingName (dir / "copy" / "A" / "loop.wav") != missingName (dir / "copy" / "B" / "loop.wav"));
 
-    const auto external = temp.path() / "samples" / "hall.wav";
-    CHECK (stdfs::path (missingFileName (dir, external)) == external);
+    const auto external = root / "samples" / "hall.wav";
+    CHECK (stdfs::path (missingName (external)) == external);
 
    #if defined(__linux__) || defined(__APPLE__)
     stdfs::create_directories (dir / "link");
     stdfs::create_symlink (external, dir / "link" / "hall.wav");
     stdfs::create_symlink ("../link/hall.wav", dir / "cur" / "hall.wav");
     stdfs::create_symlink ("../copy/kick.wav", dir / "cur" / "kick.wav");
-    CHECK (missingFileName (dir, dir / "cur" / "hall.wav") == external.u8string());
-    CHECK (missingFileName (dir, dir / "cur" / "kick.wav") == "kick.wav");
+    CHECK (missingName (dir / "cur" / "hall.wav") == external.u8string());
+    CHECK (missingName (dir / "cur" / "kick.wav") == "kick.wav");
     writeText (external, "back");
-    CHECK (missingFileName (dir, dir / "cur" / "hall.wav").empty());
+    CHECK (missingName (dir / "cur" / "hall.wav").empty());
+
+    // A drive that is not there leaves the links to it, and one can be followed by "..".
+    const auto drive = root / "drive";
+    stdfs::create_directory_symlink (drive / "kits" / "snares", root / "snares");
+    stdfs::create_symlink (root / "snares" / ".." / "kicks" / "low.wav", dir / "cur" / "low.wav");
+    stdfs::create_symlink (root / "snares" / "rim.wav", dir / "cur" / "rim.wav");
+    CHECK (missingName (dir / "cur" / "low.wav") == (drive / "kits" / "kicks" / "low.wav").u8string());
+    CHECK (missingName (dir / "cur" / "rim.wav") == (root / "snares" / "rim.wav").u8string());
+    stdfs::create_directory_symlink (drive / "kits", root / "my kits");
+    stdfs::create_symlink (root / "my kits" / "snares" / ".." / "tom.wav", dir / "cur" / "tom.wav");
+    CHECK (missingName (dir / "cur" / "tom.wav") == (root / "my kits" / "tom.wav").u8string());
    #endif
 }
 
@@ -804,6 +826,215 @@ TEST_CASE ("LV2 save keeps the link to a missing file and leaves another file's 
     keepLinksToMissingFiles (dir / "cur", dir / "next");
     CHECK (stdfs::read_symlink (dir / "next" / "hall.wav") == "../link/hall.wav");
     CHECK (stdfs::read_symlink (dir / "next" / "bank.wav") == "../link/bank.wav.2");
+}
+
+namespace
+{
+// Every entry below a folder, a link with its target and a file with its text.
+std::vector<std::string> contentsOf (const stdfs::path& folder)
+{
+    std::vector<std::string> contents;
+    for (const auto& entry : stdfs::recursive_directory_iterator (folder))
+    {
+        auto line = entry.path().lexically_relative (folder).generic_u8string();
+        if (entry.is_symlink()) line += " -> " + stdfs::read_symlink (entry.path()).u8string();
+        else if (! entry.is_directory()) line += " = " + readText (entry.path());
+        contents.push_back (std::move (line));
+    }
+    std::sort (contents.begin(), contents.end());
+    return contents;
+}
+} // namespace
+
+TEST_CASE ("LV2 state in another session's folder is copied and nothing there changes",
+           "[lv2][state][regression]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto root = normalizeStateDirectory (temp.path());
+    const auto slot = root / "other" / "state" / "lv2" / "track01";
+    const auto samples = root / "samples";
+    const auto copy = root / "copy";
+    for (const auto* save : { "save 1", "save 2", "save 3" }) saveGeneration (slot, save, save);
+    writeText (slot / "next" / "loop.wav", "being saved");
+
+    const auto oldest = slot / "kept-1";
+    writeText (slot / "copy" / "bank.wav", "shared");
+    writeText (slot.parent_path() / "track02" / "copy" / "voice.wav", "of track 2");
+    writeText (samples / "hall.wav", "the user's");
+    stdfs::create_directories (slot / "link");
+    for (const char* name : { "hall.wav", "unplugged.wav" })
+    {
+        stdfs::create_symlink (samples / name, slot / "link" / name);
+        stdfs::create_symlink (stdfs::path ("../link") / name, oldest / name);
+    }
+    stdfs::create_symlink ("../copy/bank.wav", oldest / "bank.wav");
+    stdfs::create_symlink ("../copy/lost.wav", oldest / "lost.wav");
+    stdfs::create_directories (oldest / "takes");
+    stdfs::create_symlink ("../../../track02/copy/voice.wav", oldest / "takes" / "voice.wav");
+    const auto before = contentsOf (root / "other");
+
+    std::error_code ec;
+    const auto requireCopied = [&] (const stdfs::path& from)
+    {
+        REQUIRE (borrowGeneration (from, "save 1", copy, ec));
+        const auto cur = copy / "cur";
+        CHECK (readText (cur / kStateFileName) == "save 1");
+        CHECK (readText (cur / "loop.wav") == "save 1");
+        CHECK (readText (cur / "bank.wav") == "shared");
+        CHECK (readText (cur / "takes" / "voice.wav") == "of track 2");
+        CHECK_FALSE (stdfs::is_symlink (cur / "bank.wav"));
+        CHECK_FALSE (stdfs::is_symlink (cur / "takes" / "voice.wav"));
+        CHECK (stdfs::read_symlink (cur / "hall.wav") == samples / "hall.wav");
+        CHECK (stdfs::read_symlink (cur / "unplugged.wav") == samples / "unplugged.wav");
+        CHECK_FALSE (stdfs::is_symlink (cur / "lost.wav"));
+        const auto isState = [&copy] (const auto& file) { return isWithin (copy, file); };
+        CHECK (missingFileName (cur / "lost.wav", isState) == "lost.wav");
+        CHECK (missingFileName (cur / "unplugged.wav", isState) == (samples / "unplugged.wav").u8string());
+    };
+    const auto own = root / "session" / "state" / "lv2" / "track01";
+    SECTION ("an older save, with the files it shares")
+    {
+        requireCopied (slot);
+    }
+    SECTION ("that save, as a link in the session's own folder")
+    {
+        stdfs::create_directories (own);
+        stdfs::create_directory_symlink (oldest, own / "cur");
+        requireCopied (own);
+    }
+    SECTION ("a save in the session's own folder, with links to the stores")
+    {
+        stdfs::create_directories (own);
+        stdfs::copy (oldest, own / "cur", stdfs::copy_options::recursive | stdfs::copy_options::copy_symlinks);
+        for (const char* store : { "copy", "link" })
+            stdfs::create_directory_symlink (slot / store, own / store);
+        stdfs::create_directory_symlink (slot.parent_path() / "track02", own.parent_path() / "track02");
+        requireCopied (own);
+    }
+    SECTION ("a save moved out of its slot, with a link to it there and one back to the store")
+    {
+        const auto moved = root / "archive" / "save";
+        writeText (moved / kStateFileName, "save 1");
+        writeText (own / "copy" / "bank.wav", "shared");
+        stdfs::create_symlink (own / "copy" / "bank.wav", moved / "bank.wav");
+        stdfs::create_directory_symlink (moved, own / "cur");
+        REQUIRE (borrowGeneration (own, "save 1", copy, ec));
+        const auto bank = copy / "cur" / "bank.wav";
+        CHECK_FALSE (stdfs::is_symlink (bank));
+        CHECK (readText (bank) == "shared");
+    }
+    SECTION ("a state none of its saves has")
+    {
+        CHECK_FALSE (borrowGeneration (slot, "save 9", copy, ec));
+        CHECK (ec == std::errc::state_not_recoverable);
+        CHECK_FALSE (stdfs::exists (copy / "cur"));
+    }
+    SECTION ("a slot it has no folder for")
+    {
+        CHECK (borrowGeneration (slot.parent_path() / "track09", "save 1", copy, ec));
+        CHECK_FALSE (stdfs::exists (copy / "cur"));
+    }
+    CHECK (contentsOf (root / "other") == before);
+
+    const auto legacy = root / "legacy";
+    writeText (legacy / "cur" / "voice.wav", "from before generations");
+    CHECK (borrowGeneration (legacy, "a legacy state", root / "legacy copy", ec));
+    CHECK (readText (root / "legacy copy" / "cur" / "voice.wav") == "from before generations");
+}
+
+// next/ holds the links lilv makes for a file outside the slot's folder.
+TEST_CASE ("LV2 save copies the files that are in another state folder", "[lv2][state][regression]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto root = normalizeStateDirectory (temp.path());
+    const auto before = root / "before" / "state" / "lv2" / "track01";
+    const auto slots = root / "session" / "state" / "lv2";
+    const auto slot = slots / "track02";
+    for (const char* folder : { "cur", "next", "copy", "link" }) stdfs::create_directories (slot / folder);
+    const auto linkFrom = [&slot] (const char* generation, const stdfs::path& file)
+    {
+        const auto name = file.filename();
+        stdfs::remove (slot / "link" / name);
+        stdfs::create_symlink (file, slot / "link" / name);
+        stdfs::create_symlink (stdfs::path ("../link") / name, slot / generation / name);
+    };
+    const auto next = slot / "next" / "ir.wav";
+    std::error_code ec;
+    const auto save = [&]
+    {
+        return copyFilesOfOtherFolders (slot, [&] (const stdfs::path& file)
+        {
+            return isWithin (before.parent_path(), file) || isWithin (slots, file);
+        }, ec);
+    };
+
+    SECTION ("one copy, however many saves")
+    {
+        writeText (before / "copy" / "ir.wav", "impulse");
+        for (int count = 0; count < 3; ++count)
+        {
+            stdfs::remove (next);
+            linkFrom ("next", before / "copy" / "ir.wav");
+            REQUIRE (save());
+            CHECK (stdfs::read_symlink (next) == "../copy/ir.wav");
+            CHECK (readText (next) == "impulse");
+        }
+        CHECK (contentsOf (slot / "copy") == std::vector<std::string> { "ir.wav = impulse" });
+    }
+    SECTION ("a second file of the name keeps its extension")
+    {
+        writeText (before / "copy" / "ir.wav", "impulse");
+        writeText (slot / "copy" / "ir.wav", "another");
+        linkFrom ("next", before / "copy" / "ir.wav");
+        REQUIRE (save());
+        CHECK (stdfs::read_symlink (next) == "../copy/ir-2.wav");
+        CHECK (readText (next) == "impulse");
+        CHECK (readText (slot / "copy" / "ir.wav") == "another");
+    }
+    SECTION ("gone since the last save, which has it")
+    {
+        writeText (slot / "copy" / "ir.wav", "impulse");
+        stdfs::create_symlink ("../copy/ir.wav", slot / "cur" / "ir.wav");
+        linkFrom ("next", before / "cur" / "ir.wav");
+        REQUIRE (save());
+        CHECK (stdfs::read_symlink (next) == "../copy/ir.wav");
+    }
+    SECTION ("gone because the slot it is in has just saved without it")
+    {
+        const auto original = slots / "track01";
+        writeText (original / "copy" / "ir.wav", "impulse");
+        writeText (root / "samples" / "hall.wav", "the user's");
+        stdfs::create_directories (original / "prev");
+        stdfs::create_symlink ("../copy/ir.wav", original / "prev" / "ir.wav");
+        stdfs::create_symlink (root / "samples" / "hall.wav", original / "prev" / "hall.wav");
+        linkFrom ("next", original / "cur" / "ir.wav");
+        linkFrom ("next", original / "cur" / "hall.wav");
+        REQUIRE (save());
+        CHECK (stdfs::read_symlink (next) == "../copy/ir.wav");
+        CHECK (readText (next) == "impulse");
+        CHECK (stdfs::read_symlink (slot / "next" / "hall.wav") == root / "samples" / "hall.wav");
+    }
+    SECTION ("the user's own file, or one gone everywhere, stays as it was linked")
+    {
+        writeText (root / "samples" / "ir.wav", "the user's");
+        linkFrom ("next", root / "samples" / "ir.wav");
+        linkFrom ("next", root / "unplugged" / "kick.wav");
+        linkFrom ("next", before / "cur" / "lost.wav");
+        linkFrom ("next", before / "copy" / "pruned.wav");
+        REQUIRE (save());
+        for (const char* name : { "ir.wav", "kick.wav", "lost.wav", "pruned.wav" })
+            CHECK (stdfs::read_symlink (slot / "next" / name) == stdfs::path ("../link") / name);
+        CHECK (stdfs::is_empty (slot / "copy"));
+    }
+    SECTION ("the user's own file, missing, that the link finds through that folder")
+    {
+        const auto hall = root / "unplugged" / "hall.wav";
+        stdfs::create_directories (before / "cur");
+        stdfs::create_symlink (hall, before / "cur" / "hall.wav");
+        linkFrom ("next", before / "cur" / "hall.wav");
+        REQUIRE (save());
+        CHECK (stdfs::read_symlink (slot / "next" / "hall.wav") == hall);
+    }
 }
 #endif
 

@@ -76,6 +76,9 @@ public:
         { return instance != nullptr && instance->getParamValue (id, out); }
     void setParamValue (uint32_t id, double value)
         { if (instance != nullptr) instance->setParamValue (id, value); }
+    // Message thread (engine drain timer); see Vst3Instance.
+    void moveWaitingChanges()
+        { if (instance != nullptr) instance->moveWaitingChanges(); }
 
     // MIDI Learn: the editor knob the user moved last (-1 = none).
     int lastTouchedParamIndex() const noexcept

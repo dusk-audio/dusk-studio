@@ -8,9 +8,16 @@
 #include "engine/lv2/Lv2StatePaths.h"
 #include "engine/lv2/Lv2UiParameterSync.h"
 
+#include <lv2/atom/forge.h>
+#include <lv2/core/lv2.h>
+#include <lv2/patch/patch.h>
+#include <lv2/urid/urid.h>
+
 #include <filesystem>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -18,6 +25,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 namespace
 {
@@ -106,6 +115,27 @@ std::vector<uint8_t> saveWithGain (duskstudio::lv2::Lv2Instance& instance, doubl
     std::vector<uint8_t> blob;
     REQUIRE (instance.saveState (blob));
     return blob;
+}
+
+// What a plug-in's own editor sends for a file the user picks in it.
+void pickInEditor (duskstudio::lv2::Lv2Instance& instance, const fs::path& file)
+{
+    auto* map = static_cast<LV2_URID_Map*> (static_cast<const LV2_Feature*> (instance.uridMapFeature())->data);
+    const auto urid = [map] (const char* uri) { return map->map (map->handle, uri); };
+    alignas (8) std::array<std::uint8_t, 4096> message {};
+    LV2_Atom_Forge forge;
+    lv2_atom_forge_init (&forge, map);
+    lv2_atom_forge_set_buffer (&forge, message.data(), message.size());
+    LV2_Atom_Forge_Frame frame;
+    lv2_atom_forge_object (&forge, &frame, 0, urid (LV2_PATCH__Set));
+    lv2_atom_forge_key (&forge, urid (LV2_PATCH__property));
+    lv2_atom_forge_urid (&forge, urid ("urn:duskstudio:test:file"));
+    lv2_atom_forge_key (&forge, urid (LV2_PATCH__value));
+    const auto name = file.u8string();
+    REQUIRE (lv2_atom_forge_path (&forge, name.c_str(), (std::uint32_t) name.size()) != 0);
+    lv2_atom_forge_pop (&forge, &frame);
+    const auto* atom = reinterpret_cast<const LV2_Atom*> (message.data());
+    instance.forwardUiAtomEvent (atom, (std::uint32_t) sizeof (LV2_Atom) + atom->size);
 }
 
 void requireRestoredAudio (duskstudio::lv2::Lv2Instance& instance)
@@ -324,7 +354,7 @@ TEST_CASE ("LV2 state whose files are gone restores its settings and names the f
     duskstudio::lv2::Lv2Instance source;
     start (source, bundle, stateDir);
     const auto older = saveWithGain (source, 0.5);
-    const auto external = temp.path() / "samples" / "hall.wav";
+    const auto external = fs::canonical (temp.path()) / "samples" / "hall.wav";
     std::vector<std::string> expected { "payload.txt" };
 
     SECTION ("the whole state folder is gone")
@@ -383,7 +413,315 @@ TEST_CASE ("LV2 state whose files are gone restores its settings and names the f
         fs::create_directories (external.parent_path());
         std::ofstream (external, std::ios::binary) << kPayload;
         reopen ({});
+
+        // The plug-in reads it again when it is started again, for a render or
+        // another sample rate, and it can have gone by then.
+        duskstudio::lv2::Lv2Instance running;
+        start (running, bundle, stateDir);
+        REQUIRE (running.loadState (saved));
+        fs::remove (external);
+        REQUIRE (running.reactivate (44100.0, 64, error));
+        CHECK (running.missingStateFiles() == expected);
+        CHECK_THAT (paramValue (running, "Gain"), Catch::Matchers::WithinAbs (0.5, 1.0e-6));
+
+        std::ofstream (external, std::ios::binary) << kPayload;
+        REQUIRE (running.reactivate (48000.0, 64, error));
+        CHECK (running.missingStateFiles().empty());
+        requireRestoredAudio (running);
+
+        // One that was missing and has been put back can go again before that, which
+        // has to show as well.
+        for (const bool picked : { false, true })
+        {
+            INFO ((picked ? "picked in the editor" : "there when the session is saved"));
+            fs::remove (external);
+            duskstudio::lv2::Lv2Instance back;
+            start (back, bundle, stateDir);
+            REQUIRE (back.loadState (saved));
+            REQUIRE (back.missingStateFiles() == expected);
+            std::ofstream (external, std::ios::binary) << kPayload;
+            CHECK (back.missingStateFiles() == expected);
+            if (picked) pickInEditor (back, external);
+            else REQUIRE (back.saveState (saved));
+            CHECK (back.missingStateFiles().empty());
+        }
     }
+}
+
+// A render stops over a file that has gone since, which it tells by the name.
+TEST_CASE ("LV2 state file that is missing keeps its name wherever the session goes",
+           "[lv2][state][integration][regression]")
+{
+    TempDirectory temp ("dusk-lv2-file-state-integration-");
+    const auto slot = fs::path ("state") / "lv2" / "track01";
+    const auto original = temp.path() / "original";
+    const auto session = temp.path() / "session";
+    duskstudio::lv2::Lv2Bundle bundle;
+    std::string error;
+    REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+
+    std::vector<uint8_t> saved;
+    {
+        duskstudio::lv2::Lv2Instance source;
+        start (source, bundle, original / slot);
+        saved = saveWithGain (source, 0.25);
+    }
+    fs::remove (original / slot / "cur" / "payload.txt");
+    fs::create_directories (session);
+
+    auto opened = original;
+    SECTION ("in its own folder") {}
+    SECTION ("in another session's, reached by a link")
+    {
+        std::ofstream (original / "session.json") << "{}";
+        fs::create_directory_symlink (original / "state", session / "state");
+        opened = session;
+    }
+
+    const std::vector<std::string> missing { "payload.txt" };
+    duskstudio::lv2::Lv2Instance restored;
+    start (restored, bundle, opened / slot);
+    REQUIRE (restored.loadState (saved));
+    CHECK (restored.missingStateFiles() == missing);
+    REQUIRE (restored.reactivate (44100.0, 64, error));
+    CHECK (restored.missingStateFiles() == missing);
+
+    // What Save As does.
+    restored.setStateDirectory (temp.path() / "own" / slot);
+    REQUIRE (restored.saveState (saved));
+    REQUIRE (restored.reactivate (48000.0, 64, error));
+    CHECK (restored.missingStateFiles() == missing);
+}
+
+namespace
+{
+// Every entry below a folder by its path there, a link with its target and a file with its bytes.
+std::vector<std::string> contentsOf (const fs::path& folder)
+{
+    std::vector<std::string> contents;
+    for (const auto& entry : fs::recursive_directory_iterator (folder))
+    {
+        auto line = entry.path().lexically_relative (folder).generic_u8string();
+        if (entry.is_symlink()) line += " -> " + fs::read_symlink (entry.path()).u8string();
+        else if (! entry.is_directory()) line += " = " + readFile (entry.path());
+        contents.push_back (std::move (line));
+    }
+    std::sort (contents.begin(), contents.end());
+    return contents;
+}
+
+// The state a session saved, restored after everything else it could have been linked to is gone.
+void requireRestoresAlone (const duskstudio::lv2::Lv2Bundle& bundle, const fs::path& stateDir,
+                           const std::vector<uint8_t>& state, double gain)
+{
+    duskstudio::lv2::Lv2Instance reopened;
+    start (reopened, bundle, stateDir);
+    REQUIRE (reopened.loadState (state));
+    CHECK (reopened.missingStateFiles().empty());
+    CHECK_THAT (paramValue (reopened, "Gain"), Catch::Matchers::WithinAbs (gain, 1.0e-6));
+    requireRestoredAudio (reopened);
+}
+} // namespace
+
+TEST_CASE ("LV2 state in another session's folder restores without changing anything there",
+           "[lv2][state][integration][regression]")
+{
+    TempDirectory temp ("dusk-lv2-file-state-integration-");
+    const auto slot = fs::path ("state") / "lv2" / "track01";
+    const auto other = temp.path() / "other";
+    const auto session = temp.path() / "session";
+    duskstudio::lv2::Lv2Bundle bundle;
+    std::string error;
+    REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+
+    std::vector<uint8_t> older;
+    {
+        duskstudio::lv2::Lv2Instance source;
+        start (source, bundle, other / slot);
+        older = saveWithGain (source, 0.25);
+        (void) saveWithGain (source, 0.5);
+    }
+    std::ofstream (other / "session.json") << "{}";
+    fs::create_directories (other / slot / "next");
+    std::ofstream (other / slot / "next" / "recording.txt") << "being saved";
+    fs::create_directories (session);
+    fs::create_directory_symlink (other / "state", session / "state");
+    const auto before = contentsOf (other);
+
+    std::vector<uint8_t> saved;
+    {
+        duskstudio::lv2::Lv2Instance restored;
+        start (restored, bundle, session / slot);
+        REQUIRE (restored.loadState (older));
+        CHECK (restored.missingStateFiles().empty());
+        CHECK_THAT (paramValue (restored, "Gain"), Catch::Matchers::WithinAbs (0.25, 1.0e-6));
+        requireRestoredAudio (restored);
+        REQUIRE (restored.reactivate (44100.0, 64, error));
+        requireRestoredAudio (restored);
+        CHECK_FALSE (restored.saveState (saved));
+        CHECK (contentsOf (other) == before);
+
+        // What Save As does, and the save after it.
+        restored.setStateDirectory (temp.path() / "own" / slot);
+        REQUIRE (restored.saveState (saved));
+        REQUIRE (restored.saveState (saved));
+        CHECK (contentsOf (other) == before);
+    }
+    fs::remove_all (other);
+    requireRestoresAlone (bundle, temp.path() / "own" / slot, saved, 0.25);
+}
+
+TEST_CASE ("LV2 state saved into a new folder needs nothing in the one before",
+           "[lv2][state][integration][regression]")
+{
+    TempDirectory temp ("dusk-lv2-file-state-integration-");
+    const auto slot = fs::path ("state") / "lv2" / "track01";
+    const auto original = temp.path() / "original";
+    const auto own = temp.path() / "own";
+    duskstudio::lv2::Lv2Bundle bundle;
+    std::string error;
+    REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+
+    // A file the plug-in wrote is in cur/ after one save, and in lilv's store
+    // after a save by an instance that restored it.
+    std::vector<uint8_t> saved;
+    {
+        duskstudio::lv2::Lv2Instance source;
+        start (source, bundle, original / slot);
+        saved = saveWithGain (source, 0.25);
+    }
+    SECTION ("the file is in the generation") {}
+    SECTION ("the file is in the store")
+    {
+        duskstudio::lv2::Lv2Instance again;
+        start (again, bundle, original / slot);
+        REQUIRE (again.loadState (saved));
+        saved = saveWithGain (again, 0.25);
+        REQUIRE (fs::is_symlink (original / slot / "cur" / "payload.txt"));
+    }
+
+    duskstudio::lv2::Lv2Instance moved;
+    start (moved, bundle, original / slot);
+    REQUIRE (moved.loadState (saved));
+    moved.setStateDirectory (own / slot);
+    (void) saveWithGain (moved, 0.5);
+    const auto copies = contentsOf (own / slot / "copy");
+    saved = saveWithGain (moved, 0.75);
+    CHECK (contentsOf (own / slot / "copy") == copies);
+
+    SECTION ("the folder before goes once the session is closed")
+    {
+        fs::remove_all (original);
+    }
+    SECTION ("the folder before goes while the session is open")
+    {
+        fs::remove_all (original);
+        for (int save = 0; save < 3; ++save) saved = saveWithGain (moved, 0.75);
+    }
+    moved.deactivate();
+    requireRestoresAlone (bundle, own / slot, saved, 0.75);
+}
+
+TEST_CASE ("LV2 state of a duplicated track needs nothing in the first one's folder",
+           "[lv2][state][integration][regression]")
+{
+    TempDirectory temp ("dusk-lv2-file-state-integration-");
+    const auto slots = temp.path() / "state" / "lv2";
+    duskstudio::lv2::Lv2Bundle bundle;
+    std::string error;
+    REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+    std::vector<uint8_t> state;
+    {
+        duskstudio::lv2::Lv2Instance source;
+        start (source, bundle, slots / "track01");
+        state = saveWithGain (source, 0.25);
+    }
+
+    duskstudio::lv2::Lv2Instance first, second;
+    start (first, bundle, slots / "track01");
+    REQUIRE (first.loadState (state));
+    // Without a folder the state names the file where the first track has it.
+    first.setStateDirectory ({});
+    REQUIRE (first.saveState (state));
+    first.setStateDirectory (slots / "track01");
+    start (second, bundle, slots / "track02");
+    REQUIRE (second.loadState (state));
+
+    SECTION ("the first one keeps its file") {}
+    SECTION ("the first one has another file of that name by the next save")
+    {
+        std::ofstream (slots / "track01" / "cur" / "payload.txt", std::ios::binary) << "another take";
+    }
+    std::vector<uint8_t> saved;
+    REQUIRE (first.saveState (saved));
+    REQUIRE (second.saveState (saved));
+    first.deactivate();
+    second.deactivate();
+    fs::remove_all (slots / "track01");
+    requireRestoresAlone (bundle, slots / "track02", saved, 0.25);
+}
+
+TEST_CASE ("LV2 state whose file cannot be copied out of another slot's folder is refused",
+           "[lv2][state][integration][regression]")
+{
+    if (::geteuid() == 0) SKIP ("root reads a file whatever its permissions are");
+    TempDirectory temp ("dusk-lv2-file-state-integration-");
+    const auto slots = temp.path() / "state" / "lv2";
+    duskstudio::lv2::Lv2Bundle bundle;
+    std::string error;
+    REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+    duskstudio::lv2::Lv2Instance first, second;
+    start (first, bundle, slots / "track01");
+    auto state = saveWithGain (first, 0.25);
+    REQUIRE (first.loadState (state));
+    first.setStateDirectory ({});
+    REQUIRE (first.saveState (state));
+
+    const auto file = slots / "track01" / "cur" / "payload.txt";
+    fs::permissions (file, fs::perms::none);
+    start (second, bundle, slots / "track02");
+    CHECK_FALSE (second.loadState (state));
+    std::vector<uint8_t> saved;
+    CHECK_FALSE (second.saveState (saved));
+
+    fs::permissions (file, fs::perms::owner_all);
+    REQUIRE (second.loadState (state));
+    requireRestoredAudio (second);
+    CHECK (second.saveState (saved));
+}
+
+TEST_CASE ("LV2 restore hands out the user's own file by its own path",
+           "[lv2][state][integration][regression]")
+{
+    TempDirectory temp ("dusk-lv2-file-state-integration-");
+    const auto stateDir = temp.path() / "state";
+    const auto file = stateDir / "cur" / "payload.txt";
+    const auto samples = temp.path() / "samples";
+    duskstudio::lv2::Lv2Bundle bundle;
+    std::string error;
+    REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+    std::vector<uint8_t> state;
+    {
+        duskstudio::lv2::Lv2Instance source;
+        start (source, bundle, stateDir);
+        state = saveWithGain (source, 0.25);
+    }
+    fs::create_directories (samples);
+    std::ofstream (samples / "kick.wav", std::ios::binary) << kPayload;
+    std::ofstream (samples / "other.wav", std::ios::binary) << "another sample";
+    fs::remove (file);
+    fs::create_symlink (samples / "kick.wav", file);
+
+    duskstudio::lv2::Lv2Instance restored;
+    start (restored, bundle, stateDir);
+    REQUIRE (restored.loadState (state));
+    // As a save does that names another of the plug-in's files so.
+    fs::remove (file);
+    fs::create_symlink (samples / "other.wav", file);
+    std::vector<uint8_t> saved;
+    REQUIRE (restored.saveState (saved));
+    restored.deactivate();
+    requireRestoresAlone (bundle, stateDir, saved, 0.25);
 }
 
 TEST_CASE ("LV2 state without files restores whatever the state folder holds",

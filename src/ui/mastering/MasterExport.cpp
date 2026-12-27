@@ -30,19 +30,21 @@ MasterExport::~MasterExport()
     if (isRenderRunning()) worker->cancel();
 }
 
-bool MasterExport::open (Session& session, AudioEngine& engine, const std::filesystem::path& target,
+bool MasterExport::open (Session& session, AudioEngine& engine, const RenderDestination& destination,
                          int preset, std::uintptr_t parent, Window::Callbacks callbacks,
                          std::function<void()> close, std::function<void (const std::string&)> copy)
 {
     if (parent == 0 || ! callbacks.geometry || panel) return false;
     dismiss = std::move (close);
-    path = target.u8string();
+    path = destination.file.u8string();
     state.title = "Exporting master...";
     state.status = shortPath (path);
     state.statusTip = path;
 
     panel = std::make_unique<Window> ("dusk-studio-render", "render", "Export master");
     panel->setShellKeys (imgui::PanelShellKeys::dialog);
+    // The file browser that names the master closes the modules, and they open again after this.
+    panel->setKeepOnTop (true);
     panel->setCoversPanels (0.82f);
     const auto guard = std::weak_ptr<char> (alive);
     auto& bridge = panel->accessibility();
@@ -89,9 +91,10 @@ bool MasterExport::open (Session& session, AudioEngine& engine, const std::files
     listed = std::make_unique<HostedRender> (*this);
     worker = std::make_unique<BounceEngine> (engine, session, appconfig::getOfflineRenderQuality());
     const auto spec = BounceEngine::masterExportPreset (preset);
-    if (! worker->startMasterExport (target, spec.sampleRate, 1024, 5.0, spec.format, spec.mp3Kbps, spec.wavBitDepth))
+    if (! worker->startMasterExport (destination, spec.sampleRate, 1024, 5.0, spec.format, spec.mp3Kbps, spec.wavBitDepth))
     {
         state.finished = true;
+        state.failed = true;
         state.title = "Bounce failed";
         state.status = worker->getLastError();
         if (state.status.empty()) state.status = "Could not start bounce (already in progress?)";
@@ -150,6 +153,7 @@ void MasterExport::timerCallback()
             }
             else
             {
+                state.failed = ! cancelled;
                 state.title = cancelled ? "Bounce cancelled" : "Bounce failed";
                 state.status = cancelled ? "No file was written." : error;
                 state.statusTip.clear();
@@ -182,6 +186,14 @@ bool MasterExport::clickForScenario (const std::string& label)
 {
     return ! lost && panel->isShown() && panel->takesPointerForScenario()
            && panel->clickControlForScenario (label);
+}
+
+std::optional<std::array<float, 2>> MasterExport::controlForScenario (const std::string& label) const
+{
+    if (lost || ! panel->isShown() || ! panel->takesPointerForScenario()) return std::nullopt;
+    const auto point = panel->controlAtForScenario (label);
+    if (! point) return std::nullopt;
+    return std::array<float, 2> { point->x, point->y };
 }
 
 void MasterExport::setShown (bool shown)

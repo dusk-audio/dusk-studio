@@ -155,8 +155,10 @@ struct Layout
     Rect title, status, bar, button;
 };
 
-Layout layout();
+// A freeze that failed says why in a sentence or two, which take the bar's room.
+Layout layout (bool failed = false);
 
-// "title", "status", "bar", and "cancel" or "close" for the button as it reads now.
+// "title", "status", "bar" while it shows, and "cancel" or "close" for the button as it
+// reads now.
 std::optional<Rect> controlNamed (const Controller& controller, const std::string& name);
 } // namespace duskstudio::freeze

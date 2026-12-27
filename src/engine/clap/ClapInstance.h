@@ -75,6 +75,7 @@ public:
     // writes CLAP output directly there, no instance-owned copy). Starts processing
     // lazily on the first call. No-op if not active or io.numFrames is out of range.
     void processBlock (const hosting::PortBuffers& io) noexcept override;
+    bool lastBlockFailed() const noexcept override { return blockFailed; }
 
     // Plugin-reported latency in samples at the active config (CLAP_EXT_LATENCY);
     // 0 until activate() or if the plugin has no latency extension. [INativeInstance]
@@ -87,8 +88,9 @@ public:
 
     // Message thread: serialise / restore the plugin's state via the CLAP state
     // extension. saveState REPLACES `out` with the plugin's blob (clears it first);
-    // loadState feeds `in` back. False if the plugin has no state extension or the
-    // call fails. Used for session persistence of a native CLAP.
+    // loadState feeds `in` back. False if the call fails. A plugin without the
+    // extension has nothing to save and takes nothing back. Used for session
+    // persistence of a native CLAP.
     bool saveState (std::vector<uint8_t>& out) const override;
     bool loadState (const std::vector<uint8_t>& in) override;
     std::uint64_t stateRevision() const noexcept override { return hostObj.stateRevision(); }
@@ -103,7 +105,8 @@ public:
     // Queue a parameter change. SINGLE PRODUCER: call from the message thread only
     // (the ring has no inter-producer synchronisation). Applied on the next process()
     // block - i.e. the next audio buffer while the device runs - or the next flush
-    // outside process(). Silently dropped only if the ring overflows (pathological flood).
+    // outside process(). A block the plug-in fails leaves it queued for the one after.
+    // Silently dropped only if the ring overflows (pathological flood).
     void setParamValue (clap_id id, double value) noexcept;
 
     // Message thread, outside process(): hands host writes still queued for the
@@ -149,6 +152,7 @@ private:
     bool active     = false;
     bool processing = false;
     bool startFailed = false;   // plugin refused start_processing - stay asleep, don't retry every block
+    bool blockFailed = false;
     int  maxFrames = 0;
     double activeSampleRate = 0.0;
 
@@ -217,8 +221,10 @@ private:
     uint32_t             eventCount = 0;
     clap_input_events_t  inEvents {};
 
-    // Refills eventScratch[0..eventCount) from the param ring. Audio-thread role.
-    bool drainParamRing() noexcept;
+    // Refills eventScratch[0..eventCount) from the param ring and returns how many
+    // changes that took. The caller discards them from the ring once the plug-in has
+    // taken them. Audio-thread role.
+    uint32_t stageParamChanges() noexcept;
 
     // Whoever calls the plug-in's [audio-thread] functions holds this: the
     // block in processBlock, or the message thread flushing outside process().

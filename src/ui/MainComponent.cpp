@@ -56,6 +56,7 @@
 #include "TapeStrip.h"
 #include "TrackMoveUndo.h"
 #include "MiniTimelineStrip.h"
+#include "MissingSoundfontFiles.h"
 #include "TransportBar.h"
 #include "../session/ChannelEqMarking.h"
 #include "../session/MarkerEditActions.h"
@@ -3073,23 +3074,39 @@ void MainComponent::syncStageUi (AudioEngine::Stage s)
     masteringStageBtn.setToggleState (s == AudioEngine::Stage::Mastering, juce::dontSendNotification);
 }
 
-void MainComponent::askBounceRealtime (std::function<void (bool realtime)> launch)
+bool MainComponent::BounceAnswers::mayReplace (const RenderDestination& destination) const
 {
-    if (! BounceEngine::anyHardwareInsertActive (session))
+    return ! destination.replaces
+        || std::any_of (replacing.begin(), replacing.end(), [&destination] (const RenderDestination& agreed)
+                        { return agreed.file == destination.file && agreed.replaces == destination.replaces; });
+}
+
+bool MainComponent::askBeforeBounce (const BounceAnswers& answers, std::function<void (const BounceAnswers&)> again)
+{
+    if (askAboutMissingSoundfontFiles (engine, session, std::nullopt, loadedSession, answers.withoutSoundfont,
+                                       [answers, again] (std::vector<int> agreed)
+                                       {
+                                           auto next = answers;
+                                           next.withoutSoundfont = std::move (agreed);
+                                           again (next);
+                                       }))
+        return true;
+    if (answers.realtime || ! BounceEngine::anyHardwareInsertActive (session)) return false;
+
+    const auto answer = [answers, again, asked = std::weak_ptr<char> (loadedSession)] (bool realtime)
     {
-        launch (false);
-        return;
-    }
-    // The confirm's callbacks fire later from the shared alert modal; launch
-    // captures raw `this` at every call site, so gate it on this component
-    // still being alive.
-    juce::Component::SafePointer<MainComponent> safe (this);
-    showDuskConfirm (*this, "Hardware inserts in session",
+        if (asked.expired()) return;
+        auto next = answers;
+        next.realtime = realtime;
+        again (next);
+    };
+    alerts::confirm ("Hardware inserts in session",
                      "An offline bounce cannot run external gear, so hardware "
                      "inserts print dry. A realtime bounce plays the session "
                      "once through the interface and prints them.",
-                     "Realtime", [safe, launch] { if (safe != nullptr) launch (true); },
-                     "Offline",  [safe, launch] { if (safe != nullptr) launch (false); });
+                     "Realtime", [answer] { answer (true); },
+                     "Offline",  [answer] { answer (false); });
+    return true;
 }
 
 // Mixdown, Bounce and Bounce stems replace their files when they finish. A
@@ -3116,52 +3133,51 @@ void MainComponent::reloadMasteringMixAfterRender (const std::filesystem::path& 
     if (masteringView != nullptr) masteringView->followSource();
 }
 
-void MainComponent::doMixdown()
+void MainComponent::doMixdown (const BounceAnswers& answers)
 {
-    if (refusedWhileRendering ("Mixdown not started")) return;
+    if (refusedWhileRendering ("Mixdown not started")
+        || askBeforeBounce (answers, [this] (const BounceAnswers& next) { doMixdown (next); }))
+        return;
 
     // One-shot bounce of the master mix to <sessionDir>/mixdown.wav, then
     // auto-switch to Mastering with that file loaded. No file dialog -
     // overwrites mixdown.wav each time. The "Bounce..." button retains
     // the explicit dialog flow for ad-hoc renders.
+    // Save As works while a question is up and moves the session.
     const auto targetPath = toPath (session.getSessionDirectory().getChildFile ("mixdown.wav"));
+    auto panel = std::make_unique<BounceDialog> (engine, session,
+                                                   targetPath,
+                                                   BounceEngine::Mode::MasterMix,
+                                                   BounceEngine::Format::Wav, 320, 0.0, 24,
+                                                   answers.realtime.value_or (false),
+                                                   [this, targetPath] { releaseMasteringMixFor (targetPath); });
+    panel->setSize (520, 200);
 
-    askBounceRealtime ([this, targetPath] (bool realtime)
+    // Close the modal, then hand off to Mastering once the bounce finishes
+    // successfully. The handoff is deferred so the heavy stage swap does not
+    // run re-entrantly from inside the dialog's close-button callback.
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    panel->onRequestClose = [safeThis, targetPath]
     {
-        auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                       targetPath,
-                                                       BounceEngine::Mode::MasterMix,
-                                                       BounceEngine::Format::Wav, 320, 0.0, 24,
-                                                       realtime,
-                                                       [this, targetPath] { releaseMasteringMixFor (targetPath); });
-        panel->setSize (520, 200);
-
-        // Close the modal, then hand off to Mastering once the bounce finishes
-        // successfully. The handoff is deferred so the heavy stage swap does not
-        // run re-entrantly from inside the dialog's close-button callback.
-        juce::Component::SafePointer<MainComponent> safeThis (this);
-        panel->onRequestClose = [safeThis, targetPath]
+        if (safeThis == nullptr) return;
+        safeThis->mixdownModal.close();
+        safeThis->reloadMasteringMixAfterRender (targetPath);
+    };
+    panel->onSuccessfulFinish = [safeThis] (juce::File rendered)
+    {
+        dusk::callAsync ([safeThis, rendered]
         {
             if (safeThis == nullptr) return;
-            safeThis->mixdownModal.close();
-            safeThis->reloadMasteringMixAfterRender (targetPath);
-        };
-        panel->onSuccessfulFinish = [safeThis] (juce::File rendered)
-        {
-            dusk::callAsync ([safeThis, rendered]
-            {
-                if (safeThis == nullptr) return;
-                safeThis->switchToStage (AudioEngine::Stage::Mastering);
-                if (safeThis->masteringView != nullptr
-                    && safeThis->engine.getMasteringPlayer().getLoadedFile() != toPath (rendered))
-                    safeThis->masteringView->loadFile (toPath (rendered));
-            });
-        };
+            safeThis->switchToStage (AudioEngine::Stage::Mastering);
+            if (safeThis->masteringView != nullptr
+                && safeThis->engine.getMasteringPlayer().getLoadedFile() != toPath (rendered))
+                safeThis->masteringView->loadFile (toPath (rendered));
+        });
+    };
 
-        // A render in progress must not be dismissed by a stray click / Escape -
-        // only the dialog's own Cancel / Close buttons drive teardown.
-        mixdownModal.show (*this, std::move (panel), {}, false, false);
-    });
+    // A render in progress must not be dismissed by a stray click / Escape -
+    // only the dialog's own Cancel / Close buttons drive teardown.
+    mixdownModal.show (*this, std::move (panel), {}, false, false);
 }
 
 #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -3614,7 +3630,7 @@ void MainComponent::guardUnsavedThen (const juce::String& title,
                 // Discarding changes - delete the current session's autosave
                 // (still the OLD dir here) so it doesn't later offer to
                 // "recover" the work just thrown away. Mirrors requestQuit.
-                s->deleteAutosaveFor (toFile (s->sidecarFolder()));
+                s->discardAutosave();
                 (*go)();
             }
             if (auto* s = safe.getComponent()) s->maybeStartStartupPluginScan();
@@ -3877,20 +3893,20 @@ void MainComponent::askToSaveAnyway (const std::filesystem::path& sessionDir,
         start = end + 1;
     }
     SafePointer<MainComponent> safe (this);
-    const int serial = sessionLoadSerial;
+    const std::weak_ptr<char> raisedFor = loadedSession;
     showDuskConfirm (*this, "Save failed",
                      "Dusk Studio could not capture plug-in state:\n" + slots + "\n\n"
                      "Save anyway saves the session with the last saved state of each plug-in "
                      "listed, so any changes made in it since are lost. Cancel saves nothing, "
                      "and the session's files and saved plug-in state stay as they are.",
-                     "Save anyway", [safe, sessionDir, failed, reply, serial]
+                     "Save anyway", [safe, sessionDir, failed, reply, raisedFor]
                      {
-                         dusk::callAsync ([safe, sessionDir, failed, reply, serial]
+                         dusk::callAsync ([safe, sessionDir, failed, reply, raisedFor]
                          {
                              auto* self = safe.getComponent();
                              // The session this prompt was raised for has been
                              // replaced; saving now would write another one.
-                             if (self == nullptr || self->sessionLoadSerial != serial)
+                             if (self == nullptr || raisedFor.expired())
                              {
                                  reply->answer (false);
                                  return;
@@ -3927,10 +3943,10 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     const bool sameLocation = savecheck::isSameLocation (requestedPath, oldPath);
     const auto& dir = sameLocation ? oldDir : requestedDir;
     const auto& directoryPath = sameLocation ? oldPath : requestedPath;
-    const auto oldSidecar = toFile (sidecarFolder());
-    const bool ownsOldDir = oldSidecar == oldDir;
-    if (dir == oldDir ? ! ownsOldDir
-                      : savecheck::holdsAnotherSession (directoryPath, oldPath))
+    const auto oldSidecar = sidecarFolder();
+    const bool ownsOldDir = oldSidecar == oldPath;
+    if (sameLocation ? ! ownsOldDir
+                     : savecheck::holdsAnotherSession (directoryPath, oldPath))
     {
         setStatusForPath ("A session already exists at", dir.getChildFile ("session.json"));
         showDuskAlert (*this, savecheck::kOtherSessionTitle,
@@ -3950,21 +3966,18 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     }
 
     if (! engine.preparePluginStateForSave (preparedPluginState, captureError, keepFrom,
-                                            dir == oldDir ? oldPath : std::filesystem::path {}))
+                                            sameLocation ? oldPath : std::filesystem::path {}))
     {
         saveIncomplete = true;
         setStatusForPath ("Save failed", dir);
         return false;
     }
-    // Slots kept from an earlier attempt were the user's choice, not this Save's failure.
-    captureError.clear();
-
     // Save As to a different folder must take the audio along: copy every
     // session-owned file into the new dir and repoint the model BEFORE the
     // directory swap, so serialize below emits relative paths. Plain Ctrl+S
     // (same dir) is a no-op here. Opaque state capture has succeeded; the copy
     // runs outside its process gate, so a long copy adds no dropout.
-    const bool isSaveAs = oldDir != juce::File() && dir != oldDir;
+    const bool isSaveAs = ! oldPath.empty() && ! sameLocation;
     const bool consolidationPerformed = isSaveAs || (firstSave && ! ownedMidiRecoveryDir.empty());
     SessionSerializer::ConsolidationResult consolidated;
     const auto reportConsolidationFailure = [this, &dir, &oldPath, &consolidated]
@@ -3986,11 +3999,11 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         // written does not hold the save back, though a loop pass older than
         // its region keeps, whose take file failed too, then lives only in
         // the journal until a retry writes it.
-        engine.flushMidiRecoveryFiles (toPath (oldSidecar), ownedMidiRecoveryDir);
+        engine.flushMidiRecoveryFiles (oldSidecar, ownedMidiRecoveryDir);
         const auto statePublication = isSaveAs ? SessionSerializer::PluginStatePublication::Deferred
                                                : SessionSerializer::PluginStatePublication::Immediate;
         consolidated = SessionSerializer::consolidateInto (
-            session, dir, ownsOldDir, toPath (oldSidecar), ownedMidiRecoveryDir, statePublication);
+            session, dir, ownsOldDir, oldSidecar, ownedMidiRecoveryDir, statePublication);
         if (! consolidated.ok)
         {
             reportConsolidationFailure();
@@ -4011,10 +4024,30 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
             engine.setLv2StateSessionDirectory (ownsOldDir ? oldPath : std::filesystem::path {});
     };
 
+    // setSessionDirectory creates the dir + audio subdir if missing - safe
+    // to call even when the user picked an existing session folder.
+    session.setSessionDirectory (dir);
+
+    // On Save As, the LV2 file generation is built in scratch before any names
+    // go into the shared destination. Opaque state needs no second RPC. A native
+    // plug-in that cannot be read fails the save as a sandboxed one does above.
+    const auto lv2StagingRoot = consolidated.pluginStateStagingRoot();
+    const bool captured = engine.publishPluginStateForSave (true, &preparedPluginState, &captureError,
+                                                            lv2StagingRoot);
+    lv2DirectoryChanged = ! lv2StagingRoot.empty();
+    if (! captured)
+    {
+        undoSaveAs();
+        saveIncomplete = true;
+        setStatusForPath ("Save failed", dir);
+        return false;
+    }
+
     // Sidecar before the JSON: the notepad and session.json are one user-visible
-    // save, so a sidecar failure has to abort while the session still points at
-    // its old directory, rather than leave a "Saved" session whose notes never
-    // landed. writeAtomic creates the folder, so this works on a first save too.
+    // save, so a sidecar failure has to abort it and leave the session in its old
+    // directory, rather than leave a "Saved" session whose notes never landed.
+    // Not before the plug-ins are read, which can still end in a Cancel that saves
+    // nothing.
     const auto notepadTarget = dir.getChildFile ("notepad.md");
     if (! SessionSerializer::saveNotepad (dir, notepadText))
     {
@@ -4033,15 +4066,6 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         return false;
     }
 
-    // setSessionDirectory creates the dir + audio subdir if missing - safe
-    // to call even when the user picked an existing session folder.
-    session.setSessionDirectory (dir);
-
-    // On Save As, the LV2 file generation is built in scratch before any names
-    // go into the shared destination. Opaque state needs no second RPC.
-    const auto lv2StagingRoot = consolidated.pluginStateStagingRoot();
-    engine.publishPluginStateForSave (true, &preparedPluginState, nullptr, lv2StagingRoot);
-    lv2DirectoryChanged = ! lv2StagingRoot.empty();
     if (! SessionSerializer::publishPluginState (consolidated))
     {
         undoSaveAs();
@@ -4063,8 +4087,12 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // One time for both, so the file this save replaces sorts just ahead of
     // the save's own copy.
     const auto savedAt = std::chrono::system_clock::now();
-    reportSessionBackups (sessionbackups::keepCurrent (directoryPath, savedAt));
-    const bool saveOk = SessionSerializer::writeAtomic (target, json);
+    const auto replaced = sessionbackups::keepCurrent (directoryPath, savedAt);
+    reportSessionBackups (replaced);
+    // Any other save replaces the state it goes on from. The first one of a recovered
+    // autosave or backup replaces a file that nothing else may hold.
+    const bool wouldLoseFile = ! savedBaselineOnDisk && replaced.unkept;
+    const bool saveOk = ! wouldLoseFile && SessionSerializer::writeAtomic (target, json);
 
     if (saveOk)
     {
@@ -4109,11 +4137,11 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
             // The old folder's autosave still holds pre-consolidation paths -
             // without this, re-opening the old session pops a stale recovery
             // prompt.
-            deleteAutosaveFor (oldSidecar);
+            deleteAutosaveFor (toFile (oldSidecar));
         }
         if (firstSave && consolidationPerformed)
         {
-            SessionSerializer::removeCopiedMidiSources (consolidated, toPath (oldSidecar));
+            SessionSerializer::removeCopiedMidiSources (consolidated, oldSidecar);
             if (! ownedMidiRecoveryDir.empty())
                 SessionSerializer::removeCopiedMidiSources (consolidated, ownedMidiRecoveryDir);
         }
@@ -4142,6 +4170,12 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // goes there.
     if (! isSaveAs) engine.queueMidiTrackFiles();
     setStatusForPath ("Save failed", target);
+    if (wouldLoseFile)
+    {
+        alerts::info (openalert::kNotSavedYetTitle,
+                      openalert::notSavedYetMessage ((directoryPath / "backups").u8string()));
+        return false;
+    }
     // Status-label-only feedback is too easy to miss on a critical
     // operation. Pop a modal so the user knows the session WASN'T
     // saved and can act before losing more work.
@@ -4214,6 +4248,11 @@ void MainComponent::deleteAutosaveFor (const juce::File& sessionDir) const
 {
     const auto autosave = getAutosaveFileFor (sessionDir);
     if (autosave.existsAsFile()) autosave.deleteFile();
+}
+
+void MainComponent::discardAutosave() const
+{
+    if (savedBaselineOnDisk) deleteAutosaveFor (toFile (sidecarFolder()));
 }
 
 static std::filesystem::path privateUnsavedFolder()
@@ -4597,7 +4636,7 @@ void MainComponent::requestQuit()
         {
             if (auto* self = safeThis.getComponent())
             {
-                self->deleteAutosaveFor (toFile (self->sidecarFolder()));
+                self->discardAutosave();
                 // The user explicitly chose Don't Save for every dirty part of
                 // the session, including the notepad sidecar. Prevent the
                 // staged shutdown's normal sidecar flush from overriding that
@@ -5099,9 +5138,11 @@ void MainComponent::showOpenFailure (const std::filesystem::path& failed, const 
         // Any load but the autosave's own removes it.
         report.discardsAutosave = hasAutosave;
     }
+    report.savesAtOnce = sessionbackups::canKeepCurrent (dir);
     // A file that cannot be read cannot be copied, so nothing keeps it.
     report.keepsFile = failedType == stdfs::file_type::regular && report.problem != openalert::Problem::Unreadable
-                    && (isBackupOf (failed, dir) || savecheck::isSameLocation (failed, dir / "session.json"));
+                    && (isBackupOf (failed, dir)
+                        || (report.savesAtOnce && savecheck::isSameLocation (failed, dir / "session.json")));
     if (stdfs::is_directory (dusk::fs::nativeIOPath (dir / "midi"), ec))
         report.midiFolder = (dir / "midi").u8string();
 
@@ -5196,7 +5237,7 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
         return false;
     }
     const auto tAfterParse = juce::Time::getMillisecondCounterHiRes();
-    ++sessionLoadSerial;
+    loadedSession = std::make_shared<char>();
     releaseMidiJournalFolder();
 
     // The notepad is session-bound: drop any open editor from the previous
@@ -5406,7 +5447,8 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
     // stale session.json. saveSessionTo persists it and (only on
     // success) deletes the autosave; on failure the autosave survives
     // and the save-failed alert fires. A backup opened is recovered the
-    // same way, and the save keeps the session.json it replaces in backups/.
+    // same way. Either save keeps the session.json it replaces in backups/,
+    // or leaves it where it is.
     if (loadedFromAutosave || loadedFromBackup)
     {
         // Until a save lands, the recovered work is on disk only as the
@@ -5528,8 +5570,9 @@ void MainComponent::openBounceDialog()
         /*mode*/                   filebrowser::Mode::Save,
         /*selectDirectories*/      false,
     },
-    [this] (juce::File out)
+    [this, asked = std::weak_ptr<char> (loadedSession)] (juce::File out)
     {
+        if (asked.expired()) return;
         if (out == juce::File()) return;  // user cancelled
         auto outFile = out;
        #if DUSKSTUDIO_HAS_LAME
@@ -5539,50 +5582,54 @@ void MainComponent::openBounceDialog()
        #endif
         if (! mp3 && ! outFile.hasFileExtension ("wav"))
             outFile = outFile.withFileExtension ("wav");
-        const auto fmt = mp3 ? BounceEngine::Format::Mp3 : BounceEngine::Format::Wav;
-
-        askBounceRealtime ([this, outFile, fmt] (bool realtime)
-        {
-            // A realtime capture is always WAV (BounceEngine forces the
-            // format), so a typed .mp3 name must follow - otherwise the file
-            // is WAV data under an .mp3 extension.
-            const auto target = realtime ? outFile.withFileExtension ("wav") : outFile;
-            const auto format = realtime ? BounceEngine::Format::Wav : fmt;
-
-            const auto targetPath = toPath (target);
-            auto launchBounce = [this, targetPath, format, realtime]
-            {
-                auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                               targetPath,
-                                                               BounceEngine::Mode::MasterMix, format,
-                                                               320, 0.0, 24, realtime,
-                                                               [this, targetPath] { releaseMasteringMixFor (targetPath); });
-                panel->setSize (520, 200);
-                juce::Component::SafePointer<MainComponent> safeThis (this);
-                panel->onRequestClose = [safeThis, targetPath]
-                {
-                    if (safeThis == nullptr) return;
-                    safeThis->bounceModal.close();
-                    safeThis->reloadMasteringMixAfterRender (targetPath);
-                };
-                bounceModal.show (*this, std::move (panel), {}, false, false);
-            };
-
-            if (target.existsAsFile())
-            {
-                juce::Component::SafePointer<MainComponent> safe (this);
-                showDuskConfirm (*this, savecheck::kReplaceFileTitle,
-                                 savecheck::replaceFileMessage (
-                                     target.getFileName().toStdString(),
-                                     target != outFile ? "Realtime bounces are always written as WAV." : ""),
-                                 savecheck::kReplaceFileButton,
-                                 [safe, launchBounce] { if (safe != nullptr) launchBounce(); },
-                                 "Cancel", {}, /*destructive*/ true);
-                return;
-            }
-            launchBounce();
-        });
+        bounceMix (toPath (outFile), mp3 ? BounceEngine::Format::Mp3 : BounceEngine::Format::Wav);
     });
+}
+
+void MainComponent::bounceMix (const std::filesystem::path& named, BounceEngine::Format format,
+                               const BounceAnswers& answers)
+{
+    const auto again = [this, named, format] (const BounceAnswers& next) { bounceMix (named, format, next); };
+    if (refusedWhileRendering ("Bounce not started") || askBeforeBounce (answers, again)) return;
+
+    // A realtime capture is always WAV (BounceEngine forces the format), so a
+    // typed .mp3 name must follow - otherwise the file is WAV data under an
+    // .mp3 extension.
+    const bool realtime = answers.realtime.value_or (false);
+    auto target = named;
+    if (realtime && format != BounceEngine::Format::Wav) target.replace_extension ("wav");
+    const RenderDestination destination (target);
+    if (! answers.mayReplace (destination))
+    {
+        auto next = answers;
+        next.replacing = { destination };
+        alerts::confirm (savecheck::kReplaceFileTitle,
+                         savecheck::replaceFileMessage (
+                             target.filename().u8string(),
+                             target != named ? "Realtime bounces are always written as WAV." : ""),
+                         savecheck::kReplaceFileButton,
+                         [again, next, asked = std::weak_ptr<char> (loadedSession)]
+                         {
+                             if (! asked.expired()) again (next);
+                         },
+                         "Cancel", {}, /*destructive*/ true);
+        return;
+    }
+
+    auto panel = std::make_unique<BounceDialog> (engine, session, destination,
+                                                   BounceEngine::Mode::MasterMix,
+                                                   realtime ? BounceEngine::Format::Wav : format,
+                                                   320, 0.0, 24, realtime,
+                                                   [this, target] { releaseMasteringMixFor (target); });
+    panel->setSize (520, 200);
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    panel->onRequestClose = [safeThis, target]
+    {
+        if (safeThis == nullptr) return;
+        safeThis->bounceModal.close();
+        safeThis->reloadMasteringMixAfterRender (target);
+    };
+    bounceModal.show (*this, std::move (panel), {}, false, false);
 }
 
 void MainComponent::openBounceStemsDialog()
@@ -5611,60 +5658,56 @@ void MainComponent::openBounceStemsDialog()
         /*mode*/                   filebrowser::Mode::Save,
         /*selectDirectories*/      false,
     },
-    [this] (juce::File out)
+    [this, asked = std::weak_ptr<char> (loadedSession)] (juce::File out)
     {
+        if (asked.expired()) return;
         if (out == juce::File()) return;
         auto outFile = out;
         if (! outFile.hasFileExtension ("wav"))
             outFile = outFile.withFileExtension ("wav");
 
-        bounceStems (toPath (outFile), {}, std::nullopt);
+        bounceStems (toPath (outFile));
     });
 }
 
 // The base WAV is never written for stems: the files are the ones BounceEngine
-// derives from it. A control surface can arm or rename a track while either
-// question is up and so change which files those are, so the set is read again
-// after each answer, and a file the user has not agreed to replace is asked
-// about. The render gets the set that was checked.
-void MainComponent::bounceStems (const std::filesystem::path& base,
-                                 std::vector<std::filesystem::path> replaceable,
-                                 std::optional<bool> realtime)
+// derives from it. A control surface can arm or rename a track while a question
+// is up and so change which files those are. The render gets the set that was
+// checked last.
+void MainComponent::bounceStems (const std::filesystem::path& base, const BounceAnswers& answers)
 {
+    if (refusedWhileRendering ("Stem bounce not started")) return;
     const auto stems = BounceEngine::collectStemTargets (session, base);
-    std::vector<std::filesystem::path> existing;
+    std::vector<RenderDestination> existing;
     std::string names;
     for (const auto& stem : stems)
     {
         if (! stem.replaces) continue;
-        existing.push_back (stem.file);
+        existing.push_back (stem);
         names += stem.file.filename().u8string() + "\n";
     }
 
-    juce::Component::SafePointer<MainComponent> safe (this);
-    if (std::any_of (existing.begin(), existing.end(), [&replaceable] (const std::filesystem::path& file)
-        { return std::find (replaceable.begin(), replaceable.end(), file) == replaceable.end(); }))
+    if (! std::all_of (existing.begin(), existing.end(),
+                       [&answers] (const RenderDestination& stem) { return answers.mayReplace (stem); }))
     {
+        auto next = answers;
+        next.replacing = std::move (existing);
         alerts::confirm ("Overwrite stems?",
                          "These stem files already exist and will be overwritten:\n\n" + names + "\nContinue?",
                          "Overwrite",
-                         [safe, base, existing, realtime]
+                         [this, asked = std::weak_ptr<char> (loadedSession), base, next]
                          {
-                             if (safe != nullptr) safe->bounceStems (base, existing, realtime);
+                             if (! asked.expired()) bounceStems (base, next);
                          },
                          "Cancel", {}, /*destructive*/ true);
         return;
     }
-    if (! realtime)
-    {
-        askBounceRealtime ([this, base, replaceable] (bool chosen) { bounceStems (base, replaceable, chosen); });
-        return;
-    }
+    if (askBeforeBounce (answers, [this, base] (const BounceAnswers& next) { bounceStems (base, next); })) return;
 
     auto panel = std::make_unique<BounceDialog> (engine, session, base,
                                                    BounceEngine::Mode::Stems,
                                                    BounceEngine::Format::Wav,
-                                                   320, 0.0, 24, *realtime,
+                                                   320, 0.0, 24, answers.realtime.value_or (false),
                                                    [this, stems]
                                                    {
                                                        for (const auto& stem : stems)
@@ -5672,6 +5715,7 @@ void MainComponent::bounceStems (const std::filesystem::path& base,
                                                    },
                                                    stems);
     panel->setSize (520, 200);
+    juce::Component::SafePointer<MainComponent> safe (this);
     panel->onRequestClose = [safe, stems]
     {
         if (safe == nullptr) return;

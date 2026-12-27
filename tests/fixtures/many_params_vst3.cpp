@@ -1,5 +1,6 @@
 // A VST3 effect with thousands of parameters that, on cue, reports every one of
-// them in a single block, and counts the output queues the host refused.
+// them in a single block, and counts the output queues the host refused. It also
+// counts the parameters the host has set to the values of a preset.
 
 #include "public.sdk/source/main/pluginfactory.h"
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"
@@ -8,6 +9,7 @@
 #include "ManyParamsVst3.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 
 namespace Steinberg::Vst
@@ -34,6 +36,8 @@ public:
             parameters.addParameter (STR16 ("Value"), nullptr, 0, 0.0, ParameterInfo::kCanAutomate, id);
         parameters.addParameter (STR16 ("Refused Queues"), nullptr, 0, 0.0,
                                  ParameterInfo::kIsReadOnly, Fixture::kRefusedQueues);
+        parameters.addParameter (STR16 ("Preset Values"), nullptr, 0, 0.0,
+                                 ParameterInfo::kIsReadOnly, Fixture::kPresetValues);
         return kResultOk;
     }
 
@@ -41,6 +45,9 @@ public:
     {
         if (id == Fixture::kRefusedQueues)
             return refused.load (std::memory_order_relaxed) / Fixture::kCounterScale;
+        if (id == Fixture::kPresetValues)
+            return (double) std::count (received.begin(), received.end(), Fixture::kPresetValue)
+                 / Fixture::kCounterScale;
         return SingleComponentEffect::getParamNormalized (id);
     }
 
@@ -50,6 +57,15 @@ public:
 
     tresult PLUGIN_API process (ProcessData& data) override
     {
+        if (auto* changes = data.inputParameterChanges)
+            for (int32 i = 0; i < changes->getParameterCount(); ++i)
+            {
+                auto* queue = changes->getParameterData (i);
+                if (queue == nullptr || queue->getParameterId() >= Fixture::kParameterCount) continue;
+                int32 offset = 0;
+                queue->getPoint (queue->getPointCount() - 1, offset, received[queue->getParameterId()]);
+            }
+
         if (data.numSamples <= 0 || data.numInputs < 1 || data.numOutputs < 1
             || data.symbolicSampleSize != kSample32)
             return kResultOk;
@@ -88,6 +104,7 @@ public:
 
 private:
     std::atomic<int> refused { 0 };
+    std::array<ParamValue, Fixture::kParameterCount> received {};
 };
 }
 }

@@ -1,5 +1,6 @@
 #include <clap/clap.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +18,8 @@ constexpr clap_id kAskInActivateId   = 8;
 constexpr clap_id kAskEveryBlockId   = 9;
 constexpr clap_id kRefuseActivateId  = 10;
 constexpr clap_id kActivationsId     = 11;
+constexpr clap_id kFailBlocksId      = 12;
+constexpr clap_id kRingOnId          = 13;
 
 const clap_plugin_descriptor_t kDescriptor {
     CLAP_VERSION_INIT,
@@ -36,14 +39,18 @@ const clap_plugin_descriptor_t kDescriptor {
 // activate(), so a new look-ahead set while it runs is held until the host
 // restarts it, and process() asks for that restart.
 //
-// Three switches make it misbehave the ways a host has to survive: asking for
-// a restart from inside activate(), asking on every block, and refusing to
-// activate again. A read-only counter reports how often activate() ran.
+// Four switches make it misbehave the ways a host has to survive: asking for
+// a restart from inside activate(), asking on every block, refusing to
+// activate again, and returning an error for some blocks: the ones that sound
+// (1), the silent ones (2), or the ones that sound with neither input nor a new
+// note (3). A read-only counter reports how often activate() ran.
 //
 // It also takes notes, so it can stand as a MIDI track's instrument whose
 // latency moves while the transport rolls: while any key is held it adds a
 // square wave to its output, from the sample the note-on lands on to the
 // sample of the note-off, so a note left hanging keeps the track sounding.
+// Ringing on, it adds the wave from the block after its first input too, as a
+// reverb with no end would (1), or with no input at all (2).
 struct Instance
 {
     clap_plugin_t plugin {};
@@ -54,6 +61,9 @@ struct Instance
     bool askInActivate = false;
     bool askEveryBlock = false;
     bool refuseActivate = false;
+    int failBlocks = 0;
+    int ringOn = 0;
+    bool ringing = false;
     uint32_t activations = 0;
     bool held[128] {};
     uint32_t heldCount = 0;
@@ -74,6 +84,8 @@ constexpr ParamRow kParamRows[] = {
     { kAskEveryBlockId,  "Ask every block",   1.0,        false },
     { kRefuseActivateId, "Refuse activation", 1.0,        false },
     { kActivationsId,    "Activations",       1000000.0,  true  },
+    { kFailBlocksId,     "Fail blocks",       3.0,        false },
+    { kRingOnId,         "Ring on",           2.0,        false },
 };
 constexpr uint32_t kNumParams = sizeof (kParamRows) / sizeof (kParamRows[0]);
 
@@ -152,6 +164,8 @@ bool CLAP_ABI paramGetValue (const clap_plugin_t* plugin, clap_id id, double* ou
         case kAskEveryBlockId:  *out = instance.askEveryBlock ? 1.0 : 0.0; return true;
         case kRefuseActivateId: *out = instance.refuseActivate ? 1.0 : 0.0; return true;
         case kActivationsId:    *out = (double) instance.activations; return true;
+        case kFailBlocksId:     *out = (double) instance.failBlocks; return true;
+        case kRingOnId:         *out = (double) instance.ringOn; return true;
         default:                return false;
     }
 }
@@ -193,6 +207,8 @@ void readInputEvents (Instance& instance, const clap_input_events_t* events)
             case kAskInActivateId:  instance.askInActivate  = on; break;
             case kAskEveryBlockId:  instance.askEveryBlock  = on; break;
             case kRefuseActivateId: instance.refuseActivate = on; break;
+            case kFailBlocksId:     instance.failBlocks     = (int) event->value; break;
+            case kRingOnId:         instance.ringOn         = (int) event->value; break;
             default: break;
         }
     }
@@ -270,6 +286,7 @@ void CLAP_ABI pluginReset (const clap_plugin_t* plugin)
     auto& instance = self (plugin);
     for (auto& key : instance.held) key = false;
     instance.heldCount = 0;
+    instance.ringing = false;
     instance.tonePhase = 0;
 }
 
@@ -299,6 +316,7 @@ clap_process_status CLAP_ABI pluginProcess (const clap_plugin_t* plugin,
     const uint32_t eventCount = events != nullptr && events->size != nullptr && events->get != nullptr
                               ? events->size (events) : 0;
     uint32_t nextEvent = 0;
+    bool plays = false, given = false;
     for (uint32_t frame = 0; frame < process->frames_count; ++frame)
     {
         for (; nextEvent < eventCount; ++nextEvent)
@@ -307,21 +325,32 @@ clap_process_status CLAP_ABI pluginProcess (const clap_plugin_t* plugin,
             if (header == nullptr) continue;
             if (header->time > frame) break;
             playNote (instance, header);
+            given = given || header->type == CLAP_EVENT_NOTE_ON;
         }
+        const bool sounds = instance.heldCount > 0 || instance.ringing;
         float tone = 0.0f;
-        if (instance.heldCount > 0)
+        if (sounds)
             tone = (instance.tonePhase / kHalfPeriod) % 2 == 0 ? kToneLevel : -kToneLevel;
-        instance.tonePhase = instance.heldCount > 0 ? instance.tonePhase + 1 : 0;
+        instance.tonePhase = sounds ? instance.tonePhase + 1 : 0;
         for (uint32_t channel = 0; channel < 2; ++channel)
+        {
+            given = given || std::fabs (in.data32[channel][frame]) > 1.0e-6f;
             out.data32[channel][frame] = in.data32[channel][frame] + tone;
+            plays = plays || out.data32[channel][frame] != 0.0f;
+        }
     }
     for (; nextEvent < eventCount; ++nextEvent)
         if (const auto* header = events->get (events, nextEvent); header != nullptr)
             playNote (instance, header);
 
+    instance.ringing = instance.ringOn == 2 || (instance.ringOn == 1 && (instance.ringing || given));
+
     // request_restart is [thread-safe], so the audio thread may ask directly.
     askForRestart (instance);
-    return CLAP_PROCESS_CONTINUE;
+    const bool fails = instance.failBlocks == 1 ? plays
+                     : instance.failBlocks == 2 ? ! plays
+                     : instance.failBlocks == 3 && plays && ! given;
+    return fails ? CLAP_PROCESS_ERROR : CLAP_PROCESS_CONTINUE;
 }
 
 const void* CLAP_ABI pluginExtension (const clap_plugin_t*, const char* id)

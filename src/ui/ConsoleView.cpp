@@ -5,6 +5,7 @@
 #include "DuskComboBox.h"
 #include "DuskContextMenu.h"
 #include "FileBrowser.h"
+#include "MissingSoundfontFiles.h"
 #include "NativeEditorEmbedScale.h"
 #include "console/ConsoleMenus.h"
 #include "console/StripLayout.h"
@@ -364,7 +365,7 @@ console::StripActionHooks ConsoleView::makeStripActionHooks()
     {
         auto& undo = engineRef.getUndoManager();
         undo.beginNewTransaction (transaction);
-        undo.perform (action.release());
+        return undo.perform (action.release());
     };
     return hooks;
 }
@@ -470,9 +471,15 @@ bool ConsoleView::insertOpensUnit (int track) const
         && ! strip.isNativeMultisampleLoaded();
 }
 
-void ConsoleView::pressPrint (int track)
+void ConsoleView::pressPrint (int track, const std::vector<int>& withoutSoundfont)
 {
-    if (freeze.pressPrint (track)) editors.open ({ console::EditorKind::channelFreeze, track });
+    // Both look again after an answer: the transport can have started while the
+    // question was up, and another soundfont can have gone offline.
+    if (! freeze.pressPrint (track)
+        || askAboutMissingSoundfontFiles (engineRef, sessionRef, track, alive, withoutSoundfont,
+                                          [this, track] (std::vector<int> agreed) { pressPrint (track, agreed); }))
+        return;
+    editors.open ({ console::EditorKind::channelFreeze, track });
 }
 
 console::EditorBackend ConsoleView::makeEditorBackend()

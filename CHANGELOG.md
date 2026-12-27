@@ -5,7 +5,7 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.18.0] - 2026-12-25
+## [0.18.0] - 2026-12-27
 
 ### Added
 
@@ -72,11 +72,13 @@ canonical source.
   `session.json` changed outside a save is kept there before a save replaces
   it. Dusk Studio keeps the 20 newest and the newest of each of the last 30
   days. Opening a backup with **File > Open...** saves it as `session.json` at
-  once. Save As takes `backups/` and `midi/` along.
+  once, unless no copy of the file it replaces can be kept. Save As takes
+  `backups/` and `midi/` along.
 - **Session won't open.** A session whose `session.json` is missing, cannot
   be read, is damaged or cannot be brought up to date raises an alert that
   says why, offers the session's autosave and newest backup, and names its
-  `midi/` folder. The one chosen is saved as `session.json` at once, and a
+  `midi/` folder. The one chosen is saved as `session.json` at once, unless
+  no copy of the file it replaces can be kept, which the alert says. A
   backup that fails too offers the next older one. A session saved by a
   newer Dusk Studio raises its own alert. Before, a failed open only showed
   "Load failed" in the status bar. A folder opened from the command line or
@@ -371,9 +373,21 @@ canonical source.
 - **Bounce stems could overwrite a file it had not asked about.** A track
   armed from a control surface while the overwrite question was open added its
   stem to the bounce, over any file of that name. The question now comes back
-  with the new file in its list. A file that another program puts under a
-  bounce's or stem's name after the question stops the render instead of being
-  replaced.
+  with the new file in its list.
+- **A render could replace a file it had not asked about.** One that another
+  program put under a bounce's, stem's or master's name after the question, or
+  changed since, was replaced all the same. So was the mix a master is rendered
+  from, when the name became a link to it, and with two stem names leading to
+  one file the second stem replaced the first. Each stops the render now, and
+  every file stays as it was. So does a bounce or export over a take that a
+  track of the session plays.
+- **Don't Save could delete the only copy of recovered work.** With an autosave
+  opened that could not be saved as `session.json` yet, quitting or opening
+  another session without saving deleted it. It stays now, and the session
+  offers it again.
+- **An answer could go to the wrong session.** With another session opened from
+  the file manager while Dusk Studio asked about a bounce, an export or a failed
+  save, the answer acted on that one. It does nothing now.
 - **A MIDI take could shorten or drop what it was recorded over.** A take
   longer than the one recorded over it lost its end from the region's previous
   takes, and an event less than a tick from a punch that was off the grid
@@ -385,18 +399,91 @@ canonical source.
   files counted that session's files as their own. They leave linked folders
   alone now, and Clean out says why. A save no longer puts an LV2 plug-in's
   files into another session's folder either: it names the plug-in and asks.
+  Opening such a session changes nothing there: its LV2 plug-ins read copies.
+- **An LV2 editor could show a preset that was never heard.** Picking one in
+  the plug-in's own editor, DuskVerb 2's for one, sent a message too long for
+  Dusk Studio to pass on. It arrives now and counts as an edit, and a save
+  right after it keeps it.
+- **A plug-in could fall back to an earlier setting.** An LV2 or VST3 insert
+  that is bypassed or asleep takes nothing in while its editor goes on sending.
+  A long drag, or presets tried one after the other on a quiet aux, could send
+  more than Dusk Studio kept waiting. The newest moves were lost, and the
+  plug-in played and saved the older ones. The last value of every control
+  arrives now. A VST3 or CLAP plug-in also lost a change made at the moment it
+  failed to process, and is given that one again.
+- **A knob or a preset could undo the other.** In an LV2 insert that was
+  bypassed or asleep, a knob turned after a preset was picked, or turned back
+  to where it had been, could be missing from the save and from the sound. Of
+  two LV2 presets picked one after the other the first could win. A VST3 preset
+  picked in such an insert lost to a knob that a MIDI controller or the editor
+  had moved before it. What you set last is what the plug-in plays and saves
+  now.
+- **A VST3 plug-in's editor could show less than the plug-in did.** In Dusk
+  Studio's own host its meters stood still unless the plug-in fed them itself,
+  and a control that a MIDI controller moves stayed where it was on screen. A
+  new latency that a plug-in built like Dusk Audio's reported went unheard, so
+  a track with an older Tape Machine 2 played out of step with the others once
+  you bypassed the machine in its editor. All of it arrives now.
+- **VST3 synths missed polyphonic pressure and program changes.** Dusk Studio
+  recorded them and played them back, but its VST3 host passed neither on, nor
+  SysEx from a keyboard. All three reach the synth now.
+- **A save could leave out a plug-in's change without a word.** A CLAP, VST3,
+  LV2 or Audio Unit plug-in that failed to return its settings was saved with
+  the earlier ones, and the change counted as saved. So did a change the plug-in
+  refused, as a VST3 that could not be restarted may. The save names the plug-in
+  and asks now, as it does for one in the sandbox. A plug-in that went offline
+  because it could not be restarted is saved with the settings it has, unless it
+  refuses a change made since.
+- **Clone Track could leave out the last plug-in edit.** One the plug-in had
+  yet to take in, such as a change made while the insert was bypassed, was
+  missing from the clone. A clone whose plug-in refused the settings played at
+  its defaults, and the next save stored those. It is offline now and keeps the
+  settings. If a plug-in on either track cannot supply its current settings,
+  Dusk Studio stops the clone before it can lose an edit on the destination
+  that Undo would need to restore.
+- **Changing sessions could leave an export open on a hidden page.** A
+  finished export now closes when another session opens. A browser left
+  open in the previous session can no longer load or render the new mix.
+- **An LV2 plug-in could come back with another file.** Two files of one name
+  from different folders could change places in it at the second save, and a
+  duplicated track could take the wrong one of them.
 - **A bounce finished with notes missing when a soundfont lost a sample.** A
   sample that could no longer be read, on an unplugged drive for one, or whose
   file had become shorter, cut its notes short without a word. So did a read
   that failed only once. A sample that failed to open while its instrument
-  loaded played wrong, or closed Dusk Studio on the first note. The render now
-  stops and names the track.
+  loaded played wrong, or closed Dusk Studio on the first note, and one that
+  was missing when it loaded, or had nothing left behind its header, left its
+  notes out. The render now stops and names the track. The soundfont editor
+  names files that are missing, those a damaged `.sf2` does not hold and those
+  an `.sfz` includes among them, and a bounce, mixdown, stem bounce or freeze
+  asks before it goes on without them or without a soundfont that is offline.
+- **A bounce finished without a take it could not read.** With a take's file
+  gone, or on a drive unplugged part way through, the render was silent there
+  and replaced the earlier file. It stops now and names the track.
+- **A bounce finished without a plug-in that dropped out.** One that crashed in
+  its sandbox, refused the render's sample rate or block size, failed while it
+  played, or was bypassed for being slow part way through was left out of the
+  rest of the file without a word. So was what an LV2 plug-in plays from a file,
+  such as an impulse response, once that file had gone. The render stops now and
+  names the track, and an alert names the file. An offline render waits for a
+  slow plug-in instead of bypassing it, and no render starts while a plug-in is
+  still loading.
+- **A failed render's reason was cut off.** The bounce, freeze and master export
+  dialogs showed one line of it. All of it shows now, where the bar was.
 - **Clearing a soundfont could freeze the window.** With a sample still being
   read from a drive that had stopped answering, Clear and unload waited for
   it. They no longer do.
-- **Notes played live could be heard at the start of a render.** A soundfont
-  note that was still sounding when a bounce, freeze or stem render began
-  carried on in the file. It stops there now.
+- **Notes played live could get into a render.** A soundfont note that was
+  still sounding when a bounce, freeze or stem render began carried on in the
+  file. A key held then, on a keyboard or in the piano roll, silenced every
+  note of an instrument that plays only the first of overlapping notes, and a
+  pedal held or a wheel moved after **Stop** went into the file. A render starts
+  with no note sounding and every controller at rest now.
+- **Stop put a soundfont's own knobs back to where its file has them.** They
+  went on showing your settings. Now they keep them.
+- **Stop could drop out with a large soundfont loaded.** The reset it sends took
+  longer than an audio block for an instrument of a thousand regions. It takes a
+  fraction of a millisecond now.
 - **The piano roll could show an empty grid after recording.** With a take
   recorded over the start of the region it showed, it could end up scrolled past
   the new take on Stop. It keeps its place on the timeline.
@@ -404,6 +491,10 @@ canonical source.
   built into release versions and ended the app when one failed. A file that set
   CC 512, one past the last CC there is, was enough. The checks are left out now,
   and the engine ignores such numbers.
+- **Some SoundFont instruments were silent.** Notes whose filter is wide open but
+  has a resonance came out next to nothing. In the FluidR3 bank those were the
+  hi-hats of the standard drum kit, the steel drums, the fiddle and the bright
+  grand piano, among others. They sound now.
 - **The MASTERING Target list could open twice.** At some UI scales, 80% and
   120% among them, the list closed and opened again a moment after a click, and
   a quick pick was lost. It opens once now.

@@ -29,6 +29,10 @@ std::optional<std::filesystem::path> resolveFixture (const std::string& logical)
 void applySessionDirectory (Session& session, const std::filesystem::path& dir);
 std::filesystem::path currentSessionDirectory (const Session& session);
 
+// Makes link lead to the folder target: a junction on Windows, which any account
+// may create, unlike a symbolic link.
+bool linkFolder (std::filesystem::path target, std::filesystem::path link);
+
 // What a running scenario is handed: the world it acts on, a way to drive audio
 // blocks without a device, fixtures, scratch space, and the deferred-completion
 // primitives. Message thread only.

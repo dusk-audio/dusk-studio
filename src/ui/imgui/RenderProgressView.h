@@ -22,6 +22,8 @@ struct RenderProgressState
     std::string warning;
     float progress = 0.0f;
     bool finished = false;
+    // Finished without a file for the reason in the status.
+    bool failed = false;
     bool cancelling = false;
     // Finished with a file written whose path is worth copying.
     bool canCopyPath = false;
@@ -40,7 +42,8 @@ struct RenderProgressServices
 
 // A render's progress: its title, where it writes, a warning when there is one, the
 // bar, and Cancel while it runs, then Close and Copy path once it stops. The same
-// rows as the bounce dialog it stands in for.
+// rows as the bounce dialog it stands in for. Why a render failed takes a sentence or
+// two, and the bar's room.
 class RenderProgressView final : public DuskPanelView
 {
 public:
@@ -64,7 +67,7 @@ public:
         Rect buttons[kNumButtons];
     };
     // At the dialog's size in design pixels; the warning row only when there is one.
-    static Layout layout (float width, float height, bool warning);
+    static Layout layout (float width, float height, bool warning, bool failed = false);
     static const char* buttonLabel (Button button) noexcept;
 
     explicit RenderProgressView (RenderProgressServices services);
