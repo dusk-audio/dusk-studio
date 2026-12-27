@@ -874,9 +874,9 @@ TEST_CASE ("LV2 state in another session's folder is copied and nothing there ch
     const auto before = contentsOf (root / "other");
 
     std::error_code ec;
-    SECTION ("an older save, with the files it shares")
+    const auto requireCopied = [&] (const stdfs::path& from)
     {
-        REQUIRE (borrowGeneration (slot, "save 1", copy, ec));
+        REQUIRE (borrowGeneration (from, "save 1", copy, ec));
         const auto cur = copy / "cur";
         CHECK (readText (cur / kStateFileName) == "save 1");
         CHECK (readText (cur / "loop.wav") == "save 1");
@@ -890,6 +890,38 @@ TEST_CASE ("LV2 state in another session's folder is copied and nothing there ch
         const auto isState = [&copy] (const auto& file) { return isWithin (copy, file); };
         CHECK (missingFileName (cur / "lost.wav", isState) == "lost.wav");
         CHECK (missingFileName (cur / "unplugged.wav", isState) == (samples / "unplugged.wav").u8string());
+    };
+    const auto own = root / "session" / "state" / "lv2" / "track01";
+    SECTION ("an older save, with the files it shares")
+    {
+        requireCopied (slot);
+    }
+    SECTION ("that save, as a link in the session's own folder")
+    {
+        stdfs::create_directories (own);
+        stdfs::create_directory_symlink (oldest, own / "cur");
+        requireCopied (own);
+    }
+    SECTION ("a save in the session's own folder, with links to the stores")
+    {
+        stdfs::create_directories (own);
+        stdfs::copy (oldest, own / "cur", stdfs::copy_options::recursive | stdfs::copy_options::copy_symlinks);
+        for (const char* store : { "copy", "link" })
+            stdfs::create_directory_symlink (slot / store, own / store);
+        stdfs::create_directory_symlink (slot.parent_path() / "track02", own.parent_path() / "track02");
+        requireCopied (own);
+    }
+    SECTION ("a save moved out of its slot, with a link to it there and one back to the store")
+    {
+        const auto moved = root / "archive" / "save";
+        writeText (moved / kStateFileName, "save 1");
+        writeText (own / "copy" / "bank.wav", "shared");
+        stdfs::create_symlink (own / "copy" / "bank.wav", moved / "bank.wav");
+        stdfs::create_directory_symlink (moved, own / "cur");
+        REQUIRE (borrowGeneration (own, "save 1", copy, ec));
+        const auto bank = copy / "cur" / "bank.wav";
+        CHECK_FALSE (stdfs::is_symlink (bank));
+        CHECK (readText (bank) == "shared");
     }
     SECTION ("a state none of its saves has")
     {

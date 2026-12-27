@@ -1214,7 +1214,12 @@ inline bool copyGeneration (const std::filesystem::path& generation, const std::
     ec.clear();
     std::filesystem::create_directories (target, ec);
     if (ec) return false;
-    const auto slots = slotsFolder (generation.parent_path());
+    // The slots the generation was found in, and the ones it is in by a link: another
+    // session's save can be in this one's slot that way.
+    const auto found = slotsFolder (generation.parent_path());
+    const auto actual = slotsFolder (normalizeStateDirectory (generation).parent_path());
+    const auto isStored = [&] (const std::filesystem::path& file)
+    { return isWithin (found, file) || isWithin (actual, file); };
     std::filesystem::recursive_directory_iterator it (generation, ec);
     const std::filesystem::recursive_directory_iterator end;
     while (! ec && it != end)
@@ -1225,8 +1230,11 @@ inline bool copyGeneration (const std::filesystem::path& generation, const std::
         if (std::filesystem::is_symlink (status))
         {
             const auto file = linkedFile (it->path());
+            // One in a store that is such a link is in the other session's folder, but
+            // the way to it shows that it is a store's, not the user's own.
+            const auto way = linkTargets (it->path());
             std::error_code unknown;
-            if (! isWithin (slots, file))
+            if (! isStored (file) && (way.empty() || ! isStored (way.back())))
                 std::filesystem::create_symlink (file, copy, ec);
             else if (std::filesystem::exists (file, unknown))
                 std::filesystem::copy (file, copy, std::filesystem::copy_options::recursive, ec);
