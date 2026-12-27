@@ -232,6 +232,34 @@ void keep (Result& result, const stdfs::path& sessionDir, std::chrono::system_cl
                  && ! writeNew (result, sessionDir, at, bytes, names.empty() ? std::string_view {} : names.back());
 }
 
+// Whether backups/ is there or can be made. A file of that name, or a link whose
+// folder has gone, is in the way.
+bool canHaveFolder (const stdfs::path& folder)
+{
+    const auto path = dusk::fs::nativeIOPath (folder);
+    std::error_code error;
+    return stdfs::is_directory (path, error)
+        || stdfs::symlink_status (path, error).type() == stdfs::file_type::not_found;
+}
+
+enum class Reading { NoFile, Read, Failed };
+
+Reading readCurrent (const stdfs::path& sessionDir, std::string& content, Result& result)
+{
+    const auto current = sessionDir / "session.json";
+    const auto path = dusk::fs::nativeIOPath (current);
+    std::error_code error;
+    auto status = stdfs::symlink_status (path, error);
+    if (status.type() == stdfs::file_type::not_found && (! error || error == std::errc::no_such_file_or_directory))
+        return Reading::NoFile;
+    if (stdfs::is_symlink (status)) status = stdfs::status (path, error);
+    if (! error && status.type() != stdfs::file_type::regular)
+        error = std::make_error_code (std::errc::invalid_argument);
+    if (! error && readAll (current, content, error)) return Reading::Read;
+    result.failures.push_back ({ current, error });
+    return Reading::Failed;
+}
+
 template <typename Work>
 Result guarded (const stdfs::path& sessionDir, Work&& work) noexcept
 {
@@ -317,32 +345,27 @@ Result keepCurrent (const std::filesystem::path& sessionDir, std::chrono::system
     {
         // A recovery save may still rename over a file it cannot read.
         result.unkept = true;
-        const auto current = sessionDir / "session.json";
-        const auto path = dusk::fs::nativeIOPath (current);
-        std::error_code error;
-        auto status = stdfs::symlink_status (path, error);
-        if (status.type() == stdfs::file_type::not_found && (! error || error == std::errc::no_such_file_or_directory))
-        {
-            result.unkept = false;
-            return;
-        }
-        if (stdfs::is_symlink (status)) status = stdfs::status (path, error);
-        if (error || status.type() != stdfs::file_type::regular)
-        {
-            result.failures.push_back ({ current, error ? error : std::make_error_code (std::errc::invalid_argument) });
-            return;
-        }
-
         std::string content;
-        if (! readAll (current, content, error))
-        {
-            result.failures.push_back ({ current, error });
-            return;
-        }
+        const auto current = readCurrent (sessionDir, content, result);
         // Named by the save, not by the file's own time: a copy that sorted
         // among old backups could fall to retention before the save lands.
-        keep (result, sessionDir, keptAt, content);
+        if (current == Reading::Read) keep (result, sessionDir, keptAt, content);
+        else result.unkept = current == Reading::Failed;
     });
+}
+
+bool canKeepCurrent (const std::filesystem::path& sessionDir) noexcept
+{
+    bool can = false;
+    guarded (sessionDir, [&] (Result& result)
+    {
+        std::string content;
+        const auto current = readCurrent (sessionDir, content, result);
+        can = current == Reading::NoFile
+           || (current == Reading::Read && otherSessionKeeping (sessionDir).empty()
+               && canHaveFolder (sessionDir / kFolder));
+    });
+    return can;
 }
 
 Result keepSaved (const std::filesystem::path& sessionDir, std::chrono::system_clock::time_point savedAt,

@@ -29,6 +29,15 @@ TEST_CASE ("The alert for a session that won't open names the file, the reason a
               "The session's MIDI is also kept as Standard MIDI Files in:\n\n    /music/Song/midi");
     CHECK (std::string (openalert::backupButton (report)) == "Open Newest Backup");
 
+    SECTION ("an offer that cannot replace the session.json there yet says so")
+    {
+        report.savesAtOnce = report.keepsFile = false;
+        const auto text = openalert::wontOpenMessage (report);
+        CHECK (text.find ("\n\nOpening one does not save it yet, because no copy of the session.json it would "
+                          "replace can be kept.\n\n") != std::string::npos);
+        CHECK (text.find ("at once") == std::string::npos);
+    }
+
     SECTION ("a backup that would not open offers the next older one")
     {
         report.file = "/music/Song/backups/20261108-142500Z_session.json";

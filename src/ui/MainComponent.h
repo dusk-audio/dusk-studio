@@ -374,6 +374,9 @@ private:
     juce::File getAutosaveFileFor (const juce::File& sessionDir) const;
     bool autosaveIsNewerThan (const juce::File& sessionJson, const std::filesystem::path& sessionDir) const;
     void deleteAutosaveFor   (const juce::File& sessionDir) const;
+    // Don't Save: the changes since the last save go, and the autosave with them. One
+    // that was opened and could not be saved yet stays, as nothing else holds that work.
+    void discardAutosave() const;
     // The folder writeAutosave and saveNotepadNow write into (see
     // savecheck::sidecarFolder). Empty when there is nowhere safe.
     std::filesystem::path sidecarFolder() const;

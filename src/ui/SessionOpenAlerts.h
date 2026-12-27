@@ -32,6 +32,7 @@ struct WontOpen
     bool        backupIsOlder = false;      // a backup has failed, and the one offered is older than it
     bool        discardsAutosave = false;   // opening the backup removes the session's autosave
     bool        keepsFile = false;          // opening an offer keeps the file in backups/
+    bool        savesAtOnce = true;         // no session.json is in the way that cannot be kept
     std::string midiFolder;                 // empty: the session has no midi folder
 };
 
@@ -57,7 +58,9 @@ inline std::string wontOpenMessage (const WontOpen& report)
         if (report.backup)
             text += std::string (report.backupIsOlder ? "\n    The next older backup" : "\n    The newest backup")
                   + from (report.backupTime);
-        text += "\n\nOpening one saves it as session.json at once.";
+        text += report.savesAtOnce
+            ? "\n\nOpening one saves it as session.json at once."
+            : "\n\nOpening one does not save it yet, because no copy of the session.json it would replace can be kept.";
         if (report.backup && report.discardsAutosave) text += " Opening the backup discards the autosave.";
         if (report.keepsFile) text += " The file that would not open is kept in backups/.";
     }

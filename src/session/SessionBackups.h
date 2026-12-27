@@ -72,6 +72,10 @@ bool isBackupName (std::string_view name) noexcept;
 // session.json needs no copy. A failed inspection or read sets unkept.
 Result keepCurrent (const std::filesystem::path& sessionDir, std::chrono::system_clock::time_point keptAt) noexcept;
 
+// Whether keepCurrent would find a session.json it can read, or none, and a backups folder
+// of this session's to keep it in. Writes nothing, so a full disk shows only once the copy is made.
+bool canKeepCurrent (const std::filesystem::path& sessionDir) noexcept;
+
 // After a save wrote bytes to session.json: keeps a copy named savedAt, unless
 // the newest backup already holds exactly these bytes.
 Result keepSaved (const std::filesystem::path& sessionDir, std::chrono::system_clock::time_point savedAt,

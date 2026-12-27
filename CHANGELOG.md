@@ -77,7 +77,8 @@ canonical source.
 - **Session won't open.** A session whose `session.json` is missing, cannot
   be read, is damaged or cannot be brought up to date raises an alert that
   says why, offers the session's autosave and newest backup, and names its
-  `midi/` folder. The one chosen is saved as `session.json` at once, and a
+  `midi/` folder. The one chosen is saved as `session.json` at once, unless
+  no copy of the file it replaces can be kept, which the alert says. A
   backup that fails too offers the next older one. A session saved by a
   newer Dusk Studio raises its own alert. Before, a failed open only showed
   "Load failed" in the status bar. A folder opened from the command line or
@@ -380,6 +381,10 @@ canonical source.
   one file the second stem replaced the first. Each stops the render now, and
   every file stays as it was. So does a bounce or export over a take that a
   track of the session plays.
+- **Don't Save could delete the only copy of recovered work.** With an autosave
+  opened that could not be saved as `session.json` yet, quitting or opening
+  another session without saving deleted it. It stays now, and the session
+  offers it again.
 - **An answer could go to the wrong session.** With another session opened from
   the file manager while Dusk Studio asked about a bounce, an export or a failed
   save, the answer acted on that one. It does nothing now.

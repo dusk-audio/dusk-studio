@@ -398,6 +398,7 @@ std::optional<ScenarioResult> runUnreadableSessionAlert (GuiHost& host, Scenario
     openalert::WontOpen report;
     report.file = sessionJson.u8string();
     report.problem = openalert::Problem::Unreadable;
+    report.savesAtOnce = false;
     report.backup = true;
     report.backupTime = savedTimeOf (backup);
     ctx.expect (! host.openSession (sessionJson), "the unreadable session.json reported a load");
@@ -407,8 +408,8 @@ std::optional<ScenarioResult> runUnreadableSessionAlert (GuiHost& host, Scenario
                 "the alert read '" + text + "'");
     ctx.expect (text.find ("The file could not be read.") != std::string::npos,
                 "the alert did not say the file could not be read");
-    ctx.expect (text.find ("kept in backups/") == std::string::npos,
-                "the alert promised to keep a file it cannot read");
+    ctx.expect (text.find ("kept in backups/") == std::string::npos && text.find ("at once") == std::string::npos,
+                "the alert promised to keep, or to replace, a file it cannot read");
 
     // Handed over from outside, as the command line and a second launch do, a
     // folder with no session's files in it is ignored, and one with them opens.
@@ -700,9 +701,25 @@ std::optional<ScenarioResult> runRecoveryKeepsWhatItReplaces (GuiHost& host, Sce
 
         // The autosave is, and it takes the damaged file's place on the same terms.
         ctx.expect (saveFixture (folder, autosave, -2.0f), "could not write the autosave");
-        ctx.expect (host.openSession (sessionJson) && host.answerRecovery (GuiHost::Recovery::Recover),
+        ctx.expect (host.openSession (sessionJson) && host.answerRecovery (GuiHost::Recovery::LoadSaved),
                     "the autosave was not offered for recovery");
     } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        const auto text = host.modalText();
+        ctx.expect (text.find ("\n    The autosave, from ") != std::string::npos
+                        && text.find ("\n\nOpening one does not save it yet, ") != std::string::npos
+                        && text.find ("kept in backups/") == std::string::npos,
+                    "the alert over a session.json that cannot be kept read '" + text + "'");
+        ctx.expect (host.clickModalButton ("Cancel"), "the alert that offers the autosave has no Cancel");
+    },
+    [&host] { return host.modalText().rfind (openalert::kWontOpenTitle, 0) == 0; },
+    "Load saved session on the damaged session.json raised no alert" });
+    steps->push_back ({ 0, [&host, &ctx, sessionJson]
+    {
+        ctx.expect (host.openSession (sessionJson) && host.answerRecovery (GuiHost::Recovery::Recover),
+                    "the autosave was not offered again after Cancel");
+    }, [&host] { return host.modalStackEmpty(); }, "Cancel left the alert up" });
     steps->push_back ({ 0, [&ctx, &session, autosave, expectSpared, damaged]
     {
         expectSpared ("Recover autosave", damaged);

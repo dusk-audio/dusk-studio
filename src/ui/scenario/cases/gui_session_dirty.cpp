@@ -715,7 +715,7 @@ std::optional<ScenarioResult> runHostedEdits (GuiHost& host, ScenarioContext& ct
 // Recover writes the recovered state to session.json straight away. When that
 // write fails, the recovered work exists only in memory and in the recovery
 // file, so the session stays unsaved and keeps the file, however its controls
-// move afterwards, until a save succeeds.
+// move afterwards, until a save succeeds. Don't Save leaves the file as well.
 std::optional<ScenarioResult> runRecoverySaveFailure (GuiHost& host, ScenarioContext& ctx)
 {
     auto& session = ctx.session();
@@ -772,6 +772,23 @@ std::optional<ScenarioResult> runRecoverySaveFailure (GuiHost& host, ScenarioCon
         ctx.expect (host.sessionDirty(), "reverting an edit made the unsaved recovered session read as saved");
     }, [&host] { return ! host.modalStackEmpty(); }, "the failed recovery save raised no alert" });
     pushQuitAsksSteps (host, ctx, *steps, "quitting after a failed recovery save did not ask to save");
+    steps->push_back ({ 0, [&host, launch] { host.requestSessionSwitch (launch); } });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickModalButton ("Don't Save"), "the session switch did not offer Don't Save"); },
+    [&host] { return host.modalText().find ("Save changes before opening another session?") != std::string::npos; },
+    "switching sessions after a failed recovery save did not ask to save" });
+    steps->push_back ({ 0, [&host, &ctx, canonical, autosave]
+    {
+        ctx.expect (fs::exists (autosave) && nearly (savedFaderOf (autosave), -6.0f),
+                    "Don't Save deleted the only copy of the recovered work");
+        ctx.expect (host.openSession (canonical) && host.answerRecovery (GuiHost::Recovery::Recover),
+                    "the recovered work was not offered again");
+    }, [&host, &session, launch]
+    { return host.modalStackEmpty() && currentSessionDirectory (session) == launch.parent_path(); },
+    "Don't Save did not open the other session" });
+    steps->push_back ({ 0, [&host] { drainModals (host); },
+                        [&host] { return host.modalText().find ("Save failed") != std::string::npos; },
+                        "the second failed recovery save raised no alert" });
     steps->push_back ({ 0, [blocker]
     {
         std::error_code error;

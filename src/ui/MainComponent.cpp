@@ -3630,7 +3630,7 @@ void MainComponent::guardUnsavedThen (const juce::String& title,
                 // Discarding changes - delete the current session's autosave
                 // (still the OLD dir here) so it doesn't later offer to
                 // "recover" the work just thrown away. Mirrors requestQuit.
-                s->deleteAutosaveFor (toFile (s->sidecarFolder()));
+                s->discardAutosave();
                 (*go)();
             }
             if (auto* s = safe.getComponent()) s->maybeStartStartupPluginScan();
@@ -4250,6 +4250,11 @@ void MainComponent::deleteAutosaveFor (const juce::File& sessionDir) const
     if (autosave.existsAsFile()) autosave.deleteFile();
 }
 
+void MainComponent::discardAutosave() const
+{
+    if (savedBaselineOnDisk) deleteAutosaveFor (toFile (sidecarFolder()));
+}
+
 static std::filesystem::path privateUnsavedFolder()
 {
     const auto config = dusk::fs::appConfigDir();
@@ -4631,7 +4636,7 @@ void MainComponent::requestQuit()
         {
             if (auto* self = safeThis.getComponent())
             {
-                self->deleteAutosaveFor (toFile (self->sidecarFolder()));
+                self->discardAutosave();
                 // The user explicitly chose Don't Save for every dirty part of
                 // the session, including the notepad sidecar. Prevent the
                 // staged shutdown's normal sidecar flush from overriding that
@@ -5133,9 +5138,11 @@ void MainComponent::showOpenFailure (const std::filesystem::path& failed, const 
         // Any load but the autosave's own removes it.
         report.discardsAutosave = hasAutosave;
     }
+    report.savesAtOnce = sessionbackups::canKeepCurrent (dir);
     // A file that cannot be read cannot be copied, so nothing keeps it.
     report.keepsFile = failedType == stdfs::file_type::regular && report.problem != openalert::Problem::Unreadable
-                    && (isBackupOf (failed, dir) || savecheck::isSameLocation (failed, dir / "session.json"));
+                    && (isBackupOf (failed, dir)
+                        || (report.savesAtOnce && savecheck::isSameLocation (failed, dir / "session.json")));
     if (stdfs::is_directory (dusk::fs::nativeIOPath (dir / "midi"), ec))
         report.midiFolder = (dir / "midi").u8string();
 

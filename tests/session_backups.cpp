@@ -193,6 +193,7 @@ TEST_CASE ("A session.json about to be replaced is kept when no backup holds it"
 
     SECTION ("no session.json keeps nothing")
     {
+        CHECK (backups::canKeepCurrent (dir));
         const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
         CHECK (result.written.empty());
         CHECK (result.failures.empty());
@@ -203,6 +204,7 @@ TEST_CASE ("A session.json about to be replaced is kept when no backup holds it"
     SECTION ("a folder at session.json is not a missing file")
     {
         REQUIRE (stdfs::create_directory (current));
+        CHECK_FALSE (backups::canKeepCurrent (dir));
         const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
         CHECK (result.unkept);
         REQUIRE (result.failures.size() == 1);
@@ -216,9 +218,11 @@ TEST_CASE ("A session.json about to be replaced is kept when no backup holds it"
         write (current, "the only copy");
         stdfs::permissions (current, stdfs::perms::none);
         const bool readable = std::ifstream (current).is_open();
+        const bool canKeep = backups::canKeepCurrent (dir);
         const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
         stdfs::permissions (current, stdfs::perms::owner_read | stdfs::perms::owner_write);
         if (readable) SKIP ("file permissions do not stop this process reading");
+        CHECK_FALSE (canKeep);
         CHECK (result.unkept);
         REQUIRE (result.failures.size() == 1);
         CHECK (result.failures.front().path == current);
@@ -230,6 +234,7 @@ TEST_CASE ("A session.json about to be replaced is kept when no backup holds it"
     {
         SECTION ("a loop") { stdfs::create_symlink (current, current); }
         SECTION ("a missing target") { stdfs::create_symlink (dir / "offline", current); }
+        CHECK_FALSE (backups::canKeepCurrent (dir));
         const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
         CHECK (result.unkept);
         REQUIRE (result.failures.size() == 1);
@@ -241,6 +246,7 @@ TEST_CASE ("A session.json about to be replaced is kept when no backup holds it"
     {
         write (dir / "original", "the linked session");
         stdfs::create_symlink ("original", current);
+        CHECK (backups::canKeepCurrent (dir));
         const auto result = backups::keepCurrent (dir, utc (kNovember8th143005));
         CHECK_FALSE (result.unkept);
         REQUIRE (result.written.size() == 1);
@@ -251,14 +257,23 @@ TEST_CASE ("A session.json about to be replaced is kept when no backup holds it"
     SECTION ("a session.json that cannot be kept is reported")
     {
         write (current, "{}");
-        write (folder, "not a folder");
+        SECTION ("a file where the folder goes") { write (folder, "not a folder"); }
+        SECTION ("a link whose folder has gone")
+        {
+            stdfs::create_directory (dir / "larger drive");
+            duskstudio::test::linkFolder (dir / "larger drive", folder);
+            stdfs::remove (dir / "larger drive");
+        }
+        CHECK_FALSE (backups::canKeepCurrent (dir));
         CHECK (backups::keepCurrent (dir, utc (kNovember8th143005)).unkept);
-        CHECK (read (folder) == "not a folder");
+        CHECK (read (current) == "{}");
     }
 
     SECTION ("a session.json with no backup is kept under the save's time")
     {
         write (current, "{\"edited\":\"by hand\"}");
+        CHECK (backups::canKeepCurrent (dir));
+        CHECK_FALSE (stdfs::exists (folder));
         const auto result = backups::keepCurrent (dir, utc (kNovember8th143005) + std::chrono::milliseconds (500));
         CHECK (result.failures.empty());
         CHECK_FALSE (result.unkept);
@@ -453,6 +468,7 @@ TEST_CASE ("A session keeps no backups in another session's folder and is offere
     {
         CAPTURE (name);
         write (original / name, "the other session's");
+        CHECK_FALSE (backups::canKeepCurrent (dir));
         for (const auto& result : { backups::keepCurrent (dir, Clock::now()),
                                     backups::keepSaved (dir, Clock::now(), "this session's") })
         {
@@ -470,6 +486,7 @@ TEST_CASE ("A session keeps no backups in another session's folder and is offere
 
     // With no session beside them they are this one's own, on a larger drive for example.
     CHECK (backups::newest (dir) == dir / "backups" / old.back());
+    CHECK (backups::canKeepCurrent (dir));
     const auto result = backups::keepCurrent (dir, Clock::now());
     CHECK (result.failures.empty());
     CHECK_FALSE (result.unkept);
