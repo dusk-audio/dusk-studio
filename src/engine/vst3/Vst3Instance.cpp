@@ -31,6 +31,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <thread>
 #include <utility>
 
 namespace duskstudio::vst3
@@ -122,15 +123,19 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
     // Held to queue a change, and over params, because the editor of a bridged plug-in
     // may send its edits from a thread of its own. processBlock never takes it.
     std::mutex queueLock;
+    std::atomic<std::uint64_t> changesQueued { 0 };   // written with the lock held
+    std::map<uint32_t, std::uint64_t> newestChange;   // of each parameter: changesQueued with it included
 
     // With the lock held.
     void queueChange (uint32_t id, double value)
     {
-        if (waitingChanges.empty() && paramRing.push ({ id, value })) return;
+        const ParamChange change { id, value };
+        newestChange[id] = ++changesQueued;
+        if (waitingChanges.empty() && paramRing.push (change)) return;
         const auto older = std::find_if (waitingChanges.begin(), waitingChanges.end(),
-                                         [id] (const ParamChange& change) { return change.id == id; });
+                                         [id] (const ParamChange& waiting) { return waiting.id == id; });
         if (older != waitingChanges.end()) waitingChanges.erase (older);
-        waitingChanges.push_back ({ id, value });
+        waitingChanges.push_back (change);
         fillRing();
     }
 
@@ -140,6 +145,33 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
         auto next = waitingChanges.begin();
         while (next != waitingChanges.end() && paramRing.push (*next)) ++next;
         waitingChanges.erase (waitingChanges.begin(), next);
+    }
+
+    std::thread::id controllerThread;   // create()'s
+    // changesQueued when kParamValuesChanged last arrived, until the timer has seen to it.
+    std::atomic<std::uint64_t> valuesNewAfter { 0 };
+
+    // A preset picked in the editor goes straight to the processor, past the changes
+    // still queued from before it, which would end up on top of it. The controller
+    // shows the preset's values, so those follow. A change queued since is newer than
+    // the preset, and the controller may not show it yet: DAF's leaves out a value of
+    // the host's that a block is about to bring. The controller's thread, without the lock.
+    void queueCurrentValues (std::uint64_t olderThanPreset)
+    {
+        if (olderThanPreset == 0 || ! controller) return;
+        std::map<uint32_t, double> stillQueued;   // the newest value of each
+        const auto note = [&stillQueued] (const ParamChange& change) { stillQueued[change.id] = change.value; };
+        {
+            const std::lock_guard<std::mutex> lock (queueLock);
+            paramRing.peek (note);
+            std::for_each (waitingChanges.begin(), waitingChanges.end(), note);
+        }
+        for (const auto& [id, queued] : stillQueued)
+        {
+            const double current = controller->getParamNormalized ((Vst::ParamID) id);
+            const std::lock_guard<std::mutex> lock (queueLock);
+            if (newestChange[id] <= olderThanPreset && ! sameValue (current, queued)) queueChange (id, current);
+        }
     }
 
     // How many blocks, or zero-sample calls, take everything queued now.
@@ -451,8 +483,8 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
     }
     void onRestartComponent (int32_t flags) override
     {
-        // Flag-only: all work that can allocate or call back into the component
-        // is deferred to the engine's message-thread drain timer.
+        // Flags for the engine's message-thread drain timer, which does all work
+        // that can allocate or call back into the component.
         if ((flags & Vst::RestartFlags::kParamTitlesChanged) != 0)
             paramInfoChanged.store (true, std::memory_order_relaxed);
         if ((flags & Vst::RestartFlags::kMidiCCAssignmentChanged) != 0)
@@ -465,6 +497,13 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
         if ((flags & (Vst::RestartFlags::kParamValuesChanged
                       | Vst::RestartFlags::kMidiCCAssignmentChanged)) != 0)
             markStateChanged();
+        if ((flags & Vst::RestartFlags::kParamValuesChanged) != 0)
+        {
+            const auto queued = changesQueued.load (std::memory_order_relaxed);
+            valuesNewAfter.store (queued, std::memory_order_release);
+            // The next block may come before the timer does.
+            if (std::this_thread::get_id() == controllerThread) queueCurrentValues (queued);
+        }
     }
 
     void destroy()
@@ -513,6 +552,7 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
             component->terminate();
         component = nullptr;
         created = keepsState = false;
+        valuesNewAfter.store (0, std::memory_order_relaxed);
         processData.unprepare();
     }
 };
@@ -640,6 +680,7 @@ void Vst3Instance::setParamValue (uint32_t id, double value) noexcept
 
 void Vst3Instance::moveWaitingChanges()
 {
+    impl->queueCurrentValues (impl->valuesNewAfter.exchange (0, std::memory_order_acquire));
     const std::lock_guard<std::mutex> lock (impl->queueLock);
     impl->fillRing();
 }
@@ -652,6 +693,7 @@ std::uint64_t Vst3Instance::stateRevision() const noexcept
 bool Vst3Instance::flushPendingWrites()
 {
     auto& d = *impl;
+    moveWaitingChanges();
     auto calls = d.created ? d.blocksToDeliver() : 0;
     if (calls == 0) return true;
     // The SDK allows a parameter flush only between setActive (true) and
@@ -771,6 +813,7 @@ bool Vst3Instance::create (const Vst3Bundle& bundle, const std::string& classId,
     if (impl->component->initialize (hostApp) != kResultOk)
     { errorOut = "component initialize() failed"; impl->component = nullptr; return false; }
     impl->created = true;   // terminate() is owed from here on
+    impl->controllerThread = std::this_thread::get_id();
 
     impl->processor = FUnknownPtr<Vst::IAudioProcessor> (impl->component);
     if (! impl->processor)
@@ -924,6 +967,7 @@ bool Vst3Instance::reactivate (double sampleRate, int maxBlockFrames, std::strin
     // The blocks of a render outrun the timer that refills the ring, so changes the
     // first block has no room for go in now, before the restart reads the latency
     // they lead to.
+    moveWaitingChanges();
     if (impl->blocksToDeliver() > 1) flushPendingWrites();
 
     // VST3 renegotiates rate/block through setupProcessing on the SAME instance,

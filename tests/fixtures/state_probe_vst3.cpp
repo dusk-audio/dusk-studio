@@ -13,9 +13,10 @@ namespace
 {
 namespace Probe = duskstudio::test::stateprobevst3;
 
-// The processor keeps its own copy of the gain, changed only by parameter
-// changes delivered to process() and saved as the component state, the way a
-// processor separate from its controller does.
+// The processor keeps its own copy of the gain, changed by parameter changes
+// delivered to process() and saved as the component state, the way a processor
+// separate from its controller does. A preset picked in the editor changes it at
+// once, and the host is told that the values are new, as DAF plug-ins do it.
 class StateProbeEffect final : public SingleComponentEffect
 {
 public:
@@ -55,6 +56,14 @@ public:
                                  ParameterInfo::kNoFlags, Probe::kStateAnswer, kB);
         parameters.addParameter (STR16 ("Late Gain"), nullptr, 0, 0.0,
                                  ParameterInfo::kNoFlags, Probe::kLateGain, kB);
+        parameters.addParameter (STR16 ("Knob"), nullptr, 0, 0.0,
+                                 ParameterInfo::kNoFlags, Probe::kKnob, kB);
+        parameters.addParameter (STR16 ("Preset"), nullptr, 0, 0.0,
+                                 ParameterInfo::kNoFlags, Probe::kPreset, kB);
+        parameters.addParameter (STR16 ("Behind"), nullptr, 1, 0.0,
+                                 ParameterInfo::kNoFlags, Probe::kBehind, kB);
+        parameters.addParameter (STR16 ("Meanwhile"), nullptr, 0, 0.0,
+                                 ParameterInfo::kNoFlags, Probe::kMeanwhile, kB);
         return kResultOk;
     }
 
@@ -65,17 +74,32 @@ public:
             stateAnswer = value > 0.9 ? kInternalError
                         : value > 0.6 ? kResultFalse
                         : value > 0.3 ? kNotImplemented : kResultOk;
+        if (id == Probe::kGain && isBehind()) return kResultOk;
+        if (id == Probe::kKnob) turnKnob (value);
+        if (id == Probe::kPreset)
+        {
+            dspGain = value;
+            SingleComponentEffect::setParamNormalized (Probe::kGain, value);
+            if (componentHandler != nullptr) componentHandler->restartComponent (kParamValuesChanged);
+        }
         return SingleComponentEffect::setParamNormalized (id, value);
     }
 
     ParamValue PLUGIN_API getParamNormalized (ParamID id) override
     {
+        const auto held = SingleComponentEffect::getParamNormalized (id);
+        const auto meanwhile = SingleComponentEffect::getParamNormalized (Probe::kMeanwhile);
+        if (id == Probe::kGain && meanwhile > 0.0)
+        {
+            SingleComponentEffect::setParamNormalized (Probe::kMeanwhile, 0.0);
+            turnKnob (meanwhile);
+        }
         switch (id)
         {
             case Probe::kFlushes:     return (double) flushes / Probe::kCounterScale;
             case Probe::kQueueErrors: return (double) queueErrors / Probe::kCounterScale;
             case Probe::kActivations: return (double) activations / Probe::kCounterScale;
-            default:                  return SingleComponentEffect::getParamNormalized (id);
+            default:                  return held;
         }
     }
 
@@ -107,8 +131,9 @@ public:
                 if (queue == nullptr || queue->getParameterId() != Probe::kGain) continue;
                 int32 offset = 0;
                 ParamValue value = 0.0;
-                if (queue->getPoint (queue->getPointCount() - 1, offset, value) == kResultTrue)
-                    dspGain = value;
+                if (queue->getPoint (queue->getPointCount() - 1, offset, value) != kResultTrue) continue;
+                dspGain = value;
+                if (isBehind()) SingleComponentEffect::setParamNormalized (Probe::kGain, value);
             }
         if (data.numSamples == 0) return kResultOk;
 
@@ -172,6 +197,14 @@ public:
     }
 
 private:
+    bool isBehind() { return SingleComponentEffect::getParamNormalized (Probe::kBehind) >= 0.5; }
+
+    void turnKnob (double gain)
+    {
+        SingleComponentEffect::setParamNormalized (Probe::kGain, gain);
+        performEdit (Probe::kGain, gain);
+    }
+
     // Turns a call down before it reads anything the call brought.
     tresult refuse()
     {

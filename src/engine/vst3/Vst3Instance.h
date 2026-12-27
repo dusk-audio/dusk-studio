@@ -90,7 +90,8 @@ public:
 
     // Message thread, from the engine's drain timer. An insert that runs no blocks
     // takes no changes in, so more can be queued than its next block takes: the rest
-    // follows from here.
+    // follows from here. So do the values of a preset the plug-in announced from a
+    // thread of its own, behind those queued before it.
     void moveWaitingChanges();
 
     // The editor asked to resize through IPlugFrame (message thread). The active

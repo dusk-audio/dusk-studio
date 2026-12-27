@@ -414,8 +414,10 @@ canonical source.
 - **A knob or a preset could undo the other.** In an LV2 insert that was
   bypassed or asleep, a knob turned after a preset was picked, or turned back
   to where it had been, could be missing from the save and from the sound. Of
-  two LV2 presets picked one after the other the first could win. What you set
-  last is what the plug-in plays and saves now.
+  two LV2 presets picked one after the other the first could win. A VST3 preset
+  picked in such an insert lost to a knob that a MIDI controller or the editor
+  had moved before it. What you set last is what the plug-in plays and saves
+  now.
 - **A save could leave out a plug-in's change without a word.** A CLAP, VST3,
   LV2 or Audio Unit plug-in that failed to return its settings was saved with
   the earlier ones, and the change counted as saved. So did a change the plug-in

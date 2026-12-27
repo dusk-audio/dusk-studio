@@ -27,9 +27,11 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -474,6 +476,70 @@ TEST_CASE ("VST3 edits that outrun the blocks reach the plug-in and the save",
     CHECK (probe.counter (Probe::kQueueErrors) == 0);
 
     // Nothing is left behind that would make a saved session count as changed.
+    const auto settled = probe.instance.stateRevision();
+    probe.instance.moveWaitingChanges();
+    probe.process();
+    CHECK (probe.instance.stateRevision() == settled);
+}
+
+// A preset picked in the editor goes into the plug-in at once, while the knob moves
+// from before it wait for a block.
+TEST_CASE ("A VST3 plug-in ends with the gain the user set last, from the knob or a preset",
+           "[vst3][instance][state][regression]")
+{
+    // k3 turns the knob in the editor to 0.3, d3 drags it there in more steps than the
+    // queue holds, and m3 is a MIDI-bound control doing it. p7 is a preset with a gain
+    // of 0.7, and o7 one that the plug-in announces from a thread of its own. After w4
+    // the editor turns the knob to 0.4 while the host is taking in the next preset, as
+    // that of a bridged plug-in may. The gain starts at 0.5.
+    const auto [edits, expected] = GENERATE (table<std::string, double> (
+        { { "p7", 0.7 }, { "k3 p7", 0.7 }, { "p7 k3", 0.3 }, { "k3 p7 k4", 0.4 }, { "k3 p7 k4 p6", 0.6 },
+          { "d3 p7", 0.7 }, { "p7 d3", 0.3 }, { "d3 p7 k4", 0.4 }, { "m3 p7", 0.7 }, { "m3 p5", 0.5 },
+          { "p7 m3", 0.3 }, { "k3 p7 m4", 0.4 }, { "d3 p7 m4", 0.4 }, { "k3 o7", 0.7 }, { "d3 o7", 0.7 },
+          { "k3 o7 k4", 0.4 }, { "k3 o7 m4", 0.4 }, { "k3 w4 p7", 0.4 }, { "k3 w4 o7", 0.4 } }));
+    enum class Taken { ByBlocks, BySave, ByRestart };
+    const auto taken = GENERATE (Taken::ByBlocks, Taken::BySave, Taken::ByRestart);
+    const bool behind = GENERATE (false, true);
+    CAPTURE (edits, (int) taken, behind);
+
+    ProbeInstance probe;
+    probe.instance.setParamValue (Probe::kBehind, behind ? 1.0 : 0.0);
+    probe.process();
+    auto& controller = *static_cast<Steinberg::Vst::IEditController*> (probe.instance.editController());
+    for (std::size_t at = 0; at < edits.size(); at += 3)
+    {
+        const char kind = edits[at];
+        const double value = (edits[at + 1] - '0') / 10.0;
+        const auto pick = [&] { controller.setParamNormalized (Probe::kPreset, value); };
+        if (kind == 'k') controller.setParamNormalized (Probe::kKnob, value);
+        if (kind == 'd')
+            for (int i = 0; i <= 1000; ++i)
+            {
+                probe.handler().performEdit (Probe::kGroupA1, i / 1000.0);
+                controller.setParamNormalized (Probe::kKnob, value * i / 1000);
+            }
+        if (kind == 'm') probe.instance.setParamValue (Probe::kGain, value);
+        if (kind == 'w') controller.setParamNormalized (Probe::kMeanwhile, value);
+        if (kind == 'p') pick();
+        if (kind == 'o') std::thread (pick).join();
+    }
+
+    if (taken == Taken::BySave) REQUIRE (probe.instance.flushPendingWrites());
+    if (taken == Taken::ByRestart) REQUIRE (probe.instance.reactivate (96000.0, kFrames, probe.error));
+    // What a thread of the plug-in's own announces waits for the engine's timer.
+    if (edits.find ('o') != std::string::npos) probe.instance.moveWaitingChanges();
+    if (taken != Taken::BySave)
+        for (int block = 0; block < 4; ++block)
+        {
+            probe.process();
+            probe.instance.moveWaitingChanges();
+        }
+    std::vector<std::uint8_t> saved;
+    REQUIRE (probe.instance.saveState (saved));
+    CHECK_THAT (restoredGain (saved), WithinAbs (expected, 1e-12));
+    CHECK_THAT (probe.value (Probe::kGain), WithinAbs (expected, 1e-12));
+    CHECK (probe.counter (Probe::kQueueErrors) == 0);
+
     const auto settled = probe.instance.stateRevision();
     probe.instance.moveWaitingChanges();
     probe.process();

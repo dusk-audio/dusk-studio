@@ -29,6 +29,7 @@ public:
 
     // Single consumer (audio thread): fn(item) per queued item, oldest first, at
     // most maxItems. They stay queued until discard(). Returns how many there were.
+    // The producer may look too: only its own push() writes a slot.
     template <typename Fn>
     uint32_t peek (Fn&& fn, uint32_t maxItems = Capacity) const noexcept
     {
