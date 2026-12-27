@@ -14,7 +14,7 @@ struct RenderDestination
 {
     struct Existing
     {
-        std::filesystem::path location;   // every link followed; empty when that failed
+        std::filesystem::path location;   // every link followed
         std::uintmax_t size = 0;
         std::filesystem::file_time_type modified {};
 

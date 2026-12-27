@@ -230,7 +230,7 @@ const char* loadingRefusal (const AudioEngine& engine)
 // A render on its way to `destination`, in a folder of its own beside it.
 struct BounceEngine::StagedRender
 {
-    std::filesystem::path destination, folder, file;
+    std::filesystem::path chosen, destination, folder, file;
     std::optional<RenderDestination::Existing> previous;
 
     StagedRender() = default;
@@ -255,16 +255,18 @@ struct BounceEngine::StagedRender
     std::error_code prepareToPublish()
     {
         if (! previous) return {};
-        std::error_code error;
-        if (! std::filesystem::exists (target(), error))
+        // A link the user chose can come to lead elsewhere while its old target stays.
+        if (const auto now = RenderDestination::existingAt (chosen); now != previous)
         {
+            std::error_code unknown, targetUnknown;
+            const bool taken = std::filesystem::exists (dusk::fs::nativeIOPath (chosen), unknown)
+                            || std::filesystem::exists (target(), targetUnknown);
+            if (taken || unknown || targetUnknown) return std::make_error_code (std::errc::file_exists);
             // Deleted while the render ran, so the name is free.
-            if (! error) previous.reset();
-            return error;
+            previous.reset();
+            return {};
         }
-        if (RenderDestination::existingAt (destination) != previous)
-            return std::make_error_code (std::errc::file_exists);
-        error = replacementAccess (target());
+        const auto error = replacementAccess (target());
         return error ? error : copyAccessPermissions (target(), dusk::fs::nativeIOPath (file));
     }
 
@@ -531,8 +533,9 @@ BounceEngine::makeStagedWriter (const RenderDestination& destination, std::strin
 
     std::error_code error;
     auto& staged = renders[index];
-    staged.destination = destination.file;
+    staged.chosen = destination.file;
     staged.previous = RenderDestination::existingAt (destination.file);
+    staged.destination = staged.previous ? staged.previous->location : staged.chosen;
     const auto taken = std::make_error_code (std::errc::file_exists).message();
     if (! staged.previous)
     {
@@ -545,8 +548,7 @@ BounceEngine::makeStagedWriter (const RenderDestination& destination, std::strin
         if (! destination.replaces) return refuse (taken);
         if (staged.previous != destination.replaces)
             return refuse ("the file there has changed since you chose it");
-        staged.destination = std::filesystem::canonical (staged.target(), error);
-        if (! error) error = replacementAccess (staged.target());
+        error = replacementAccess (staged.target());
         if (error) return refuse (error.message());
         if (renderMode == Mode::MasteringChain
             && std::filesystem::equivalent (staged.target(), dusk::fs::nativeIOPath (masteringSource), error))
@@ -578,7 +580,7 @@ std::string BounceEngine::publish (std::vector<StagedRender>& renders)
 {
     const auto refuse = [] (const StagedRender& render, const std::error_code& why)
     {
-        return "Could not replace " + render.destination.filename().u8string() + ": " + why.message();
+        return "Could not replace " + render.chosen.filename().u8string() + ": " + why.message();
     };
 
     for (auto& render : renders)

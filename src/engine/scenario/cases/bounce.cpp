@@ -1838,7 +1838,7 @@ private:
    #endif
 };
 
-enum class Ending { Finished, Cancelled, DiskFull, DiskFullAtTheEnd, StemTaken, TakenAtTheStart };
+enum class Ending { Finished, Cancelled, DiskFull, DiskFullAtTheEnd, StemTaken, TakenAtTheStart, Redirected, Deleted };
 
 struct OverwriteLeg
 {
@@ -1879,11 +1879,15 @@ std::vector<OverwriteLeg> overwriteLegs (std::int64_t length)
        #if ! defined (_WIN32)
         legs.push_back ({ name + ", disk full part way", render, Ending::DiskFull });
         legs.push_back ({ name + ", disk full at the end", render, Ending::DiskFullAtTheEnd });
+        if (render.mode == Mode::MasterMix && render.format == Format::Wav && ! render.realtime)
+            legs.push_back ({ name + ", link redirected during render", render, Ending::Redirected });
        #endif
         if (render.mode == Mode::Stems)
             legs.push_back ({ name + ", a stem's name taken meanwhile", render, Ending::StemTaken });
         if (render.mode != Mode::FreezeTrack)
             legs.push_back ({ name + ", a name taken before the worker ran", render, Ending::TakenAtTheStart });
+        if (! render.realtime && render.mode != Mode::FreezeTrack)
+            legs.push_back ({ name + ", the earlier file deleted meanwhile", render, Ending::Deleted });
         legs.push_back ({ name + ", finished", render, Ending::Finished });
     }
     return legs;
@@ -1893,8 +1897,8 @@ std::vector<OverwriteLeg> overwriteLegs (std::int64_t length)
 // stem set only when every stem can. Cancelled, out of disk space part way or as
 // the file is finished, or kept from placing one stem, it leaves every earlier
 // file byte for byte and nothing of its own. A file that was not there when it
-// was started, which nobody was asked about, stops it. A freeze writes to a new name, so
-// an unfinished one leaves no file.
+// was started, which nobody was asked about, stops it. One deleted while the render ran
+// frees its name. A freeze writes to a new name, so an unfinished one leaves no file.
 std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ctx)
 {
     static constexpr int kLength = 24000;
@@ -1926,6 +1930,16 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
         std::filesystem::create_directories (folder, folderError);
         const auto out = folder / (mp3 ? "song.mp3" : "song.wav");
         std::vector<std::filesystem::path> outputs { out };
+        if (ending == Ending::Redirected)
+        {
+            outputs.front() = folder / "original.wav";
+            std::filesystem::create_symlink (outputs.front(), out, folderError);
+            if (! ctx.expect (! folderError, label + ": " + folderError.message()))
+            {
+                ctx.complete (ctx.verdict());
+                return;
+            }
+        }
         if (leg.render.mode == BounceEngine::Mode::Stems)
         {
             outputs.clear();
@@ -1946,13 +1960,21 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
         {
             if (ending == Ending::TakenAtTheStart) writeBytes (taken, earlier);
         },
-        [ending, disk, taken, earlier] (BounceEngine& bounce, float progress)
+        [ending, disk, taken, earlier, out] (BounceEngine& bounce, float progress)
         {
             if (progress <= 0.0f) return;
             std::error_code ignored;
             if (ending == Ending::Cancelled) bounce.cancel();
             if (ending == Ending::DiskFull || (ending == Ending::DiskFullAtTheEnd && progress >= 1.0f)) disk->fill();
             if (ending == Ending::StemTaken && ! std::filesystem::exists (taken, ignored)) writeBytes (taken, earlier);
+            if (ending == Ending::Deleted && fileBytes (taken) == earlier) std::filesystem::remove (taken, ignored);
+            if (ending == Ending::Redirected && std::filesystem::equivalent (out, taken, ignored))
+            {
+                const auto other = out.parent_path() / "other.wav";
+                writeBytes (other, "other mix");
+                std::filesystem::remove (out, ignored);
+                std::filesystem::create_symlink (other, out, ignored);
+            }
         });
         if (run == nullptr) return;
 
@@ -1968,7 +1990,7 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
             disk->clear();
             ctx.note (label + ": " + (run->ok ? "finished" : run->error));
 
-            const bool finished = ending == Ending::Finished;
+            const bool finished = ending == Ending::Finished || ending == Ending::Deleted;
             ctx.expect (run->ok == finished, label + ": reported " + (run->ok ? "success" : "'" + run->error + "'"));
             if (ending == Ending::Cancelled)
                 ctx.expect (run->error == BounceEngine::kCancelledError && run->bounce->getRenderedSamples() > 0,
@@ -1983,7 +2005,10 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
                 ctx.expect (run->error.rfind ("Could not write " + taken.filename().u8string() + ": ", 0) == 0,
                             label + ": did not name the file: '" + run->error + "'");
 
-            ctx.expect (filesIn (folder) == (freeze && ! finished ? 0 : (int) outputs.size()),
+            if (ending == Ending::Redirected)
+                ctx.expect (fileBytes (folder / "song.wav") == "other mix", label + ": the new target changed");
+            const int expectedFiles = ending == Ending::Redirected ? 3 : freeze && ! finished ? 0 : (int) outputs.size();
+            ctx.expect (filesIn (folder) == expectedFiles,
                         label + ": left " + std::to_string (filesIn (folder)) + " files in the folder");
             for (const auto& output : outputs)
             {
@@ -2298,14 +2323,28 @@ void renderLegs (ScenarioContext& ctx, std::vector<RenderLeg> legsInTurn)
         render.quality = OfflineRenderQuality::MatchPlayback;
         render.realtime = leg.realtime;
         render.freezeSamples = kLegLength;
-        auto run = startRender (ctx, out, render, {}, [drop = leg.drop, at = leg.dropAt] (BounceEngine&, float progress)
+        const auto dropped = std::make_shared<std::atomic<bool>> (false);
+        auto run = startRender (ctx, out, render, {},
+                                [drop = leg.drop, at = leg.dropAt, dropped] (BounceEngine&, float progress)
         {
-            if (drop && progress > at) drop();
+            if (! drop || progress <= at) return;
+            drop();
+            dropped->store (true);
         });
         if (run == nullptr) return;
-        ctx.waitUntil ([&ctx, run, realtime = leg.realtime]
+        // The blocks go by faster than the worker looks, every 50 ms. For a plug-in to drop
+        // out part way, the render waits half way for that look, then plays the plug-in's
+        // loss and waits for the next one.
+        static constexpr int kBatch = 8;
+        ctx.waitUntil ([&ctx, run, realtime = leg.realtime, waits = leg.drop != nullptr, dropped,
+                        before = kLegLength / ScenarioContext::kBlockSize / 2, after = kBatch]() mutable
         {
-            if (realtime) ctx.pump (8);
+            int& left = dropped->load() ? after : before;
+            if (realtime && (! waits || left > 0))
+            {
+                ctx.pump (kBatch);
+                left -= kBatch;
+            }
             return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering();
         }, kRenderTimeoutMs,
         [&ctx, legs, index, run, earlier, folder, printed, freeze, self = weakNext.lock()]

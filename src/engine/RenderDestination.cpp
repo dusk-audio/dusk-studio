@@ -19,9 +19,12 @@ std::optional<RenderDestination::Existing> RenderDestination::existingAt (const 
 
     Existing existing;
     existing.location = std::filesystem::canonical (reached, error);
-    if (! existing.location.empty()) reached = dusk::fs::nativeIOPath (existing.location);
+    if (error) return std::nullopt;
+    reached = dusk::fs::nativeIOPath (existing.location);
     existing.size = std::filesystem::file_size (reached, error);
+    if (error) return std::nullopt;
     existing.modified = std::filesystem::last_write_time (reached, error);
+    if (error) return std::nullopt;
     return existing;
 }
 
