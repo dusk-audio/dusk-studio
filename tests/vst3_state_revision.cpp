@@ -722,11 +722,12 @@ TEST_CASE ("A VST3's edit controller gets what its processor reports",
     {
         // Between the block and the timer, with and without an edit of the host's before it.
         // Two of the presets have a gain the controller held already.
+        const auto report = GENERATE (Probe::kReportGain, Probe::kReportProgram);
         const bool edited = GENERATE (false, true);
-        const double preset = GENERATE (0.2, 0.3, Probe::kDefaultGain, 0.9);
-        CAPTURE (edited, preset);
+        const double preset = GENERATE (0.0, 0.2, 0.3, Probe::kDefaultGain, 0.9);
+        CAPTURE (report, edited, preset);
         if (edited) probe.instance.setParamValue (Probe::kGain, 0.3);
-        probe.process (Probe::kReportGain);
+        probe.process (report);
         SECTION ("in the editor") { controller.setParamNormalized (Probe::kPreset, preset); }
         SECTION ("on a thread of the plug-in's own")
         {
@@ -734,6 +735,7 @@ TEST_CASE ("A VST3's edit controller gets what its processor reports",
         }
         probe.instance.moveWaitingChanges();
         CHECK_THAT (gain(), WithinAbs (preset, 1e-12));
+        CHECK_THAT (probe.value (Probe::kProgram), WithinAbs (0.0, 1e-12));
         std::vector<std::uint8_t> saved;
         REQUIRE (probe.instance.flushPendingWrites());
         REQUIRE (probe.instance.saveState (saved));
@@ -744,6 +746,17 @@ TEST_CASE ("A VST3's edit controller gets what its processor reports",
         blockAndTimer (Probe::kReportGain);
         CHECK_THAT (gain(), WithinAbs (Probe::kReportedGain, 1e-12));
         CHECK (probe.instance.stateRevision() > before);
+    }
+
+    SECTION ("a processor correction after a restart during the same flush")
+    {
+        probe.instance.setParamValue (Probe::kAnnounce, 1.0);
+        probe.instance.setParamValue (Probe::kGain, 1.0);
+        REQUIRE (probe.instance.flushPendingWrites());
+        std::vector<std::uint8_t> saved;
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (Probe::kHighestGain, 1e-12));
+        CHECK_THAT (gain(), WithinAbs (Probe::kHighestGain, 1e-12));
     }
 
     SECTION ("nor over one picked after a program the processor changed")
@@ -776,9 +789,22 @@ TEST_CASE ("A VST3's edit controller gets what its processor reports",
     // As a synth built with JUCE does it when a program change comes in as MIDI.
     SECTION ("a program the processor changed, announced only after it")
     {
+        const bool background = GENERATE (false, true);
+        CAPTURE (background);
         SECTION ("with no edit before it") {}
+        SECTION ("after an earlier preset reached the editor")
+        {
+            controller.setParamNormalized (Probe::kPreset, 0.2);
+            probe.instance.moveWaitingChanges();
+            REQUIRE_THAT (gain(), WithinAbs (0.2, 1e-12));
+        }
         SECTION ("behind an edit") { probe.instance.setParamValue (Probe::kGain, 0.3); }
         SECTION ("behind an edit in the editor") { controller.setParamNormalized (Probe::kKnob, 0.3); }
+        SECTION ("after the editor knob returned to its starting value")
+        {
+            controller.setParamNormalized (Probe::kKnob, 0.3);
+            controller.setParamNormalized (Probe::kKnob, Probe::kDefaultGain);
+        }
         SECTION ("behind an edit that the controller rounds back to where it was")
         {
             probe.instance.setParamValue (Probe::kQuarters, 1.0);
@@ -786,10 +812,26 @@ TEST_CASE ("A VST3's edit controller gets what its processor reports",
             REQUIRE_THAT (gain(), WithinAbs (Probe::kDefaultGain, 1e-12));
         }
         probe.process (Probe::kReportProgram);
-        probe.handler().restartComponent (Steinberg::Vst::kParamValuesChanged);
+        auto& handler = probe.handler();
+        const auto announce = [&handler] { handler.restartComponent (Steinberg::Vst::kParamValuesChanged); };
+        if (background) std::thread (announce).join();
+        else announce();
         probe.instance.moveWaitingChanges();
         CHECK_THAT (gain(), WithinAbs (Probe::kReportedGain, 1e-12));
         CHECK_THAT (probe.value (Probe::kProgram), WithinAbs (1.0, 1e-12));
+    }
+
+    SECTION ("a program followed by a knob turn before the timer")
+    {
+        const bool preset = GENERATE (false, true);
+        CAPTURE (preset);
+        probe.process (Probe::kReportProgram);
+        if (preset) controller.setParamNormalized (Probe::kPreset, 0.2);
+        else probe.handler().restartComponent (Steinberg::Vst::kParamValuesChanged);
+        controller.setParamNormalized (Probe::kKnob, 0.3);
+        probe.instance.moveWaitingChanges();
+        CHECK_THAT (gain(), WithinAbs (0.3, 1e-12));
+        CHECK_THAT (probe.value (Probe::kProgram), WithinAbs (preset ? 0.0 : 1.0, 1e-12));
     }
 
     // The controller has these. One that picks a preset by a parameter would pick it once
