@@ -113,46 +113,52 @@ std::optional<ScenarioResult> runBuiltinMidiLearn (GuiHost& host, ScenarioContex
         ctx.expect (strip.insertLastTouchedParamIndex() == paramIndex, control + " was not tracked as last touched");
         host.closeBuiltin (0);
     } });
-    steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickInsert (0, true), "insert context menu unavailable"); },
-        [&host] { return host.hoverConsoleControl ("track.0.insert"); },
-        "the insert did not accept pointer input after the built-in editor closed" });
-    steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn last-touched parameter"); },
-                       "last-touched Learn action unavailable", {}, kSettleBoundMs });
-    steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn (this track)..."); },
-                       "track Learn action unavailable", {}, kSettleBoundMs });
-    steps->push_back ({ 150, [&engine, &session, &ctx]
+    const auto learnParameter = [&] (MidiBindingTarget target, std::string label, std::uint8_t number)
     {
-        const auto pending = session.midiLearnPending.load();
-        ctx.expect (pending >= 0 && unpackLearnTargetKind (pending) == MidiBindingTarget::TrackPluginParam
-                    && unpackLearnTargetIndex (pending) == 0, "Learn did not target the first insert");
-        dusk::MidiBuffer midi;
-        const std::uint8_t cc[] = { 0xb2, 74, 96 };
-        midi.addEvent (cc, 3, 0);
-        engine.stageTestMidiInjection (0, std::move (midi));
-    } });
-    runSteps (ctx, steps, [&ctx, &session, control, paramIndex]
-    {
-        ctx.waitUntil ([&session] { return session.midiLearnPending.load() < 0; }, 3000,
-            [&ctx, &session, control, paramIndex]
+        steps->push_back ({ 0, [&host, &ctx]
+        { ctx.expect (host.clickInsert (0, true), "insert context menu unavailable"); },
+            [&host] { return host.hoverConsoleControl ("track.0.insert"); },
+            "the insert did not accept pointer input after the built-in editor closed" });
+        steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn last-touched parameter"); },
+                           "last-touched Learn action unavailable", {}, kSettleBoundMs });
+        steps->push_back ({ 0, [] {}, [&host, label] { return host.clickContextMenuItem (label); },
+                           "Learn action unavailable: " + label, {}, kSettleBoundMs });
+        steps->push_back ({ 150, [&engine, &session, &ctx, target, number]
+        {
+            const auto pending = session.midiLearnPending.load();
+            ctx.expect (pending >= 0 && unpackLearnTargetKind (pending) == target
+                        && unpackLearnTargetIndex (pending) == 0, "Learn did not target the first insert");
+            if (target == MidiBindingTarget::TrackPluginParamBank) session.activeBank.store (1);
+            dusk::MidiBuffer midi;
+            const std::uint8_t cc[] = { 0xb2, number, 96 };
+            midi.addEvent (cc, 3, 0);
+            engine.stageTestMidiInjection (0, std::move (midi));
+        } });
+        steps->push_back ({ 0, [&ctx, &session, control, paramIndex, target, number, label]
+        {
+            const auto& bindingsNow = session.midiBindings.current();
+            ctx.expect (std::any_of (bindingsNow.begin(), bindingsNow.end(), [=] (const MidiBinding& binding)
             {
-                const auto& bindingsNow = session.midiBindings.current();
-                ctx.expect (std::any_of (bindingsNow.begin(), bindingsNow.end(), [paramIndex] (const MidiBinding& binding)
-                {
-                    return binding.channel == 3 && binding.dataNumber == 74 && binding.trigger == MidiBindingTrigger::CC
-                        && binding.target == MidiBindingTarget::TrackPluginParam && binding.targetIndex == 0
-                        && binding.paramIndex == paramIndex;
-                }), "captured CC did not bind the last-touched " + control + " parameter");
-                ctx.complete (ctx.verdict());
-            }, "MIDI Learn did not consume the injected CC");
-    });
+                return binding.channel == 3 && binding.dataNumber == number && binding.trigger == MidiBindingTrigger::CC
+                    && binding.target == target && binding.targetIndex == 0 && binding.paramIndex == paramIndex;
+            }), label + " did not bind the last-touched " + control + " parameter");
+        }, [&session] { return session.midiLearnPending.load() < 0; }, "MIDI Learn did not consume the injected CC", {}, 3000 });
+    };
+    learnParameter (MidiBindingTarget::TrackPluginParam, "MIDI Learn (this track)...", 74);
+    if (unitId == "dusk.builtin.utility")
+    {
+        ctx.keep (session.activeBank);
+        ctx.expect (paramIndex > 0, "banked Learn needs a non-default parameter index");
+        learnParameter (MidiBindingTarget::TrackPluginParamBank, "MIDI Learn (follow bank, position 1)...", 75);
+    }
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
 
 const ScenarioRegistrar builtinMidiLearn { Scenario {
     "gui.builtin_midi_learn", { "gui", "midi" }, Needs::Engine | Needs::Gui,
     {}, {}, 15000,
-    [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinMidiLearn (host, ctx, "dusk.builtin.utility", "gain_db", 0.25f); }
+    [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinMidiLearn (host, ctx, "dusk.builtin.utility", "width", 0.25f); }
 } };
 
 // DuskVerb 2 brings an editor of its own, so the touch comes through the

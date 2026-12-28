@@ -206,9 +206,11 @@ dusk::MenuModel buildLearnMenu (Session& session, MidiBindingTarget kind, int in
         const bool eq = bankedKind == MidiBindingTarget::TrackEqGainBank || bankedKind == MidiBindingTarget::TrackEqFreqBank
                      || bankedKind == MidiBindingTarget::TrackEqQBank;
         const int position = (aux ? bankedIndex / kPackedAuxLanes : eq ? bankedIndex / kPackedEqBands : bankedIndex) + 1;
+        // The last touch belongs to the clicked insert, even if the bank changes before capture.
+        const int learnIndex = bankedKind == MidiBindingTarget::TrackPluginParamBank ? index : bankedIndex;
         menu.addItem (kLearnMenuLearnBanked,
                       "MIDI Learn (follow bank, position " + std::to_string (position) + ")...", true, false,
-                      learn (bankedKind, bankedIndex));
+                      learn (bankedKind, learnIndex));
     }
 
     const auto addExisting = [&] (const MidiBinding* binding, MidiBindingTarget k, int i, const std::string& suffix,
