@@ -155,6 +155,7 @@ if [[ "$MODE" == once && ! -f "$NODE/retry" ]]; then
     exit 42
 fi
 echo '{"action":"allow","service":"microphone"}'
+echo $$ >"$NODE/watcher"
 touch "$NODE/seen"
 while kill -0 "$pid" 2>/dev/null; do sleep 0.02; done
 ''')
@@ -205,6 +206,44 @@ echo "=== scenarios: 1 pass, 0 fail, 0 skip ==="
             if mode == "teardown":
                 assert "bailed out during teardown" in result.stderr and "monitoring failed" not in result.stderr, result
         assert not (node / "unowned").exists() and not list(node.glob("profile.*"))
+
+    # Non-PTY SSH can leave the remote shell running. Cancel from a separate
+    # connection without sending any signal to the launcher's shell.
+    package = (SCRIPT.parent / "mac-package.sh").read_text()
+
+    def remote_body(function):
+        call = package.split(function + "() {", 1)[1].split("<<'REMOTE'", 1)[1]
+        return call.split("\n", 1)[1].split("\nREMOTE", 1)[0]
+
+    for name in ("seen", "child", "active", "watcher"):
+        (node / name).unlink(missing_ok=True)
+    run_dir = node / "package"
+    run_dir.mkdir()
+    for name in ("pids", "started", ".dusk-regress-run"):
+        (run_dir / name).touch()
+    remote = dict(env, HOME=str(node), RUN=run_dir.name, BIN=str(app), FIXTURE_DIR=root, MODE="interrupt",
+                  BUDGET="12", LAUNCHER=(runner / "mac-suite.sh").read_text(), OWNER="stub",
+                  PROMPTS=(runner / "mac/allow-prompts.js").read_text())
+    with subprocess.Popen(["bash", "-uc", remote_body("leg_scenarios_gui")], env=remote,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+        deadline = time.monotonic() + 5
+        while not (node / "active").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert (node / "active").exists(), "the packaged window never activated"
+        subprocess.run(["bash", "-uc", remote_body("remote_cleanup")], env=remote, timeout=8, check=True)
+        for name in ("child", "watcher"):
+            pid = int((node / name).read_text())
+            assert not pathlib.Path(f"/proc/{pid}").exists(), f"package cleanup left the {name} running"
+        assert not run_dir.exists() and not list(node.glob("profile.*"))
+        process.communicate(timeout=6)
+
+    # Cleanup may have started before the launcher's first instruction.
+    run_dir.mkdir()
+    (node / "child").unlink()
+    cancelled = subprocess.run([*script, "--launch", str(node / "spec"), str(node / "case.log"), "5", str(run_dir)],
+                               env=dict(remote, DUSK_REGRESS_APP=str(app), DUSK_REGRESS_FIXTURE_ROOTS=root),
+                               timeout=7)
+    assert cancelled.returncode == 143 and not (node / "child").exists() and not list(run_dir.iterdir())
 
 
 def main():

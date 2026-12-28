@@ -5,7 +5,7 @@
 # is the scenarios without a window. A case that skips for a reason tools/gui-case-skips.tsv
 # does not list for the Mac fails the suite.
 # gui_parts.py deals the cases and starts each app instance through this script:
-#   mac-suite.sh --launch <spec file> <log file> <seconds>
+#   mac-suite.sh --launch <spec file> <log file> <seconds> [package run folder]
 # macOS ships bash 3.2, so nothing newer is used here.
 set -uo pipefail
 
@@ -31,12 +31,12 @@ stop_child() {
     [[ "$(ps -o ppid= -p "$1")" -eq $$ ]] && kill -9 "$1" 2>/dev/null
 }
 
-# app_run <spec> <log> <seconds>: one run of the app in a private profile.
+# app_run <spec> <log> <seconds> [package run folder] uses a private profile.
 # macOS has no timeout(1). The folder sits right under /private/tmp because a
 # socket path in it has to fit in a sockaddr_un, and /tmp itself is a link, which
 # the SFZ library refuses.
 app_run() {
-    local spec="$1" log="$2" seconds="$3" d pid rc=0 config profile watcher="" marker
+    local spec="$1" log="$2" seconds="$3" run="${4:-}" d pid rc=0 config profile watcher="" marker
     local interrupted=0 unsafe=0 active=0 i
     d="$(mktemp -d /private/tmp/dusk-gui.XXXXXX)" || return 1
     config="$d/home/.config/Dusk Studio"
@@ -60,6 +60,7 @@ app_run() {
         watcher=$!
     fi
     while kill -0 "$pid" 2>/dev/null && ((SECONDS < seconds && !interrupted)); do
+        if [[ -n "$run" && ! -f "$run/started" ]]; then interrupted=1; break; fi
         if [[ -n "$watcher" ]]; then
             if ! kill -0 "$watcher" 2>/dev/null; then
                 if kill -0 "$pid" 2>/dev/null; then unsafe=1; fi
@@ -108,9 +109,16 @@ app_run() {
 }
 
 if [[ "${1:-}" == --launch ]]; then
+    package_run="${5:-}"
+    if [[ -n "$package_run" ]]; then
+        # Register first so cancellation either sees us or prevents the launch.
+        mkdir "$package_run/gui-active" || exit 1
+        trap 'rmdir "$package_run/gui-active"' EXIT
+        [[ -f "$package_run/started" ]] || exit 143
+    fi
     marker="${3%.log}.exit"
     rm -f "$marker"
-    app_run "$(cat "$2")" "$3" "$4"
+    app_run "$(cat "$2")" "$3" "$4" "$package_run"
     status=$?
     echo "$status" >"$marker"
     exit "$status"

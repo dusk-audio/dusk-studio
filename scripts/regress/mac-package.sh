@@ -170,6 +170,14 @@ remote_cleanup() {
     stop_watcher
     mac_run 120 <<'REMOTE' && return 0
 [[ -d "$HOME/$RUN" ]] || exit 0
+# A disconnected SSH session can leave the window launcher running. Let it
+# reap both its own children before the desktop and run folder are released.
+rm -f "$HOME/$RUN/started" || exit 1
+SECONDS=0
+while [[ -d "$HOME/$RUN/gui-active" ]]; do
+    ((SECONDS < 25)) || { echo "error: packaged window launcher did not stop" >&2; exit 1; }
+    sleep 0.1
+done
 while read -r pid; do
     [[ -n "$pid" && "$(ps -p "$pid" -o command= 2>/dev/null)" == "$BIN"* ]] && kill -9 "$pid" 2>/dev/null
 done <"$HOME/$RUN/pids"
@@ -657,9 +665,9 @@ printf '%s\n' "$PROMPTS" >"$d/mac/allow-prompts.js" || exit 1
 printf '%s\n' "$OWNER" | clang -O1 -x c - -o "$d/own-app" || exit 1
 echo gui:all >"$d/spec" || exit 1
 export DUSK_REGRESS_APP="$BIN" DUSK_REGRESS_FIXTURE_ROOTS="$FIXTURE_DIR" DUSK_REGRESS_OWN_APP="$d/own-app"
-bash "$d/mac-suite.sh" --launch "$d/spec" "$d/suite.log" "$BUDGET"
+bash "$d/mac-suite.sh" --launch "$d/spec" "$d/suite.log" "$BUDGET" "$HOME/$RUN" >"$d/launcher.log" 2>&1
 status=$?
-cat "$d/suite.log" || exit 1
+cat "$d/launcher.log" "$d/suite.log" || exit 1
 echo "regress:exit $status"
 REMOTE
     rc="$(suite_rc "$raw")"
