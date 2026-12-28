@@ -17,7 +17,7 @@ const WIDTH = 300;
 const NAMES = {
     'build-app': 'Build the app', 'build-tests': 'Build the unit tests', 'ctest': 'Unit tests',
     'selftest': 'Self-test', 'scenarios': 'Tests without a window', 'ipc-selftest': 'Plug-in process test',
-    'scenarios-gui': 'Window tests', 'real-input': 'Real mouse and keyboard'
+    'microphone': 'Microphone permission', 'scenarios-gui': 'Window tests', 'real-input': 'Real mouse and keyboard'
 };
 const PREPARE = ['mac-preflight', 'push-head', 'mac-checkout', 'daf-revision', 'configure-app',
                  'configure-tests', 'donor-check'];
@@ -82,18 +82,17 @@ function parseFeed(text) {
     return run;
 }
 
-// What the app instances have reported so far, from their logs, oldest first: a case
-// that failed runs again in a later one. "failed" lists it all the same, "red" goes by
-// the latest tries.
+// What a suite's app instances have reported so far, from their logs, oldest first: a
+// case that failed runs again in a later one. "failed" lists it all the same, "red" goes
+// by the latest tries.
 function parseCases(folder) {
-    const latest = new Map(), failed = new Set();
-    let total = 0, current = '';
-    const suite = filesIn(folder + '/t/window-suite');
+    const latest = new Map(), failed = new Set(), dealt = new Set();
+    let current = '';
+    const files = filesIn(folder);
     const number = (log) => Number(log.match(/(\d+)\.log$/)[1]);
-    const logs = suite.length > 0 ? suite.filter((f) => /\/instance\d+\.log$/.test(f)).sort((a, b) => number(a) - number(b))
-                                  : [folder + '/scenarios.log'];
-    for (const spec of suite.filter((f) => /\/instance1\.spec$/.test(f)))
-        total += read(spec).split(',').length;
+    const logs = files.filter((f) => /\/instance\d+\.log$/.test(f)).sort((a, b) => number(a) - number(b));
+    for (const spec of files.filter((f) => /\/instance\d+\.spec$/.test(f)))
+        for (const name of read(spec).trim().replace(/^gui:/, '').split(',')) dealt.add(name);
     for (const log of logs)
         for (const line of read(log).split('\n')) {
             const m = line.match(/^\[(RUN|PASS|FAIL|SKIP)\] ([^\s:]+)/);
@@ -102,7 +101,7 @@ function parseCases(folder) {
             latest.set(m[2], m[1]);
             if (m[1] === 'FAIL') failed.add(m[2]);
         }
-    return { done: latest.size, total: total, failed: [...failed], red: [...latest.values()].includes('FAIL'), current: current };
+    return { done: latest.size, total: dealt.size, failed: [...failed], red: [...latest.values()].includes('FAIL'), current: current };
 }
 
 // A run leaves its mark on this machine until it has let go of it: a source run the
@@ -166,11 +165,12 @@ function run(argv) {
     for (let changed = now(); ;) {
         const state = parseFeed(read(feed));
         const live = state.steps.find((s) => s.state === 'RUN');
-        const cases = live && /window$|^Window/.test(live.name) ? parseCases(folder) : null;
+        const suite = live && { 'Tests without a window': 'engine', 'Window tests': 'window' }[live.name];
+        const cases = suite ? parseCases(folder + '/' + suite + '-suite') : null;
         let share = state.share, progress = state.progress;
         if (cases && cases.done > 0) {
-            progress = cases.total > 0 ? Math.min(cases.done, cases.total) + ' of ' + cases.total : cases.done + ' done';
-            share = cases.total > 0 ? Math.min(1, cases.done / cases.total) : 0;
+            progress = cases.done + ' of ' + cases.total;
+            share = cases.done / cases.total;
         }
         const failed = state.steps.filter((s) => s.state === 'FAIL');
         const good = state.over === 'OK';

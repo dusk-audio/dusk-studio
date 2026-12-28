@@ -637,7 +637,8 @@ if args[:1]==['pull']:
     sys.exit('Dedicated validation must not pull a developer dependency')
 if args[:1]==['checkout'] and '--detach' in args and os.environ.get('REGRESS_TEST_RESTORE_FAIL'):
     sys.exit('error: pathspec did not match')
-if args[:1]==['status'] and cwd==os.environ['REGRESS_TEST_DAF_ROOT']:
+if args[:2]==['status','--porcelain'] and len(args)==2 and os.environ.get('REGRESS_TEST_DIRTY'): print(' M file')
+elif args[:1]==['status'] and cwd==os.environ['REGRESS_TEST_DAF_ROOT']:
     if os.environ.get('REGRESS_TEST_DAF_DIRTY'): print(' M file')
 elif args[:1]==['config']:
     print(os.environ['REGRESS_TEST_MARKER'])
@@ -667,6 +668,7 @@ else:
 ''',
         "cmake": recorder,
         "ctest": recorder,
+        "otool": "#!/bin/bash\necho '    minos 11.0'\n",
         "sw_vers": "#!/bin/bash\necho 26.6.2\n",
     }.items():
         path = mocks / name
@@ -674,9 +676,16 @@ else:
         path.chmod(0o755)
     configured_helper.write_text(recorder)
     configured_helper.chmod(0o755)
-    fake_app.write_text(recorder + "print('[PASS] fixture (1 ms)')\n"
-                        "print('=== scenarios: 1 pass, 0 fail, 0 skip ===')\n")
+    # What the runner starts from the checkout there: the configure step hands over to
+    # the helper, and each suite says what gui_parts.py would.
+    (configured_source / "scripts/regress/mac").mkdir(parents=True)
+    (configured_source / "scripts/regress/mac/configure.sh").write_text('exec "$REGRESS_CONFIGURE" "$@"\n')
+    (configured_source / "scripts/regress/mac/suite").write_text(recorder)
+    (configured_source / "scripts/regress/mac-suite.sh").write_text(
+        'python3 "${0%/*}/mac/suite" "$@"\necho "=== scenarios: 3 pass, 0 fail, 1 skip ==="\n[[ "$3" != "${REGRESS_TEST_BAD_SUITE:-}" ]]\n')
+    fake_app.write_text(recorder + "print('[PASS] fixture (1 ms)')\n")
     fake_app.chmod(0o755)
+    shutil.copy(fake_app, fake_app.with_name("dusk-studio-plugin-host"))
     remote_tmp = root / "remote-tmp"
     remote_tmp.mkdir()
     environment = dict(child_environment, HOME=str(remote_home), PATH=f"{mocks}:{os.environ['PATH']}",
@@ -1022,9 +1031,8 @@ claim_unlock() {
                    call["args"][:2] == ["--build", str(build)] for call in calls), calls
     assert any(call["command"] == "ctest" and
                call["args"][:2] == ["--test-dir", str(test_build)] for call in calls), calls
-    assert any(call["command"] == "DuskStudio" and
-               call["fixtures"] == f"{test_build}:{configured_source}/tests/fixtures"
-               for call in calls), calls
+    suites = [call["args"] for call in calls if call["command"] == "suite"]
+    assert [args[:3] for args in suites] == [[str(fake_app), f"{test_build}:{configured_source}/tests/fixtures", "engine"]], suites
     for call in calls:
         assert "/src/dusk-studio" not in str(call), call
         assert "/src/DAF" not in str(call), call
@@ -1199,7 +1207,99 @@ claim_unlock() {
     assert not run_folders(remote_home), ("an interrupted run left its folder", run_folders(remote_home))
     wait_for(lambda: not left_running(), "an interrupted run left part of its board's side running")
     assert not list(runner_tmp.glob("dusk-mac-run.*")), list(runner_tmp.glob("dusk-mac-run.*"))
+
+    # The macOS check of a commit: GitHub hears that it runs, and how it ended.
+    sent, passed = root / "gh-statuses", root / "runner-cache/dusk-regress/mac-passed"
+    (mocks / "gh").write_text(f"""#!/bin/bash
+case "$*" in
+    *"/statuses/"*) printf '%s\\n' "$*" >>'{sent}' ;;
+    *) [[ -z "${{REGRESS_TEST_UNPUSHED:-}}" ]] ;;
+esac
+""")
+    (mocks / "gh").chmod(0o755)
+    environment["XDG_CACHE_HOME"] = str(root / "runner-cache")
+    common = (repo / "scripts/regress/common.sh").read_text(encoding="utf-8")
+    required_checks = re.findall(r'^    "(.*)"$', common.split("REGRESS_REQUIRED_CHECKS=(\n", 1)[1].split("\n)", 1)[0], re.MULTILINE)
+    mac_check, = [name for name in required_checks if "macOS" in name]
+
+    def reported(overrides):
+        sent.write_text("")
+        result, calls = configured_run(overrides, "--report")
+        lines = sent.read_text().splitlines()
+        assert all(f"/statuses/{'1' * 40} " in line and f"-f context={mac_check} -f" in line for line in lines), lines
+        return result, calls, [re.search(r"-f state=(\w+) .*-f description=(.*)$", line).groups() for line in lines]
+
+    for overrides, said in (({"REGRESS_TEST_DIRTY": "1"}, "these changes are not in it"),
+                            ({"REGRESS_TEST_UNPUSHED": "1"}, "push it first")):
+        result, calls, states = reported(overrides)
+        assert result.returncode != 0 and said in result.stderr and not states, (result.stdout, result.stderr, states)
+        assert not any(call["args"][:1] == ["push"] for call in calls), calls
+    result, calls, states = reported({"REGRESS_TEST_BAD_SUITE": "window"})
+    assert result.returncode != 0 and [state for state, _ in states] == ["pending", "failure"], (result.stdout, states)
+    assert states[1][1] == "Did not pass on the Mac: scenarios-gui" and not passed.exists(), states
+    result, calls, states = reported({})
+    assert result.returncode == 0 and [state for state, _ in states] == ["pending", "success"], (result.stdout, result.stderr, states)
+    assert "window cases: 3 pass, 0 fail, 1 skip" in states[1][1], states
+    assert not re.search(r"^SKIP ", result.stdout, re.M), result.stdout
+    for leg in ("ctest", "selftest", "scenarios", "ipc-selftest", "microphone", "scenarios-gui"):
+        assert re.search(rf"^PASS +{leg} ", result.stdout, re.M), (leg, result.stdout)
+    # The commit a squash merge makes has the same files, so it needs no run.
+    result, calls, states = reported({})
+    assert result.returncode == 0 and [state for state, _ in states] == ["success"], (result.stdout, result.stderr, states)
+    assert not any(call["args"][:1] == ["push"] or call["command"] == "cmake" for call in calls), calls
+    passed.unlink()
+
+    sent.write_text("")
+    held_trace.write_text("")
+    process = subprocess.Popen(["/bin/bash", str(runners / "mac.sh"), "--report"],
+                               env=dict(environment, REGRESS_TEST_HOLD=str(hold), REGRESS_TEST_TRACE=str(held_trace)),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        wait_for(lambda: '"command": "cmake"' in held_trace.read_text(), "the run never came to the build")
+        os.killpg(process.pid, signal.SIGINT)
+        stdout, stderr = process.communicate(timeout=20)
+    finally:
+        end_held_run(process, hold)
+    states = re.findall(r"-f state=(\w+)", sent.read_text())
+    assert process.returncode == 130 and states == ["pending", "error"] and not passed.exists(), (states, stdout, stderr)
     shutil.rmtree(runners / "mac")
+
+    # The configure step itself: libraries made by another recipe are made again, and a
+    # build that lost a plug-in host is refused.
+    tree, node_home = root / "configure-tree", root / "configure-home"
+    (tree / "scripts/regress/mac").mkdir(parents=True)
+    (tree / ".github/workflows").mkdir(parents=True)
+    node_home.mkdir()
+    shutil.copyfile(repo / "scripts/regress/mac/configure.sh", tree / "scripts/regress/mac/configure.sh")
+    shutil.copyfile(repo / ".github/workflows/release.yml", tree / ".github/workflows/release.yml")
+    recipe = tree / "scripts/build-macos-runtime-deps.sh"
+    recipe.write_text(f"mkdir -p \"$1\" \"$1.build\" && touch \"$1/.dusk-macos-runtime-deps\" && echo built >>'{root}/library-builds'\n")
+    helper = root / "configure-helper"
+    helper.write_text("""#!/bin/bash
+mkdir -p "$1"
+for option in "${@:2}"; do [[ "$option" != -DDUSKSTUDIO_NATIVE_* ]] || sed 's/^-D//; s/=/:BOOL=/' <<<"$option"; done >"$1/CMakeCache.txt"
+printf '%s\n' DUSKSTUDIO_SODIUM_STATIC_LIBRARY:FILEPATH=/s/libsodium.a LibArchive_LIBRARY:FILEPATH=/a/libarchive.a \
+    JUCE_PATH:PATH=/juce >>"$1/CMakeCache.txt"
+[[ -z "${REGRESS_TEST_NO_LV2:-}" ]] || sed -i 's/LV2:BOOL=ON/LV2:BOOL=OFF/' "$1/CMakeCache.txt"
+""")
+    helper.chmod(0o755)
+    configure_bin = root / "configure-bin"
+    configure_bin.mkdir()
+    (configure_bin / "git").write_text('#!/bin/sh\necho "${REGRESS_TEST_JUCE:-8.0.4}"\n')
+    (configure_bin / "shasum").write_text('#!/bin/sh\nexec sha256sum\n')
+    for tool in configure_bin.iterdir():
+        tool.chmod(0o755)
+    for overrides, builds, said in (({}, 1, ""), ({}, 1, ""), ({"REGRESS_TEST_NO_LV2": "1"}, 1, "NATIVE_LV2:BOOL=ON"),
+                                    ({"REGRESS_TEST_JUCE": "8.0.12"}, 1, "is not JUCE 8.0.4"), ({"changed": "1"}, 2, "")):
+        if overrides.pop("changed", ""):
+            recipe.write_text(recipe.read_text() + "# another recipe\n")
+        result = subprocess.run(["bash", str(tree / "scripts/regress/mac/configure.sh"), str(tree / "build")],
+                                env=dict(child_environment, HOME=str(node_home), REGRESS_CONFIGURE=str(helper),
+                                         PATH=f"{configure_bin}:{os.environ['PATH']}", **overrides),
+                                capture_output=True, text=True, timeout=10)
+        assert (result.returncode == 0) == (not said) and said in result.stderr, (overrides, result.stdout, result.stderr)
+        assert (root / "library-builds").read_text().count("built") == builds, overrides
+        assert not (node_home / "tools/dusk-runtime.build").exists()
 
     # What the board makes of those files. Its script is the Mac's own JavaScript.
     if shutil.which("node"):
@@ -1293,6 +1393,33 @@ claim_unlock() {
                             capture_output=True, text=True, timeout=5)
     assert "STOP: local Patreon" in result.stdout and "[FAIL] patreon-freshness" in result.stdout, result.stdout
     assert not (linux_root / "dry-run-started").exists()
+
+    # Every required check has to be green, whether a workflow or a commit status has it,
+    # and nothing else on the commit may have failed.
+    shutil.copyfile(repo / "scripts/regress/github-checks.sh", linux_runners / "github-checks.sh")
+    runs, statuses = linux_root / "check-runs", linux_root / "statuses"
+    (required_tools / "gh").write_text(f"""#!/bin/sh
+case "$*" in
+    *annotations*) ;;
+    *description*) cat '{linux_root}/descriptions' ;;
+    */status*) cat '{statuses}' ;;
+    *) cat '{runs}' ;;
+esac
+""")
+    (linux_root / "descriptions").write_text("")
+    green = [f"{name}\tcompleted\tsuccess" for name in required_checks if name != mac_check]
+    for more_runs, status, passes in (([], "success", True), ([], "failure", False), ([], "pending", False),
+                                      ([], "error", False), ([], None, False),
+                                      (["Window suite (Linux, part 2)\tcompleted\tcancelled"], "success", False),
+                                      (["CodeRabbit\tcompleted\tneutral"], "success", True)):
+        runs.write_text("\n".join(green + more_runs) + "\n")
+        statuses.write_text(f"{mac_check}\tcompleted\t{status}\n" if status else "")
+        result = subprocess.run(["bash", str(linux_runners / "github-checks.sh")],
+                                env=dict(child_environment, HOME=str(linux_root),
+                                         PATH=f"{required_tools}:{os.environ['PATH']}"),
+                                capture_output=True, text=True, timeout=5)
+        assert (result.returncode == 0) == passes, (more_runs, status, result.stdout, result.stderr)
+        assert passes or status == "success" or f"not green on GitHub: {mac_check}" in result.stderr, result.stderr
 
     win_root = root / "windows-source"
     win_runners = win_root / "scripts/regress"

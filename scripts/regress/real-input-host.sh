@@ -2,11 +2,11 @@
 # The real-input leg of the Mac and Windows runners: real_input_host.py with its
 # result in the runner's table. Sourced after common.sh.
 
-# real_input_host <python> <system> <user@host> <app there> <fixture folders there>
+# real_input_host <python> <system> <user@host> <app there> <fixture folders there> [options]
 real_input_host() {
     local python="$1" system="$2" host="$3" app="$4" fixtures="$5"
     "$python" -B -W ignore "${REPO_ROOT}/scripts/regress/real_input_host.py" "$system" "$REAL_INPUT_WORK" \
-        --host "$host" --app "$app" --fixtures "$fixtures"
+        --host "$host" --app "$app" --fixtures "$fixtures" "${@:6}"
 }
 
 # real_input_leg <command>: the command calls real_input_host. Its folder, with

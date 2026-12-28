@@ -842,7 +842,6 @@ for workflow_path in (source_root / ".github" / "workflows").glob("*.yml"):
 expected_donor_workflows = {
     "linux-build.yml",
     "linux-sanitizer.yml",
-    "macos-build.yml",
     "raspberry-pi-build.yml",
     "release.yml",
     "windows-tests.yml",
@@ -1058,12 +1057,22 @@ assert "cmake --build build-tests --target dusk-studio-tests -j4" in windows_pr_
     "Build the test binary"
 ), "Windows PR CI must compile the test binary"
 
+# The macOS check comes from the maintainer's Mac, as a commit status of the name the
+# branch rules ask for. A workflow job of that name would have to pass as well.
+mac_check = "Build + tests (clang Release, macOS arm64)"
+assert f'    "{mac_check}"\n' in (source_root / "scripts/regress/common.sh").read_text(encoding="utf-8")
+for workflow_path in (source_root / ".github" / "workflows").glob("*.yml"):
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+    assert mac_check not in workflow_text, f"{workflow_path.name} must leave the macOS check to scripts/regress.sh mac --report"
+    assert workflow_path.name == "release.yml" or not re.search(r"\bmacos-(?:\d|latest)", workflow_text), (
+        f"{workflow_path.name} runs on a macOS machine of GitHub's; only the disk image is built there"
+    )
+
 # The branch rules ask for one check per system by name. A required check that
 # is skipped counts as passed, so the job of that name always runs and fails
 # unless every job of its workflow succeeded and the window suite's parts add up.
 for workflow_name, system, check_name in (
     ("linux-build.yml", "linux", "Build + tests (GCC Release, Ubuntu 22.04, amd64)"),
-    ("macos-build.yml", "mac", "Build + tests (clang Release, macOS arm64)"),
     ("windows-tests.yml", "windows", "Catch2 tests (MSVC x64 Release, Windows)"),
 ):
     workflow_text = (
@@ -1232,7 +1241,6 @@ assert "engine\\.rt_callback_full_load" in workflow_step(
 # version/hash pair, and prevent the unreliable host from being reintroduced.
 sodium_pins = {}
 expected_sodium_workflows = {
-    "macos-build.yml",
     "release.yml",
 }
 github_sodium_asset = (

@@ -375,17 +375,23 @@ def main(argv):
     parser.add_argument("--host", required=True, help="user@host for ssh")
     parser.add_argument("--group", type=int, default=8, help="cases to one app start")
     parser.add_argument("--pictures", action="store_true", help="a picture after every press and key")
+    parser.add_argument("--microphone-only", action="store_true",
+                        help="only answer the microphone prompt a new build raises on the Mac, and run no case")
     parser.add_argument("case", nargs="*")
     args = parser.parse_args(argv)
     needing = [case for case, reason in gui_parts.read_skips("windows").items() if reason == NEEDS_DRIVER]
     cases = args.case or needing
-    if not cases:
+    if not cases and not args.microphone_only:
         raise Failure("no case to run")
     # The app's own machine has a display; nothing here opens a window on this one.
     os.environ["DISPLAY"] = "none"
     os.environ.pop("WAYLAND_DISPLAY", None)
     runner = Runner(args)
     try:
+        if args.microphone_only:
+            runner.device.prepare(runner.launcher, runner.env)
+            print("the app may use the microphone")
+            return 0
         return runner.run_all(cases, gui_parts.read_skips(args.system + "-real-input"))
     finally:
         runner.device.close()

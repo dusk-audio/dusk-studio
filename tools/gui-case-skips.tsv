@@ -2,9 +2,9 @@
 # The window cases of Windows have their list in scripts/regress/windows/lib.ps1.
 # Windows has no LV2 host and no PipeWire: what skips there for want of one needs no
 # row, see Get-RegressWindowsAbsentReason in that file.
-# "linux" and "mac" are the window suite on GitHub's machines, and the names with
-# "-engine" the suite without a window there; "mac-real-input" is the hands-on run
-# on the Mac. scripts/regress.sh hands-on linux runs what the two Linux lists skip
+# "linux" is the window suite on GitHub's machines and "mac" the one on the build Mac;
+# the names with "-engine" are the suite without a window there, and "mac-real-input"
+# is the hands-on run on the Mac. scripts/regress.sh hands-on linux runs what the two Linux lists skip
 # for the ALSA sequencer or for realtime priority.
 # system	case	reason
 linux	gui.a11y_console	runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR

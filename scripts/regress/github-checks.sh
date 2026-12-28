@@ -17,9 +17,13 @@ leg_clean_tree() {
 }
 
 leg_checks() {
-    local rows name missing=0
-    rows="$(gh api --paginate "repos/${REPO_SLUG}/commits/$(git rev-parse HEAD)/check-runs?per_page=100" \
+    local rows statuses name missing=0 commit
+    commit="repos/${REPO_SLUG}/commits/$(git rev-parse HEAD)"
+    rows="$(gh api --paginate "${commit}/check-runs?per_page=100" \
         --jq '.check_runs[] | [.name, .status, .conclusion // "none"] | @tsv')" || return 1
+    # The macOS check is a commit status: scripts/regress.sh mac --report sends it.
+    statuses="$(gh api "${commit}/status?per_page=100" --jq '.statuses[] | [.context, "completed", .state] | @tsv')" || return 1
+    rows+="${statuses:+$'\n'}${statuses}"
     for name in "${REGRESS_REQUIRED_CHECKS[@]}"; do
         awk -F'\t' -v name="$name" '$1 == name && $3 == "success" { found = 1 } END { exit !found }' <<<"$rows" \
             || { echo "error: not green on GitHub: $name" >&2; missing=1; }
@@ -34,6 +38,8 @@ leg_steady() {
     local ids id
     ids="$(gh api --paginate "repos/${REPO_SLUG}/commits/$(git rev-parse HEAD)/check-runs?per_page=100" \
         --jq '.check_runs[] | select(.output.annotations_count > 0) | .id')" || return 1
+    gh api "repos/${REPO_SLUG}/commits/$(git rev-parse HEAD)/status?per_page=100" \
+        --jq '.statuses[].description // "" | select(test("second try")) | "warn: " + .' || return 1
     for id in $ids; do
         gh api --paginate "repos/${REPO_SLUG}/check-runs/${id}/annotations" \
             --jq '.[].message | select(test("^(unsteady|started twice) on ")) | "warn: " + .' || return 1

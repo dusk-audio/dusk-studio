@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# One part of the window suite against a built app on this Mac, in the desktop
-# session it is called from:
-#   mac-gui-part.sh <app executable> <fixture roots> <part, such as 2/4> <out folder>
-# With "engine" for the part it runs the scenarios that need no window instead.
-# gui_parts.py deals the suite and starts each app instance through this script:
-#   mac-gui-part.sh --launch <spec file> <log file> <seconds>
+# One scenario suite against a built app on this Mac:
+#   mac-suite.sh <app executable> <fixture roots> window|engine <out folder>
+# The window suite needs the desktop session, and the microphone for the app; engine
+# is the scenarios without a window. A case that skips for a reason tools/gui-case-skips.tsv
+# does not list for the Mac fails the suite.
+# gui_parts.py deals the cases and starts each app instance through this script:
+#   mac-suite.sh --launch <spec file> <log file> <seconds>
 # macOS ships bash 3.2, so nothing newer is used here.
 set -uo pipefail
 
@@ -56,7 +57,7 @@ app_run() {
         DUSKSTUDIO_CONFIG_DIR="$config" DUSKSTUDIO_MUSIC_DIR="$d/music")
     before="$(app_pids)"
     env "${profile[@]}" DUSKSTUDIO_EXPECT_MP3=1 DUSKSTUDIO_FIXTURE_DIR="$DUSK_REGRESS_FIXTURE_ROOTS" \
-        DUSKSTUDIO_RUN_SCENARIOS="$spec" "$DUSK_REGRESS_APP" >"$log" 2>&1 &
+        DUSKSTUDIO_RUN_SCENARIOS="$spec" ${DUSK_REGRESS_OWN_APP:+"$DUSK_REGRESS_OWN_APP"} "$DUSK_REGRESS_APP" >"$log" 2>&1 &
     pid=$!
     trap 'kill -9 "$pid" 2>/dev/null; stop_second "$before"; rm -rf "$d"; exit 143' TERM INT
     SECONDS=0
@@ -79,19 +80,21 @@ if [[ "${1:-}" == --launch ]]; then
     exit
 fi
 
-[[ $# -eq 4 ]] || { echo "usage: $0 <app executable> <fixture roots> <part> <out folder>" >&2; exit 2; }
+[[ $# -eq 4 && "$3" =~ ^(window|engine)$ ]] || { echo "usage: $0 <app executable> <fixture roots> window|engine <out folder>" >&2; exit 2; }
 [[ -x "$1" ]] || { echo "error: no app at $1" >&2; exit 2; }
 export DUSK_REGRESS_APP="$1" DUSK_REGRESS_FIXTURE_ROOTS="$2"
-out="$4"
+suite="$3" out="$4"
 mkdir -p "$out"
 app_run list "$out/list" 60 || { echo "error: the app listed no scenarios:" >&2; cat "$out/list" >&2; exit 1; }
-# GitHub's Macs draw in software, which slows some cases far more than others, so
-# they have times of their own. Part 1 runs the headless scenarios as well there.
-selection=(--part "$3" --skips mac --busy 1:90 --times "$HERE/../../tools/gui-case-times-mac.tsv")
-[[ "$3" == engine ]] && selection=(--suite engine --skips mac-engine --instances 2)
-rc=0
-python3 "$HERE/gui_parts.py" run --list "$out/list" \
-    "${selection[@]}" --times "$HERE/../../tools/gui-case-times.tsv" --budget "${DUSK_REGRESS_GUI_BUDGET:-900}" --rerun-failed --out "$out" \
-    -- bash "$HERE/mac-gui-part.sh" --launch || rc=$?
-[[ -f "$out/all.log" ]] && cat "$out/all.log"
-exit "$rc"
+# One window at a time: a case needs the keyboard, and the desktop has one.
+selection=(--skips mac --instances 1)
+if [[ "$suite" == engine ]]; then
+    selection=(--skips mac-engine --instances 2)
+else
+    export DUSK_REGRESS_OWN_APP="$out/own-app"
+    clang -O1 "$HERE/mac/own-app.c" -o "$DUSK_REGRESS_OWN_APP" || exit 1
+fi
+python3 "$HERE/gui_parts.py" run --suite "$suite" --list "$out/list" "${selection[@]}" \
+    --budget "${DUSK_REGRESS_GUI_BUDGET:-900}" --rerun-failed --out "$out" -- bash "$HERE/mac-suite.sh" --launch
+[[ ! -f "$out/all.log" ]] || cat "$out/all.log"
+python3 "$HERE/gui_parts.py" check --suite "$suite" --system mac "$out"

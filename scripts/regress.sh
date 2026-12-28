@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Cross-platform regression runner. GitHub compiles every push and runs what it
-# can on Linux, macOS and Windows; this script runs what needs this box, the M3
-# Air or the libvirt win11 guest, and whole platforms by hand when that is wanted.
+# can on Linux and Windows; the M3 Air does the same for macOS, started from here.
+# This script also runs what needs this box, the Air's own mouse and keyboard or the
+# libvirt win11 guest, and whole platforms by hand when that is wanted.
 #
 #   scripts/regress.sh prepush               before a push: seconds to minutes, this box only
+#   scripts/regress.sh mac --report          after a push: the macOS check, on the Air
 #   scripts/regress.sh hands-on mac          what GitHub cannot do, one system at a time
 #   scripts/regress.sh hands-on windows
 #   scripts/regress.sh hands-on linux
@@ -42,8 +44,9 @@ usage: scripts/regress.sh prepush [--ctest regex] [--engine terms] [--gui terms]
        scripts/regress.sh clean [mac|windows|all] [--host <user@host>]
 
   prepush  before a push: the lines this branch adds checked for what MSVC
-           rejects, then quick. GitHub does the rest, on all three systems.
-  hands-on what GitHub's machines cannot do, one system at a time:
+           rejects, then quick. GitHub does the rest on Linux and Windows,
+           and mac --report on macOS.
+  hands-on what the checks of a push cannot do, one system at a time:
              linux    the speed checks (perf suite, console budget, idle
                       wake-ups) and the cases that need the ALSA sequencer
                       or realtime priority, on this box
@@ -55,7 +58,7 @@ usage: scripts/regress.sh prepush [--ctest regex] [--engine terms] [--gui terms]
              windows  the same cases in the win11 guest, on the app GitHub
                       built from HEAD; the guest compiles nothing
                         --run <id>  the windows-tests.yml run to take it from
-  release  before a tag: every GitHub check of HEAD has to be green, then
+  release  before a tag: every check of HEAD on GitHub has to be green, then
            hands-on mac, windows and linux in that order, and one table. The
            linux part waits for a test in the win11 guest. Does not tag,
            package or publish.
@@ -99,10 +102,14 @@ usage: scripts/regress.sh prepush [--ctest regex] [--engine terms] [--gui terms]
              --release-run <id>  package mode with the release-linux-<arch>
                                  tarball of that release.yml run
   mac      drive the M3 Air over ssh: push HEAD, configure, build, ctest,
-           headless self-test
+           self-test and the scenarios without a window
+             --report            the macOS check of a pushed commit: also the
+                                 window suite and the IPC self-test, on the
+                                 Air's desktop, and the result on GitHub as the
+                                 check a merge needs. A commit with the files of
+                                 one that passed gets it without a run.
+             --gui-scenarios     the same run without telling GitHub
              --host <user@host>  default marc@macbook-air.local
-             --gui-scenarios     also the window suite and the IPC self-test, on
-                                 the Air's desktop, for when GitHub has no Mac
              --dmg <path>        package mode: install this disk image into
                                  /Applications on the Air, build the fixture
                                  plug-ins there from this checkout's HEAD, run
@@ -295,6 +302,7 @@ declare -A OPTION_OWNER=(
     [--no-capture]=linux
     [--tarball]=linux
     [--host]=mac
+    [--report]=mac
     [--dmg]=mac
     [--msi]=windows
     [--fixtures]=windows
