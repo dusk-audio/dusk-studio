@@ -460,7 +460,16 @@ canonical source.
   open in the previous session can no longer load or render the new mix.
 - **Clone Track could bring back a previous insert.** Cloning before the
   next save now keeps the plug-in you picked. If a new plug-in failed to
-  load and left the slot empty, the copy also leaves it empty.
+  load and left the slot empty, the copy also leaves it empty. If a plug-in
+  is still loading, wait for it to finish and try the clone again.
+- **An insert could go missing before the audio device opened.** Save and
+  Autosave keep built-in units on tracks and aux lanes. Clone Track and
+  Undo keep the inserts that are waiting for the device. Opening an older
+  preset keeps its MIDI knobs on the same controls and leaves the session
+  clean until you make an edit.
+- **A soundfont could finish loading over a cloned insert.** Cloning onto
+  the track cancels that load. A pick refused because the track is not ready
+  or the plug-in is the wrong kind lets the soundfont finish loading.
 - **An old plug-in could return on another computer.** Choosing a new
   plug-in on a track or aux lane could leave an unavailable effect in
   the saved session, even if the slot appeared empty. Opening the session

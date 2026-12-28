@@ -1,11 +1,13 @@
 #include "RegionEditActions.h"
 #include "RegionJoin.h"
 #include "TakeComp.h"
+#include "TrackInsertReferences.h"
 #include "ParamEditAction.h"
 #include "../engine/AudioEngine.h"
 #include "../engine/LegacyStateBase64.h"
 #include "../engine/PlaybackEngine.h"
 #include "../engine/Transport.h"
+#include "../engine/builtin/BuiltinRegistry.h"
 #include "../engine/hosting/NativeStateIdentity.h"
 #include "../engine/audiofile/FileReader.h"
 #include "../engine/audiofile/FileWriter.h"
@@ -342,6 +344,7 @@ struct TransactionPreflight
         if (const auto* edit = dynamic_cast<const CloneTrackAction*> (&action))
             return ! engine.getTransport().isRecording()
                 && unlocked (edit->dstIdx) && (! redo || unlocked (edit->srcIdx))
+                && ! engine.getStrip (slots[(std::size_t) edit->dstIdx]).getPluginSlot().isAsyncLoadPending()
                 && edit->keepFilesForReplay (redo, slots[(std::size_t) edit->dstIdx]);
         if (const auto* edit = dynamic_cast<const MidiMergePassAction*> (&action))
             return std::all_of (edit->diffs.begin(), edit->diffs.end(),
@@ -940,13 +943,10 @@ struct CloneTrackAction::Impl
     // Plugin slot - descriptor, raw legacy fallback, and state captured live.
     ClonePluginSnapshot plugin;
 
-#if DUSKSTUDIO_HAS_MULTISAMPLE
-    // Native multisample instrument - not a JUCE-hosted plugin, so it needs
-    // its own pair alongside the description above.
-    juce::String         multisamplePath;
+    // A session can carry an offline soundfont even on a build without the sampler.
+    std::string          multisamplePath;
     CloneState           multisampleState;
     std::optional<sfz::ManagedSfzLocator> multisampleLocator;
-#endif
 
     CloneNativeSnapshot clap;
 #if DUSKSTUDIO_HAS_NATIVE_LV2
@@ -959,7 +959,7 @@ struct CloneTrackAction::Impl
     // Native Audio Unit identity and property-list state. Keep the persisted
     // pair when the component is offline so clone/undo does not discard a
     // missing unit that can be restored on a later machine.
-    juce::String         auIdentifier;
+    std::string          auIdentifier;
     CloneState           auState;
 
     // Built-in unit id and parameter state. Same offline-preserving contract as
@@ -1039,15 +1039,22 @@ bool captureNativeSlot (AudioEngine& engine, const char* format, Slot& slot,
 
 // Replay the single native rung selected by the source snapshot. The caller
 // enforces the session-restore precedence before entering here.
-template <typename LoadFn, typename RestoreStateFn, typename UnloadFn, typename MarkFailedFn>
+template <typename QueueFn, typename LoadFn, typename RestoreStateFn, typename UnloadFn, typename MarkFailedFn>
 void applyNativeSlot (AudioEngine& engine, const CloneNativeSnapshot& saved,
-                      const char* label, int idx, LoadFn&& load,
+                      const char* label, int idx, QueueFn&& queue, LoadFn&& load,
                       RestoreStateFn&& restoreState, UnloadFn&& unload, MarkFailedFn&& markFailed)
 {
     if (saved.path.empty()) return;
 
     engine.suspendProcessing();
-    unloadInserts (engine.getStrip (idx));
+    auto& strip = engine.getStrip (idx);
+    unloadInserts (strip);
+    if (! strip.isPrepared() && ! saved.state.unreadable)
+    {
+        queue (dusk::fs::resolveSessionPluginPath (saved.path));
+        engine.resumeProcessing();
+        return;
+    }
     std::string err = "its saved state cannot be read";
     bool loaded = ! saved.state.unreadable && load (err);
     if (loaded && ! saved.state.bytes.empty() && ! restoreState())
@@ -1175,11 +1182,11 @@ bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Imp
     auto& auSlot = strip.getNativeAuSlot();
     if (! liveNativeCaptured && auSlot.isLoaded())
     {
-        s.auIdentifier = juce::String::fromUTF8 (auSlot.getPluginId().c_str());
+        s.auIdentifier = auSlot.getPluginId();
         std::vector<uint8_t> state;
         if (! captureLiveState (engine, auSlot, state)) return false;
         s.auState = ! state.empty() ? CloneState::live (std::move (state))
-            : carriedForLive ({ "AU", t.nativeAuIdentifier.toStdString(), {} }, { "AU", auSlot.getPluginId(), {} },
+            : carriedForLive ({ "AU", trackAudioUnitId (t), {} }, { "AU", s.auIdentifier, {} },
                               t.nativeAuStateBase64);
         liveNativeCaptured = true;
     }
@@ -1231,9 +1238,9 @@ bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Imp
             s.vst3 = { t.nativeVst3Path, t.nativeVst3PluginId, CloneState::carried (t.nativeVst3StateBase64) };
             s.nativeKind = CloneNativeKind::Vst3;
         }
-        else if (keepAu && t.nativeAuIdentifier.isNotEmpty())
+        else if (const auto identifier = trackAudioUnitId (t); keepAu && ! identifier.empty())
         {
-            s.auIdentifier = t.nativeAuIdentifier;
+            s.auIdentifier = identifier;
             s.auState = CloneState::carried (t.nativeAuStateBase64);
         }
         else if (! t.builtinUnitId.empty() && (unprepared || strip.builtinReloadFailed()))
@@ -1258,15 +1265,20 @@ bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Imp
     const std::string liveSoundfont = msSlot.isLoaded() ? msSlot.getLoadedSoundfontPath() : std::string();
     // The old path can outlast the instrument until the next save. A pending
     // or failed session restore still owns its path and managed locator.
-    if (! liveSoundfont.empty() || ! strip.isPrepared() || strip.nativeMultisampleReloadFailed())
+    const bool keepSoundfont = ! liveSoundfont.empty() || ! strip.isPrepared() || strip.nativeMultisampleReloadFailed();
+#else
+    const bool keepSoundfont = ! liveNativeCaptured && ! slot.holdsPlugin();
+#endif
+    if (keepSoundfont)
     {
         s.multisampleLocator = t.nativeMultisampleLocator;
-        s.multisamplePath = t.nativeMultisamplePath;
+        s.multisamplePath = trackSoundfontPath (t);
         s.multisampleState = CloneState::carried (t.nativeMultisampleStateBase64);
     }
+#if DUSKSTUDIO_HAS_MULTISAMPLE
     if (! liveSoundfont.empty())
     {
-        s.multisamplePath = juce::String::fromUTF8 (liveSoundfont.c_str());
+        s.multisamplePath = liveSoundfont;
         std::vector<uint8_t> state;
         if (msSlot.saveState (state)) s.multisampleState = CloneState::live (std::move (state));
     }
@@ -1282,6 +1294,10 @@ bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Imp
 void applyTrack (Track& t, AudioEngine& engine, int idx,
                   const CloneTrackAction::Impl& s, const std::vector<AudioTake>& replacedTakes)
 {
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+    if (engine.hasPendingMultisampleLoad (idx))
+        engine.cancelNativeMultisampleLoad (idx);
+#endif
     t.name   = s.name;
     t.colour = s.colour;
     t.mode.store (s.mode, std::memory_order_relaxed);
@@ -1384,6 +1400,8 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
         if (s.nativeKind == CloneNativeKind::Clap)
         {
             applyNativeSlot (engine, s.clap, "CLAP", idx,
+                [&] (const std::filesystem::path& path)
+                { strip.setPendingNativeClap (path, s.clap.state.bytes, s.clap.pluginId); },
                 [&] (std::string& loadErr)
                 { return strip.loadNativeClap (
                     dusk::fs::resolveSessionPluginPath (s.clap.path), loadErr, s.clap.pluginId); },
@@ -1401,6 +1419,8 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
         if (! nativeSelected && s.nativeKind == CloneNativeKind::Lv2)
         {
             applyNativeSlot (engine, s.lv2, "LV2", idx,
+                [&] (const std::filesystem::path& path)
+                { strip.setPendingNativeLv2 (path, s.lv2.state.bytes, s.lv2.pluginId, engine.lv2TrackStateDirectory (idx)); },
                 [&] (std::string& loadErr)
                 { return strip.loadNativeLv2 (
                     dusk::fs::resolveSessionPluginPath (s.lv2.path), loadErr, s.lv2.pluginId); },
@@ -1430,6 +1450,8 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
         if (! nativeSelected && s.nativeKind == CloneNativeKind::Vst3)
         {
             applyNativeSlot (engine, s.vst3, "VST3", idx,
+                [&] (const std::filesystem::path& path)
+                { strip.setPendingNativeVst3 (path, s.vst3.state.bytes, s.vst3.pluginId); },
                 [&] (std::string& loadErr)
                 { return strip.loadNativeVst3 (
                     dusk::fs::resolveSessionPluginPath (s.vst3.path), loadErr, s.vst3.pluginId); },
@@ -1440,15 +1462,22 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
         }
 #endif
 
-        t.nativeAuIdentifier = s.auIdentifier;
+        setTrackAudioUnitId (t, s.auIdentifier);
         t.nativeAuStateBase64 = s.auState.text;
 #if DUSKSTUDIO_HAS_NATIVE_AU
-        if (! nativeSelected && s.auIdentifier.isNotEmpty())
+        if (! nativeSelected && ! s.auIdentifier.empty())
         {
             engine.suspendProcessing();
-            unloadInserts (strip);
+            const bool pending = ! strip.isPrepared() && ! s.auState.unreadable;
+            if (pending)
+            {
+                strip.unloadNativeAu();
+                engine.deferTrackAudioUnit (idx, s.auState.bytes);
+            }
+            else
+                unloadInserts (strip);
             std::string auErr = "its saved state cannot be read";
-            bool loaded = ! s.auState.unreadable && strip.loadNativeAu (s.auIdentifier, auErr);
+            bool loaded = ! pending && ! s.auState.unreadable && strip.loadNativeAu (t.nativeAuIdentifier, auErr);
             if (loaded && ! s.auState.bytes.empty() && ! strip.getNativeAuSlot().loadState (s.auState.bytes))
             {
                 strip.unloadNativeAu();
@@ -1456,11 +1485,11 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
             }
             engine.resumeProcessing();
 
-            if (! loaded)
+            if (! loaded && ! pending)
             {
                 strip.markNativeAuRestoreFailed();
                 DBG ("CloneTrackAction: Audio Unit restore failed on strip " << idx
-                      << " (" << s.auIdentifier << "): " << auErr.c_str());
+                      << " (" << s.auIdentifier.c_str() << "): " << auErr.c_str());
             }
             nativeSelected = true;
         }
@@ -1496,14 +1525,16 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
             engine.suspendProcessing();
             unloadInserts (strip);
             std::string builtinErr = "its saved state cannot be read";
-            bool loaded = ! s.builtinState.unreadable && strip.loadBuiltin (s.builtinUnitId, builtinErr);
+            const bool pending = ! strip.isPrepared() && ! s.builtinState.unreadable;
+            if (pending) strip.setPendingBuiltin (s.builtinUnitId, s.builtinState.bytes);
+            bool loaded = ! pending && ! s.builtinState.unreadable && strip.loadBuiltin (s.builtinUnitId, builtinErr);
             if (loaded && ! s.builtinState.bytes.empty() && ! strip.getBuiltinSlot().loadState (s.builtinState.bytes))
             {
                 strip.unloadBuiltin();
                 loaded = false;
             }
             engine.resumeProcessing();
-            if (! loaded)
+            if (! loaded && ! pending)
             {
                 strip.markBuiltinRestoreFailed();
                 DBG ("CloneTrackAction: built-in restore failed on strip " << idx
@@ -1526,6 +1557,9 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
         }
     }
 
+    setTrackSoundfontPath (t, s.multisamplePath);
+    t.nativeMultisampleLocator = s.multisampleLocator;
+    t.nativeMultisampleStateBase64 = s.multisampleState.text;
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     {
         auto& strip = engine.getStrip (idx);
@@ -1536,15 +1570,12 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
         // and offline warning belong to the strip, outside the slot.
         strip.unloadNativeMultisample();
         engine.resumeProcessing();
-        t.nativeMultisamplePath = s.multisamplePath;
-        t.nativeMultisampleLocator = s.multisampleLocator;
-        t.nativeMultisampleStateBase64 = s.multisampleState.text;
-        if (s.multisamplePath.isNotEmpty() || s.multisampleLocator)
+        if (! s.multisamplePath.empty() || s.multisampleLocator)
         {
             strip.markNativeMultisampleRestoreFailed();
             if (! s.multisampleState.unreadable)
                 engine.requestNativeMultisampleLoad (idx,
-                    std::filesystem::u8path (s.multisamplePath.toStdString()),
+                    std::filesystem::u8path (s.multisamplePath),
                     s.multisampleLocator, {}, -1, true, s.multisampleState.bytes);
         }
     }
@@ -1552,6 +1583,35 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
 
     // Last: the replays above load and unload without touching the mode.
     engine.getStrip (idx).insertMode.store (s.insertMode, std::memory_order_release);
+}
+
+// Bindings belong to the destination, outside the clone and its Undo snapshot.
+// First prepare needs the original preset to interpret old parameter numbers.
+bool needsBindingMigration (const Session& session, AudioEngine& engine, int src, int dst,
+                            const CloneTrackAction::Impl& before, const CloneTrackAction::Impl& after)
+{
+    bool bound = false;
+    for (const auto& binding : session.midiBindings.current())
+    {
+        const bool direct = binding.target == MidiBindingTarget::TrackPluginParam && binding.targetIndex == dst;
+        bound = bound || direct;
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+        if (! engine.getStrip (dst).hasPendingNativeVst3Restore()) continue;
+        if (direct && binding.vst3Parameter && ! binding.vst3Parameter->id) return true;
+        if (binding.target == MidiBindingTarget::TrackPluginParamBank && binding.targetIndex == dst % Session::kBankSize)
+        {
+            const auto& parameter = binding.vst3BankParameters[(size_t) (dst / Session::kBankSize)];
+            if (parameter && ! parameter->id) return true;
+        }
+#endif
+    }
+    if (! bound) return false;
+    const auto pending = [&engine] (int index, const CloneTrackAction::Impl& state)
+    {
+        return engine.getStrip (index).hasPendingBuiltinRestore()
+            && ! builtin::knobUnitParamIndices (state.builtinUnitId, state.builtinState.bytes).empty();
+    };
+    return pending (dst, before) || pending (src, after);
 }
 } // namespace
 
@@ -1615,6 +1675,8 @@ bool CloneTrackAction::perform()
         auto after = std::make_unique<Impl>();
         if (! captureTrack (session.track (dstIdx), engine, dstIdx, *before)
             || ! captureTrack (session.track (srcIdx), engine, srcIdx, *after))
+            return false;
+        if (needsBindingMigration (session, engine, srcIdx, dstIdx, *before, *after))
             return false;
         // Refuse before changing the session if Undo would have nowhere
         // to put the destination's files, even when the source has none.

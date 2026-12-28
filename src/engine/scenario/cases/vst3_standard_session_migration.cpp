@@ -7,6 +7,7 @@
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../foundation/Fs.h"
 #include "../../../foundation/Json.h"
+#include "../../../session/RegionEditActions.h"
 #include "../../../session/Session.h"
 #include "../../../session/SessionSerializer.h"
 #if DUSKSTUDIO_HAS_NATIVE_VST3
@@ -280,6 +281,12 @@ ScenarioResult runStandardSessionReopensNative (ScenarioContext& ctx)
     if (! ctx.expect (strip.hasPendingNativeVst3Restore() && lane.hasPendingNativeVst3Restore (0),
                       "the fixture did not defer both VST3 restores"))
         return ctx.verdict();
+    CloneTrackAction clone (session, engine, kTrack + 1, kTrack);
+    if (clone.perform())
+    {
+        ctx.expect (false, "Clone displaced a VST3 before its MIDI bindings could resolve");
+        clone.undo();
+    }
     auto baseline = engine.capturePluginNormalizationBaseline();
     auto baselineJson = dusk::fs::loadFileAsString (path);
     engine.prepareForSelfTest (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);

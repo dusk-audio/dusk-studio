@@ -772,7 +772,9 @@ The copy carries everything the session saves for the track, so it sounds and be
 - The regions, the track's takes (with new ids of their own), and the MIDI regions with their take history.
 - The automation mode and every automation lane. The copy's lanes are its own, so editing them leaves the source's alone.
 
-A clone waits for the transport to stop, and a frozen track cannot be cloned or cloned onto. An undo also brings back an insert that was offline, with the settings the session holds for it. If a plug-in on either track is still loading or cannot provide its current settings, or the session cannot keep the LV2 files needed for the copy or for Undo, the clone stops before changing the destination. On Windows and other builds without LV2 support, this applies whenever either track has a saved LV2 insert. See **Can't clone track** in *Messages*. Undo and redo of a clone still work during playback. One that cannot put those LV2 files back does nothing, and you can try it again once the session's folder can be written to.
+Stop the transport and unfreeze both tracks before cloning. If a plug-in is still loading or cannot supply its current settings, the clone stops before changing the destination. If a MIDI binding on the destination needs an older preset's parameter numbers, let the audio device start first. A clone also needs to keep the LV2 files for the copy and for Undo. On Windows and other builds without LV2 support, use a build with LV2 support if either track has an LV2 insert. See **Can't clone track** in *Messages*.
+
+Undo brings back an offline insert with the settings the session holds for it. Undo and Redo work during playback. If a plug-in is loading on the destination, you can retry once it finishes. If the session cannot put the LV2 files back, retry once its folder is writable.
 
 ## Input block (RECORDING stage)
 
@@ -2195,6 +2197,8 @@ Click a track's **Insert** slot and choose **SFZ Manager...** to load an instrum
 - **Master tune**: −100 to +100 cents.
 - **Polyphony cap**: 1 to 256 voices.
 
+If you clone another track onto this one while a soundfont is loading, the clone cancels the load. If you pick a plug-in and the picker refuses it because the track is not ready or the plug-in is the wrong kind, the soundfont continues loading.
+
 During playback, long samples are read from disk as they play. An offline bounce, stem bounce or freeze waits for them, so every note sounds to its end however fast the render runs. **Cancel** ends such a wait at once. A realtime bounce plays at normal speed and does not wait.
 
 Click a loaded instrument’s **Insert** slot to open its Soundfont editor. The console stays visible and dimmed behind it. When the instrument supplies an ARIA skin, its artwork and controls appear in the editor. Use **Program** to switch between instruments in a multi-program ARIA bank.
@@ -3344,7 +3348,7 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 - **When**: You choose **Clone to track...** while the transport is playing or recording, a track is frozen, a plug-in is still loading or cannot supply its settings, or the session cannot keep the LV2 files needed for the copy or for Undo.
 - **Text**: "Stop playback, then clone the track again.", "Unfreeze the track, then clone it again. A frozen track can't be cloned or cloned onto." or "A plug-in on one of these tracks could not provide its current settings. Check both inserts and try again."
 - **Buttons**: OK.
-- **Action**: Stop the transport, unfreeze the track or wait for the plug-ins on both tracks to finish loading and check their settings, then clone again. If either track has an LV2 insert, clone it on a build with LV2 support. If the session's `state/` folder is read-only or links to another session, use **Save As…** to make a writable copy first. The destination track has not changed.
+- **Action**: Stop the transport, unfreeze the track or wait for the plug-ins on both tracks to finish loading and check their settings, then clone again. If you opened an older session with MIDI bindings, start the audio device first. If either track has an LV2 insert, clone it on a build with LV2 support. If the session's `state/` folder is read-only or links to another session, use **Save As…** to make a writable copy first. The destination track has not changed.
 
 ### Transport is rolling
 

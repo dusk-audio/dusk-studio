@@ -1160,38 +1160,67 @@ std::optional<ScenarioResult> runCloneRefusals (GuiHost& host, ScenarioContext& 
                                     "A frozen track can't be cloned or cloned onto.");
     steps->push_back ({ 100, [&dest] { dest.frozen.store (false); } });
 
-    // Dispatch both actions in the same message turn as the pick. Opening
-    // the menu again would let a fast load finish before the clone.
-    steps->push_back ({ 0, [&ctx, &session, &engine]
+    auto& slot = engine.getChannelStrip (1).getPluginSlot();
+    const auto startPick = [&slot, &ctx]
     {
-        auto& slot = engine.getChannelStrip (0).getPluginSlot();
-        oopstub::allowStandardVst3 (ctx, engine.getPluginManager());
         PluginDescriptor missing;
         missing.name = "Missing";
         missing.formatName = "VST3";
         missing.location = (ctx.tempDir() / "Missing.vst3").string();
         slot.loadFromDescriptorAsync (missing, {});
-        if (! ctx.expect (slot.isAsyncLoadPending(), "the load came back before the clone could start")) return;
-        for (const int source : { 0, 1 })
+        return ctx.expect (slot.isAsyncLoadPending(), "the load came back before the clone could start");
+    };
+    const auto finished = [&slot] { return ! slot.isAsyncLoadPending(); };
+    // Dispatch both actions in the same message turn as the pick. Opening
+    // the menu again would let a fast load finish before the clone.
+    steps->push_back ({ 0, [&ctx, &session, &engine, &slot, startPick]
+    {
+        oopstub::allowStandardVst3 (ctx, engine.getPluginManager());
+        if (! startPick()) return;
+        for (const int source : { 1, 0 })
         {
             CloneTrackAction action (session, engine, source, 1 - source);
             if (action.perform())
             {
-                ctx.expect (false, source == 0 ? "cloned from a loading insert" : "cloned onto a loading insert");
+                ctx.expect (false, source == 1 ? "cloned from a loading insert" : "cloned onto a loading insert");
                 action.undo();
             }
             ctx.expect (slot.isAsyncLoadPending(), "the clone cancelled the pending plug-in pick");
         }
     } });
-    steps->push_back ({ 0, [] {}, [&engine] { return ! engine.getChannelStrip (0).getPluginSlot().isAsyncLoadPending(); },
-                        "the missing plug-in's load never came back" });
+    steps->push_back ({ 0, [] {}, finished, "the missing plug-in's load never came back" });
 
     clone ("with both clear");
-    steps->push_back ({ 300, [&host, &ctx, &engine, &session, &dest, destName]
+    steps->push_back ({ 300, [&host, &ctx, &session, &dest]
     {
         ctx.expect (host.modalStackEmpty(), "a clone with both clear still raised an alert");
         ctx.expect (dest.name == session.track (0).name + " (copy)", "a clone with both clear did not run");
-        ctx.expect (engine.getUndoManager().undo() && dest.name == destName,
+    } });
+    auto& history = engine.getUndoManager();
+    for (const bool redo : { false, true })
+    {
+        const std::string step = redo ? "Redo" : "Undo";
+        steps->push_back ({ 0, [&ctx, &dest, &history, &slot, startPick, redo, step]
+        {
+            const auto before = dest.name;
+            const auto actions = history.actionsForReplay (redo);
+            if (! startPick()) return;
+            ctx.expect (! (redo ? history.redo() : history.undo()) && dest.name == before,
+                        step + " ran over a loading destination");
+            ctx.expect (! actions.empty() && history.actionsForReplay (redo) == actions,
+                        step + " changed the history while the destination was loading");
+            ctx.expect (slot.isAsyncLoadPending(), step + " cancelled the pending plug-in pick");
+        } });
+        steps->push_back ({ 0, [&ctx, &history, &dest, &session, destName, redo, step]
+        {
+            ctx.expect ((redo ? history.redo() : history.undo())
+                        && dest.name == (redo ? session.track (0).name + " (copy)" : destName),
+                        step + " did not replay the clone after the pick finished");
+        }, finished, step + " waited for a plug-in load that never came back" });
+    }
+    steps->push_back ({ 0, [&ctx, &history, &dest, destName]
+    {
+        ctx.expect (history.undo() && dest.name == destName,
                     "undo did not put the destination back");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });

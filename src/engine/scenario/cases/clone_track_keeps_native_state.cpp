@@ -812,11 +812,10 @@ void runForeignInserts (ScenarioContext& ctx)
     nlohmann::json root;
     root["tracks"][kSourceTrack] = { { "builtin_id", "dusk.builtin.tape" }, { "builtin_state", "bad!" } };
     root["tracks"][kCloneTrack] = { { "native_au_identifier", "aufx:Test:Dusk" }, { "native_au_state", "unreadable!" } };
-#if DUSKSTUDIO_HAS_MULTISAMPLE && DUSKSTUDIO_HAS_NATIVE_CLAP
     static constexpr int kSoundfontTrack = 11;
-    root["tracks"][kSoundfontTrack] = { { "native_multisample_path", (ctx.tempDir() / "offline.sfz").u8string() },
+    const auto offlinePath = (ctx.tempDir() / std::filesystem::u8path (u8"Clavichord \u266d.sfz")).u8string();
+    root["tracks"][kSoundfontTrack] = { { "native_multisample_path", offlinePath },
                                         { "native_multisample_state", "unreadable!" } };
-#endif
 #if ! DUSKSTUDIO_HAS_NATIVE_LV2
     static constexpr int kLv2Track = 10;
     root["tracks"][kLv2Track] = { { "native_lv2_path", "foreign.lv2" },
@@ -851,7 +850,6 @@ void runForeignInserts (ScenarioContext& ctx)
                 "could not clone the Audio Unit");
     check (kSourceTrack, true, "after cloning the Audio Unit");
 
-#if DUSKSTUDIO_HAS_MULTISAMPLE && DUSKSTUDIO_HAS_NATIVE_CLAP
     const auto cloneSoundfontTrack = [&]
     {
         undo.beginNewTransaction();
@@ -859,15 +857,23 @@ void runForeignInserts (ScenarioContext& ctx)
             && engine.publishPluginStateForSave (true);
     };
     ctx.expect (cloneSoundfontTrack()
+                && savedTrack (session, kCloneTrack).value ("native_multisample_path", "") == offlinePath
                 && savedTrack (session, kCloneTrack).value ("native_multisample_state", "") == "unreadable!",
                 "the clone lost an offline soundfont");
+#if DUSKSTUDIO_HAS_MULTISAMPLE
     ctx.expect (engine.getChannelStrip (kCloneTrack).nativeMultisampleReloadFailed(),
                 "the clone did not report its offline soundfont");
+#endif
     ctx.expect (undo.undo(), "could not undo the soundfont clone");
+#if DUSKSTUDIO_HAS_MULTISAMPLE
     ctx.expect (! engine.getChannelStrip (kCloneTrack).nativeMultisampleReloadFailed(),
                 "undo kept the discarded soundfont's offline warning");
+#endif
+    ctx.expect (! savedTrack (session, kCloneTrack).contains ("native_multisample_path"),
+                "undo left the soundfont in the saved track");
     check (kCloneTrack, true, "after undoing the soundfont clone");
 
+#if DUSKSTUDIO_HAS_MULTISAMPLE && DUSKSTUDIO_HAS_NATIVE_CLAP
     auto& strip = engine.getChannelStrip (kSoundfontTrack);
     std::string error;
     ctx.expect (! strip.loadNativeClap (ctx.tempDir() / "missing.clap", error)
@@ -892,6 +898,67 @@ void runForeignInserts (ScenarioContext& ctx)
         ctx.expect (savedTrack (session, kLv2Track) == before && savedTrack (session, kSourceTrack) == other,
                     "the refused LV2 clone changed a track");
     }
+#endif
+
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+    const auto pending = ctx.tempDir() / "pending.sfz";
+    std::ofstream (pending) << "<region> key=60 sample=*sine\n";
+    ctx.expect (engine.requestNativeMultisampleLoad (kCloneTrack, pending)
+                && engine.hasPendingMultisampleLoad (kCloneTrack), "could not queue the destination soundfont");
+    undo.beginNewTransaction();
+    ctx.expect (undo.perform (new CloneTrackAction (session, engine, kSourceTrack, kCloneTrack))
+                && ! engine.hasPendingMultisampleLoad (kCloneTrack),
+                "cloning left the previous soundfont request active");
+    engine.cancelNativeMultisampleLoad (kCloneTrack);
+#endif
+
+    undo.clearUndoHistory();
+    auto& source = engine.getChannelStrip (kSourceTrack);
+    auto& dest = engine.getChannelStrip (kCloneTrack);
+    source.resetPreparationForScenario();
+    dest.resetPreparationForScenario();
+    root = {};
+#if DUSKSTUDIO_HAS_NATIVE_AU
+    static constexpr int kAuTrack = 7;
+    auto& auSource = engine.getChannelStrip (kAuTrack);
+    auSource.resetPreparationForScenario();
+    root["tracks"][kAuTrack] = { { "native_au_identifier", "AudioUnit:Effects/aufx,Test,Dusk" } };
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+    const auto fixture = ctx.fixture ("multi_bus.clap");
+    if (fixture)
+        root["tracks"][kSourceTrack] = { { "native_clap_path", fixture->u8string() },
+                                         { "native_clap_plugin", "studio.dusk.test.multi-bus" } };
+#endif
+    root["tracks"][kCloneTrack] = { { "builtin_id", "dusk.builtin.utility" } };
+    std::ofstream (file) << root;
+    ctx.expect (SessionSerializer::load (session, file), "could not open pending inserts");
+    engine.consumePluginStateAfterLoad();
+#if DUSKSTUDIO_HAS_NATIVE_AU
+    undo.beginNewTransaction();
+    ctx.expect (auSource.hasPendingNativeAuRestore()
+                && undo.perform (new CloneTrackAction (session, engine, kAuTrack, kCloneTrack))
+                && dest.hasPendingNativeAuRestore(), "the clone did not queue its Audio Unit");
+    ctx.expect (undo.undo() && ! dest.hasPendingNativeAuRestore() && dest.hasPendingBuiltinRestore(),
+                "Undo left the pending Audio Unit on the destination");
+    auSource.unloadNativeAu();
+#endif
+    undo.beginNewTransaction();
+    ctx.expect (undo.perform (new CloneTrackAction (session, engine, kSourceTrack, kCloneTrack)),
+                "could not clone before opening the device");
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+    if (fixture)
+        ctx.expect (dest.hasPendingNativeClapRestore(), "the clone did not queue its CLAP insert");
+#endif
+    ctx.expect (undo.undo() && dest.hasPendingBuiltinRestore(), "Undo lost the pending built-in");
+    engine.prepareForSelfTest (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
+    ctx.expect (dest.isBuiltinLoaded() && dest.getBuiltinSlot().getPluginId() == "dusk.builtin.utility",
+                "Undo lost the destination insert before opening the device");
+    ctx.expect (undo.redo() && ! dest.isBuiltinLoaded(), "Redo left the destination insert loaded");
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+    if (fixture)
+        ctx.expect (source.isNativeClapLoaded() && dest.isNativeClapLoaded(),
+                    "Redo lost the CLAP insert after opening the device");
 #endif
 }
 #endif

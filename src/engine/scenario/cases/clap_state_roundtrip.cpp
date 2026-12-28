@@ -8,6 +8,7 @@
 #include "../../../foundation/Base64.h"
 #include "../../../foundation/Fs.h"
 #include "../../../session/MidiBindings.h"
+#include "../../../session/RegionEditActions.h"
 #include "../../../session/Session.h"
 #include "../../../session/SessionSerializer.h"
 
@@ -505,6 +506,14 @@ ScenarioResult runPendingBuiltinState (ScenarioContext& ctx)
     ctx.expect (boundIndex (74) == kOutput && boundIndex (75) == kOutput && boundIndex (76) == 99,
                 "Save wrote new binding indices beside the old knob presets");
     engine.consumePluginStateAfterLoad();
+    CloneTrackAction clone (session, engine, 1, 0);
+    if (clone.perform())
+    {
+        ctx.expect (false, "Clone displaced a preset before the destination bindings could migrate");
+        clone.undo();
+    }
+    ctx.expect (strip.hasPendingBuiltinRestore() && track.builtinStateBase64 == preset && boundIndex (74) == kOutput,
+                "the refused clone changed the pending preset or its binding");
     if (! ctx.expect (SessionSerializer::save (session, original), "could not capture the pre-device baseline"))
         return ctx.verdict();
     auto baseline = engine.capturePluginNormalizationBaseline();
