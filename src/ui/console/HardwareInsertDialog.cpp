@@ -32,22 +32,26 @@ HardwareInsertDialog::~HardwareInsertDialog()
 void HardwareInsertDialog::engage (int track)
 {
     if (track < 0 || track >= Session::kNumTracks) return;
+    auto& source = session.track (track);
+    const bool frozenMidi = source.frozen.load (std::memory_order_relaxed)
+                         && source.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Midi;
    #if DUSKSTUDIO_HAS_MULTISAMPLE
-    engine.cancelNativeMultisampleLoad (track);
+    // A frozen MIDI track can still be restoring its instrument for unfreeze.
+    if (! frozenMidi) engine.cancelNativeMultisampleLoad (track);
    #endif
     auto& strip = engine.getChannelStrip (track);
+    auto& slot = strip.getPluginSlot();
+    slot.cancelPendingLoad();
     // Live inserts can stay behind the hardware. A saved reference alone would
     // take the routing back on a machine with the missing host.
-    const auto& slot = strip.getPluginSlot();
     const bool live = strip.isNativeClapLoaded() || strip.isNativeLv2Loaded()
                    || strip.isNativeVst3Loaded() || strip.isNativeAuLoaded()
                    || strip.isNativeMultisampleLoaded() || strip.isBuiltinLoaded()
                    || (slot.holdsPlugin() && ! slot.isOffline());
-    if (hooks.unloadInsert && ! session.track (track).frozen.load (std::memory_order_relaxed)
-        && (! live || strip.nativeInsertRestoreFailed()))
+    if (hooks.unloadInsert && ! frozenMidi && (! live || strip.nativeInsertRestoreFailed()))
         hooks.unloadInsert (track);
     strip.insertMode.store (ChannelStrip::kInsertHardware, std::memory_order_release);
-    session.track (track).engagePickedInsert();
+    source.engagePickedInsert();
     if (hooks.insertChanged) hooks.insertChanged (track);
 }
 

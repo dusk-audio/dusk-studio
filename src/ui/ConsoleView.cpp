@@ -255,10 +255,7 @@ console::StripServices ConsoleView::makeStripServices()
                 case console::StripPress::io:    editors.toggle ({ console::EditorKind::channelInput, track }); break;
                 case console::StripPress::arm:   stripActions.toggleArm (track); break;
                 case console::StripPress::print: pressPrint (track); break;
-                case console::StripPress::insert:
-                    if (insertOpensUnit (track)) editors.toggle ({ console::EditorKind::channelUnit, track });
-                    else target->pressInsert();
-                    break;
+                case console::StripPress::insert: target->pressInsert(); break;
                 case console::StripPress::insertLed: target->toggleInsertBypass(); break;
             }
         });

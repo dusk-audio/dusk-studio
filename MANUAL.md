@@ -784,7 +784,7 @@ Click a row to open its list, click a choice to pick it, and click the row again
 
 In the MIXING stage the button gives way to the four AUX send knobs. Switch back to RECORDING to change a track's inputs.
 
-- **Mode**: **Mono**, **Stereo**, or **MIDI**. Determines whether the track records one audio channel, two audio channels, or MIDI events.
+- **Mode**: **Mono**, **Stereo**, or **MIDI**. Determines whether the track records one audio channel, two audio channels, or MIDI events. Choosing **MIDI** turns off the hardware insert and keeps its routing for the next time you use it.
 - **Input** (Mono mode): the audio device input to record from. The default, shown as **In N (follow)** (e.g. `In 1 (follow)` on track 1), means track 1 reads device input 1, track 2 reads device input 2, and so on. Choose a specific input, shown as **In N (fixed)**, to override, or **None** for no input. An input the audio device does not have stays in the list, greyed, so a session made on a bigger interface still shows what it was set to.
 - **Input L / Input R** (Stereo mode): the left and right device inputs. **Input R**'s follow choice reads the input after the one **Input L** resolves to.
 - **MIDI port** (MIDI mode): which MIDI input to record from, or **None**.
@@ -1157,7 +1157,7 @@ Each lane is divided into three columns:
 
 ### Plugin chain (centre column)
 
-Each aux lane has one insert slot. Click **Click to add an insert** and choose **Plugin (VST3 / CLAP / LV2 / AU)** to open the picker. Right-click for **Add / Replace / Remove / Edit / Configure as hardware insert**. The slot can hold a plugin or a hardware insert, mutually exclusive, with a 20 ms crossfade between modes.
+Each aux lane has one insert slot. Click **Click to add an insert** to open the picker, then choose a plugin or **Hardware Insert**. To change the insert, click **X** on its header first. Right-click a loaded plugin for MIDI Learn. The slot uses a 20 ms crossfade between modes.
 
 A plugin's own editor sits under the slot header. A built-in unit's controls fill that whole area instead; see *Editing a unit* under *Built-in insert units*.
 
@@ -1949,7 +1949,7 @@ There is no VST2 support. See *Native plugin hosting (Linux, macOS, and Windows)
 
 ## Scanning
 
-Dusk Studio does not automatically scan plugins on first launch. Open any plugin picker (click an empty channel **Insert** slot, or an aux lane's **Click to add an insert**, and choose **Plugin (VST3 / CLAP / LV2 / AU)**) and click **Scan plugins**. Scanning takes 10–30 seconds for a large collection and runs behind a progress window naming the plugin being probed, so the app stays responsive rather than appearing to hang. Click **Cancel** there, or press Esc, to stop early. The plugin currently being probed is skipped and results from completed scans stay in the picker. CLAP, VST3, LV2, and Audio Unit passes can all stop early; an interrupted native-format pass is discarded rather than publishing a partial cache, so that format's earlier results stand until you run **Scan plugins** again. A pass that cannot read part of a plug-in folder, for example a drive that fails mid-scan, keeps the earlier results the same way and notes it in the session log. The LV2 and Audio Unit passes read manifests or registry metadata rather than plugin code, and check for cancellation between discovered entries.
+Dusk Studio does not automatically scan plugins on first launch. On a channel, click an empty **Insert** slot and choose **Plugin (VST3 / CLAP / LV2 / AU)**. On an aux lane, **Click to add an insert** opens the picker directly. In the picker, click **Scan plugins**. Scanning takes 10–30 seconds for a large collection and runs behind a progress window naming the plugin being probed, so the app stays responsive rather than appearing to hang. Click **Cancel** there, or press Esc, to stop early. The plugin currently being probed is skipped and results from completed scans stay in the picker. CLAP, VST3, LV2, and Audio Unit passes can all stop early; an interrupted native-format pass is discarded rather than publishing a partial cache, so that format's earlier results stand until you run **Scan plugins** again. A pass that cannot read part of a plug-in folder, for example a drive that fails mid-scan, keeps the earlier results the same way and notes it in the session log. The LV2 and Audio Unit passes read manifests or registry metadata rather than plugin code, and check for cancellation between discovered entries.
 
 Plugin scan results are cached in:
 
@@ -2281,7 +2281,7 @@ A hardware insert routes a channel or aux's signal out through one of your audio
 
 ## Configuring an insert
 
-Right-click any insert slot (channel or aux) → **Configure as hardware insert**, or click **Hardware Insert** in the plugin picker.
+On a channel, right-click the slot, choose **Add insert...** or **Replace insert...**, then **Hardware Insert**. On an aux lane, click the empty slot and choose **Hardware Insert**. If a plugin occupies the aux slot, click its **X** first.
 
 On a channel the panel opens as a dialog over the window, with **Cancel**, which puts back everything you changed since it opened, and **Done**. **Escape** is **Cancel**; a click outside the dialog closes it as **Done** does. On an aux lane the panel sits in the lane's slot area instead, with no **Cancel** or **Done**, and Escape leaves it alone: the slot's remove button takes the insert out. Every control acts as you move it. The panel's controls:
 
@@ -3255,7 +3255,7 @@ Two variants:
 ### Plugin kind mismatch
 
 - **When**: You try to drop an instrument plugin onto an effect slot or vice versa.
-- **Text**: "This slot expects an [instrument/effect] plugin but the chosen file is an [effect/instrument]. The slot was left empty. Use a MIDI track for instrument plugins and an audio track for effect plugins."
+- **Text**: "This slot expects an [instrument/effect] plugin but the chosen file is an [effect/instrument]. The chosen plugin was not loaded. Use a MIDI track for instrument plugins and an audio track for effect plugins."
 - **Buttons**: OK.
 
 ### Plugin load failed
@@ -3336,6 +3336,12 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 - **Text**: "[track] records from In [n], and the audio device has [count] input(s). Choose an input for this track, then arm it again." or "[track] has no input selected. Choose one, then arm the track again."
 - **Buttons**: OK, which opens the track's input settings.
 - **Action**: Pick an input the device has, then arm the track.
+
+### Insert still loading
+
+When you change between audio and MIDI, Dusk Studio may need to finish restoring a saved insert before it can tell whether that insert belongs in the new mode. The track stays in its current mode and keeps the saved settings.
+
+The message reads "Let the insert finish loading before switching between audio and MIDI. Start the audio device if it is stopped." Click **OK**, then try again once the insert has loaded.
 
 ### Track is frozen
 

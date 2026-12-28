@@ -102,6 +102,17 @@ void clearEvictedInsert (Track& track)
     clearNativeInsertReferences (track);
 }
 
+// A slot can keep its plug-in for the crossfade after hardware takes over
+// or is cleared. Only an explicit empty selection hides that parked instance.
+int visibleInsertMode (const ChannelStrip& strip, const Track& track)
+{
+    const int mode = strip.insertMode.load (std::memory_order_acquire);
+    if (mode == ChannelStrip::kInsertEmpty
+        && track.hardwareInsert.savedSelection != HardwareInsertParams::Selection::Empty)
+        return ChannelStrip::kInsertPlugin;
+    return mode;
+}
+
 } // namespace
 
 ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s, PluginSlot& slot, AudioEngine& eng)
@@ -166,11 +177,7 @@ void ChannelStripComponent::openPluginPicker()
    #if DUSKSTUDIO_HAS_MULTISAMPLE
                                         if (loaded) self->engine.cancelNativeMultisampleLoad (self->trackIndex);
    #endif
-                                        // Picking a plugin flips the strip back to Plugin mode
-                                        // (overriding any prior Hardware selection on this slot).
                                         auto& chStrip = self->engine.getChannelStrip (self->trackIndex);
-                                        chStrip.insertMode.store (ChannelStrip::kInsertPlugin,
-                                                                  std::memory_order_release);
 
                                         // One host per insert: a successful JUCE load evicts any
                                         // native slot - the audio chain checks natives first, so a
@@ -207,7 +214,12 @@ void ChannelStripComponent::openPluginPicker()
                                             chStrip.unloadBuiltin();
                                             if (hadLiveNative) self->engine.resumeProcessing();
                                         }
-                                        if (loaded) clearNativeInsertReferences (self->track);
+                                        if (loaded)
+                                        {
+                                            clearNativeInsertReferences (self->track);
+                                            chStrip.insertMode.store (ChannelStrip::kInsertPlugin,
+                                                                      std::memory_order_release);
+                                        }
 
                                         // Loading an instrument (soundfont or VST/LV2 synth) on a
                                         // non-MIDI track leaves the strip silent - instrument
@@ -327,19 +339,27 @@ void ChannelStripComponent::openPluginPicker()
 
 void ChannelStripComponent::removeHardwareInsert()
 {
-   #if DUSKSTUDIO_HAS_MULTISAMPLE
-    engine.cancelNativeMultisampleLoad (trackIndex);
-   #endif
+    // A frozen instrument still belongs to the track when it is unfrozen.
+    if (track.frozen.load (std::memory_order_relaxed)
+        && track.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Midi)
+        pluginSlot.cancelPendingLoad();
+    else
+    {
+        unloadPluginSlot();
+        clearEvictedInsert (track);
+    }
     // The crossfade gate ramps the insert out click-free on the mode flip;
     // enabled=false parks the params so a later re-engage starts clean.
     engine.getChannelStrip (trackIndex)
         .insertMode.store (ChannelStrip::kInsertEmpty, std::memory_order_release);
+    track.hardwareInsert.savedSelection = HardwareInsertParams::Selection::Empty;
     track.hardwareInsert.enabled.store (false, std::memory_order_relaxed);
     refreshPluginSlotButton();
 }
 
 void ChannelStripComponent::unloadPluginSlot()
 {
+    pluginSlot.cancelPendingLoad();
    #if DUSKSTUDIO_HAS_MULTISAMPLE
     engine.cancelNativeMultisampleLoad (trackIndex);
    #endif
@@ -348,8 +368,8 @@ void ChannelStripComponent::unloadPluginSlot()
     // teardown otherwise.
     closePluginEditor();
 
-    // Native CLAP insert: drop our editor + tear down the slot under the engine
-    // gate, then return the strip to the empty-insert resting state. Linux-only.
+    // Leave routing to the caller: hardware can still be playing while
+    // the plug-in behind it is unloaded.
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
     auto& strip = engine.getChannelStrip (trackIndex);
     if (strip.isNativeClapLoaded())
@@ -357,7 +377,6 @@ void ChannelStripComponent::unloadPluginSlot()
         clapEditor.reset();
         engine.suspendProcessing();
         strip.unloadNativeClap();
-        strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
         engine.resumeProcessing();
         track.nativeClapPath = {};
         track.nativeClapPluginId = {};
@@ -374,7 +393,6 @@ void ChannelStripComponent::unloadPluginSlot()
             lv2Editor.reset();   // references the dying instance
             engine.suspendProcessing();
             lv2Strip.unloadNativeLv2();
-            lv2Strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
             engine.resumeProcessing();
             track.nativeLv2Path = {};
             track.nativeLv2PluginId = {};
@@ -392,7 +410,6 @@ void ChannelStripComponent::unloadPluginSlot()
             vst3Editor.reset();   // references the dying instance
             engine.suspendProcessing();
             vst3Strip.unloadNativeVst3();
-            vst3Strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
             engine.resumeProcessing();
             track.nativeVst3Path = {};
             track.nativeVst3PluginId = {};
@@ -410,7 +427,6 @@ void ChannelStripComponent::unloadPluginSlot()
             auEditor.reset();
             engine.suspendProcessing();
             auStrip.unloadNativeAu();
-            auStrip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
             engine.resumeProcessing();
             track.nativeAuIdentifier = {};
             track.nativeAuStateBase64 = {};
@@ -427,7 +443,6 @@ void ChannelStripComponent::unloadPluginSlot()
             drainMultisampleLoads();     // join the loader before parking audio
             engine.suspendProcessing();
             msStrip.unloadNativeMultisample();
-            msStrip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
             engine.resumeProcessing();
             track.nativeMultisamplePath = {};
             track.nativeMultisampleStateBase64 = {};
@@ -446,8 +461,6 @@ void ChannelStripComponent::unloadPluginSlot()
             closeBuiltinEditorPopup();
             engine.suspendProcessing();
             builtinStrip.unloadBuiltin();
-            builtinStrip.insertMode.store (ChannelStrip::kInsertPlugin,
-                                           std::memory_order_release);
             engine.resumeProcessing();
             track.builtinUnitId.clear();
             track.builtinStateBase64.clear();
@@ -468,7 +481,7 @@ void ChannelStripComponent::unloadPluginSlot()
         inactive.unloadBuiltin();
     }
 
-    if (pluginSlot.holdsPlugin() || pluginSlot.isAsyncLoadPending()) pluginSlot.unload();
+    if (pluginSlot.holdsPlugin()) pluginSlot.unload();
     clearEvictedInsert (track);
     refreshPluginSlotButton();
 }
@@ -506,32 +519,36 @@ console::StripResidue ChannelStripComponent::residue() const
                      && ! track.strip.insertBypassed.load (std::memory_order_relaxed);
 
     auto& menu = shown.insertMenu;
+    const int mode = visibleInsertMode (st, track);
+    menu.hardware = mode == ChannelStrip::kInsertHardware;
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    menu.multisample = true;
+    shown.insertLoading = engine.hasPendingMultisampleLoad (trackIndex);
+   #endif
+    if (mode != ChannelStrip::kInsertPlugin) return shown;
     menu.native = native;
     menu.loaded = pluginSlot.isLoaded() || native;
     menu.editorOpen = st.isBuiltinLoaded() ? isBuiltinEditorOpen() : isPluginEditorOpen();
     menu.crashed = pluginSlot.wasCrashed();
     menu.autoBypassed = pluginSlot.wasAutoBypassed();
     menu.restoreFailed = st.nativeInsertRestoreFailed();
-    menu.hardware = st.insertMode.load (std::memory_order_acquire) == ChannelStrip::kInsertHardware;
     menu.lastTouched = st.insertLastTouchedParamIndex() >= 0;
-   #if DUSKSTUDIO_HAS_MULTISAMPLE
-    menu.multisample = true;
-    shown.insertLoading = engine.hasPendingMultisampleLoad (trackIndex);
-   #endif
     return shown;
 }
 
 void ChannelStripComponent::pressInsert()
 {
     const auto& strip = engine.getChannelStrip (trackIndex);
-    if (pluginSlot.isLoaded() || strip.isNativeClapLoaded() || strip.isNativeLv2Loaded()
+    const int mode = visibleInsertMode (strip, track);
+    if (mode == ChannelStrip::kInsertHardware)
+        openHardwareInsertPanel();
+    else if (mode == ChannelStrip::kInsertEmpty)
+        openPluginPicker();
+    else if (pluginSlot.isLoaded() || strip.isNativeClapLoaded() || strip.isNativeLv2Loaded()
         || strip.isNativeVst3Loaded() || strip.isNativeAuLoaded() || strip.isNativeMultisampleLoaded())
         togglePluginEditor();
     else if (strip.isBuiltinLoaded())
         openBuiltinEditorPopup();
-    // An empty slot in Hardware mode reopens its routing rather than the chooser.
-    else if (strip.insertMode.load (std::memory_order_acquire) == ChannelStrip::kInsertHardware)
-        openHardwareInsertPanel();
     else
         openPluginPicker();
 }
@@ -553,14 +570,14 @@ void ChannelStripComponent::refreshInsertButtonForCapture()
 bool ChannelStripComponent::insertSlotOccupied() const
 {
     auto& st = engine.getChannelStrip (trackIndex);
+    const int mode = visibleInsertMode (st, track);
+    if (mode != ChannelStrip::kInsertPlugin) return mode == ChannelStrip::kInsertHardware;
     if (st.isNativeClapLoaded() || st.isNativeLv2Loaded() || st.isNativeVst3Loaded()
         || st.isNativeAuLoaded()
         || st.isNativeMultisampleLoaded()
         || st.isBuiltinLoaded())
         return true;
-    if (pluginSlot.isLoaded())
-        return true;
-    return st.insertMode.load (std::memory_order_acquire) == ChannelStrip::kInsertHardware;
+    return pluginSlot.isLoaded();
 }
 
 bool ChannelStripComponent::hardwareInsertUnrouted() const
@@ -575,6 +592,8 @@ bool ChannelStripComponent::hardwareInsertUnrouted() const
 
 void ChannelStripComponent::refreshPluginSlotButton()
 {
+    const int mode = visibleInsertMode (engine.getChannelStrip (trackIndex), track);
+    const bool showPlugin = mode == ChannelStrip::kInsertPlugin;
    #if DUSKSTUDIO_HAS_NATIVE_UI
     // Every load and unload path lands here, so this is the one place that has
     // to notice the editor is showing a unit the slot no longer holds. The
@@ -612,7 +631,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
     // empty for a native insert, so this must precede the slot-based bookkeeping below
     // (which would otherwise mislabel "Insert" and drop the live clap editor). Linux-only.
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
-    if (engine.getChannelStrip (trackIndex).isNativeClapLoaded())
+    if (showPlugin && engine.getChannelStrip (trackIndex).isNativeClapLoaded())
     {
         const auto nm = hosting::nativePluginName (
             engine.getChannelStrip (trackIndex).getNativeClapSlot().getPath());
@@ -624,7 +643,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
     }
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_LV2
-    if (engine.getChannelStrip (trackIndex).isNativeLv2Loaded())
+    if (showPlugin && engine.getChannelStrip (trackIndex).isNativeLv2Loaded())
     {
         // Bundle directory name minus the ".lv2" suffix.
         const auto nm = hosting::nativePluginName (
@@ -637,7 +656,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
     }
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
-    if (engine.getChannelStrip (trackIndex).isNativeVst3Loaded())
+    if (showPlugin && engine.getChannelStrip (trackIndex).isNativeVst3Loaded())
     {
         const auto nm = hosting::nativePluginName (
             engine.getChannelStrip (trackIndex).getNativeVst3Slot().getPath());
@@ -649,7 +668,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
     }
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_AU
-    if (engine.getChannelStrip (trackIndex).isNativeAuLoaded())
+    if (showPlugin && engine.getChannelStrip (trackIndex).isNativeAuLoaded())
     {
         auto nm = engine.getChannelStrip (trackIndex).getNativeAuSlot().displayName();
         if (nm.empty()) nm = "Audio Unit";
@@ -661,7 +680,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
     }
 #endif
 #if DUSKSTUDIO_HAS_MULTISAMPLE
-    if (engine.getChannelStrip (trackIndex).isNativeMultisampleLoaded())
+    if (showPlugin && engine.getChannelStrip (trackIndex).isNativeMultisampleLoaded())
     {
         const auto nm = hosting::nativePluginName (
             engine.getChannelStrip (trackIndex).getNativeMultisampleSlot().getLoadedSoundfontPath());
@@ -679,7 +698,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
     }
 #endif
 
-    if (engine.getChannelStrip (trackIndex).isBuiltinLoaded())
+    if (showPlugin && engine.getChannelStrip (trackIndex).isBuiltinLoaded())
     {
         const auto nm = engine.getChannelStrip (trackIndex).getBuiltinSlot().displayName();
         const bool offline = engine.getChannelStrip (trackIndex).builtinReloadFailed();
@@ -692,7 +711,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
     // A failed session restore may have unloaded the instance completely. The
     // saved path/state still belong to this slot, so keep an explicit offline
     // placeholder instead of making it look empty and healthy.
-    if (engine.getChannelStrip (trackIndex).nativeInsertRestoreFailed())
+    if (showPlugin && engine.getChannelStrip (trackIndex).nativeInsertRestoreFailed())
     {
         juce::String name ("native plug-in");
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
@@ -730,8 +749,6 @@ void ChannelStripComponent::refreshPluginSlotButton()
         return;
     }
 
-    const int mode = engine.getChannelStrip (trackIndex)
-                       .insertMode.load (std::memory_order_relaxed);
     juce::String label;
     if (mode == ChannelStrip::kInsertHardware)
     {
@@ -760,7 +777,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
     else
     {
         const auto name = pluginSlot.getLoadedName();
-        if (name.isNotEmpty())
+        if (showPlugin && name.isNotEmpty())
         {
             // A crashed or stalled insert says so on the button itself, the
             // same two labels the aux lanes paint.
@@ -771,7 +788,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
             else
                 label = juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe ")) + name;
         }
-        else if (pluginSlot.isOffline())
+        else if (showPlugin && pluginSlot.isOffline())
         {
             // Slot held a plugin in the saved session but couldn't be
             // re-instantiated (plugin missing / moved / format unsupported).

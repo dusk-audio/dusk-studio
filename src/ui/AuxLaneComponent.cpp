@@ -428,9 +428,10 @@ AuxLaneComponent::AuxLaneComponent (AuxLane& l, AuxLaneStrip& s, int idx,
         s.openOrAddButton.onClick = [this, i]
         {
             auto& slotRef = strip.getPluginSlot (i);
-            if (slotRef.isLoaded() || strip.isNativeClapLoaded (i) || strip.isNativeLv2Loaded (i)
-                || strip.isNativeVst3Loaded (i) || strip.isNativeAuLoaded (i)
-                || strip.isBuiltinLoaded (i))
+            if (strip.insertMode[(size_t) i].load (std::memory_order_acquire) != AuxLaneStrip::kInsertHardware
+                && (slotRef.isLoaded() || strip.isNativeClapLoaded (i) || strip.isNativeLv2Loaded (i)
+                    || strip.isNativeVst3Loaded (i) || strip.isNativeAuLoaded (i)
+                    || strip.isBuiltinLoaded (i)))
             {
                 if (usesForeignEditorWindow()) rebuildSlots (i);
                 return;
@@ -650,7 +651,7 @@ void AuxLaneComponent::refreshSlotControls (int i)
             label = "HW: out " + (out.empty() ? std::string ("-") : out)
                   + " / in "   + (in.empty()  ? std::string ("-") : in);
         setSlotLabel (label);
-        ui.bypassButton.setVisible (true);
+        ui.bypassButton.setVisible (false);
         ui.bypassButton.setToggleState (false, juce::dontSendNotification);
         ui.removeButton.setVisible (true);
         return;
@@ -871,10 +872,6 @@ void AuxLaneComponent::openPickerForSlot (int slotIdx)
                                     {
                                         if (auto* self = safe.getComponent())
                                         {
-                                            self->strip.insertMode[(size_t) slotIdx]
-                                                .store (AuxLaneStrip::kInsertPlugin,
-                                                         std::memory_order_release);
-
                                             // One host per slot: a successful JUCE load evicts any
                                             // native slot - the audio chain checks natives first, so
                                             // a lingering native would shadow the picked plugin.
@@ -900,7 +897,11 @@ void AuxLaneComponent::openPickerForSlot (int slotIdx)
                                                 if (hadLiveNative) self->engine.resumeProcessing();
                                             }
                                             if (loaded)
+                                            {
                                                 clearNativeInsertReferences (self->lane, (std::size_t) slotIdx);
+                                                self->strip.insertMode[(size_t) slotIdx]
+                                                    .store (AuxLaneStrip::kInsertPlugin, std::memory_order_release);
+                                            }
 
                                             self->refreshSlotControls (slotIdx);
                                             self->rebuildSlots();
@@ -929,6 +930,7 @@ void AuxLaneComponent::openHardwareInsertEditor (int slotIdx)
     // Keep live inserts behind the hardware. A deferred or unsupported restore
     // has no failure flag, but would still take the routing back on reload.
     auto& slot = strip.getPluginSlot (slotIdx);
+    slot.cancelPendingLoad();
     const bool hadLiveNative = strip.isNativeClapLoaded (slotIdx)
                             || strip.isNativeLv2Loaded (slotIdx)
                             || strip.isNativeVst3Loaded (slotIdx)
@@ -948,7 +950,7 @@ void AuxLaneComponent::openHardwareInsertEditor (int slotIdx)
         strip.unloadNativeAu (slotIdx);
         strip.unloadBuiltin (slotIdx);
         if (hadLiveNative) engine.resumeProcessing();
-        if (slot.isOffline() || slot.isAsyncLoadPending()) slot.unload();
+        if (slot.isOffline()) slot.unload();
         clearAuxPluginReferences (lane, (std::size_t) slotIdx);
     }
 
@@ -2339,7 +2341,7 @@ void AuxLaneComponent::resized()
         auto headerStrip = center.removeFromTop (kSlotHeaderH);
         ui.removeButton.setBounds (headerStrip.removeFromRight (28));
         headerStrip.removeFromRight (4);
-        if (slot0.isLoaded() || nativeLoaded)
+        if (! hardware && (slot0.isLoaded() || nativeLoaded))
         {
             ui.bypassButton.setBounds (headerStrip.removeFromRight (44));
             headerStrip.removeFromRight (4);
@@ -2411,6 +2413,8 @@ void AuxLaneComponent::mouseDown (const juce::MouseEvent& e)
     {
         auto& ui = slots[(size_t) i];
         if (e.eventComponent != &ui.openOrAddButton) continue;
+        if (strip.insertMode[(size_t) i].load (std::memory_order_acquire) == AuxLaneStrip::kInsertHardware)
+            return;
         const bool loaded = strip.getPluginSlot (i).isLoaded()
                          || strip.isNativeClapLoaded (i)
                          || strip.isNativeLv2Loaded (i)

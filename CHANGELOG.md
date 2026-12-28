@@ -458,6 +458,22 @@ canonical source.
 - **Changing sessions could leave an export open on a hidden page.** A
   finished export now closes when another session opens. A browser left
   open in the previous session can no longer load or render the new mix.
+- **A plug-in could take over a hardware insert.** Saving and reopening a
+  track or aux lane keeps the selected hardware route. Its label, menu and
+  controls follow that route even while the previous plug-in is loaded.
+  Removing the hardware leaves the track's slot empty. Switching back to
+  a plug-in stops the warning about that hardware on an offline bounce.
+- **Refusing an instrument could discard the previous effect.** The
+  picker keeps the previous insert when it can tell before loading that
+  the chosen plug-in is the wrong kind. Changing between audio and MIDI
+  cancels incompatible picks and protects inserts still being restored.
+- **Banked MIDI Learn could move the first knob on the plug-in.** It now
+  learns the control you touched on the track you clicked. Opening an old
+  built-in preset updates the knob assignment for its bank alone. If the
+  audio device has yet to start, a binding import or export that could mix
+  up the old and new knobs asks you to try again once it starts.
+  Moving tracks, Undo and Redo also wait if the move could change which
+  controls those bindings drive.
 - **Clone Track could bring back a previous insert.** Cloning before the
   next save now keeps the plug-in you picked. If a new plug-in failed to
   load and left the slot empty, the copy also leaves it empty. If a plug-in
