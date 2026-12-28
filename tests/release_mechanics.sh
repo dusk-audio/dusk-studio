@@ -904,9 +904,10 @@ assert "DAF_REV must hold one full 40-character commit hash" in cmake_text, (
     "configure must validate DAF_REV the way it validates DONOR_REV"
 )
 mac_runner = (source_root / "scripts" / "regress" / "mac.sh").read_text(encoding="utf-8")
-assert "MAC_DAF_REV=\"$(tr -d '[:space:]' < DAF_REV)\"" in mac_runner, (
-    "the Mac regression leg must build DAF at DAF_REV"
-)
+for variable, pin in (("MAC_DAF_REV", "DAF_REV"), ("DONOR_REV", "DONOR_REV"), ("MAC_RUST", "RUST_TOOLCHAIN")):
+    assert f'{variable}="$(git show "${{HEAD_SHA}}:{pin}" | tr -d \'[:space:]\')"' in mac_runner, (
+        f"the Mac regression leg must read {pin} from the commit it reports"
+    )
 assert "pull" not in mac_runner.split("leg_daf() {", 1)[1].split("\n}\n", 1)[0], (
     "the Mac regression leg must not follow DAF main"
 )

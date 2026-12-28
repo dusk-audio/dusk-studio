@@ -694,11 +694,16 @@ the check the branch rules ask for. The status goes yellow when the run starts, 
 a leg fails or is skipped, or when the run is stopped, and green when every leg passed. A
 case may only skip for the reason `tools/gui-case-skips.tsv` lists for the Mac.
 
-- The commit has to be on GitHub, and the working tree clean. A new push needs a new run,
-  because the status belongs to one commit.
-- The runner keeps the tree of every commit that passed in
-  `~/.cache/dusk-regress/mac-passed`. A squash merge makes a commit with the same files,
-  so `--report` on `main` afterwards sends the result within seconds and runs nothing.
+- The commit must be on GitHub and the working tree clean. The runner reads the
+  dependency pins from that commit and sends the same commit to the Air.
+- A successful run saves its commit, run ID, retry counts and full warnings under
+  `${XDG_CACHE_HOME:-~/.cache}/dusk-regress/mac-passed.d/<tree>`. GitHub shows
+  the counts for both suites combined. The release check prints the details on
+  the machine that ran the tests and warns when those details are unavailable.
+- Run `--report` again on `main` after a squash merge. The runner reuses a pass
+  only for identical files and checks the current Mac status of both commits
+  first. A newer failure requires another run. If GitHub failed to accept the
+  result, repeat `--report` on the tested commit to resend it.
 - The run needs the Air's desktop for about 25 minutes, so nobody can use the Air
   meanwhile. Its own screen shows how far it is.
 - It runs whatever code the commit has, on a machine of the maintainer's. Read a pull
@@ -719,9 +724,9 @@ and checks what it did; the app prints `[real-input]` lines saying what it wants
 `scripts/regress/real_input_host.py` answers them. The cases run eight to an app
 start. One that fails runs once more in an app of its own, and is reported as
 unsteady when it then passes. Both runs need the system logged in to its desktop,
-and nobody using it meanwhile. The Mac run answers the microphone prompt with
-**Allow**, types the login password at the lock screen when the screen is locked,
-and presses nothing else that macOS puts up.
+and nobody using it meanwhile. The Mac run unlocks the screen if needed.
+The permission helper described below handles Dusk Studio's microphone and
+removable-volume requests. The runner prints the local path to its action log.
 
 While a `mac` or `hands-on mac` run is going, the Air's own screen shows it: the
 step, how far it is, what failed and whether the Mac is free to use. The board
@@ -1196,7 +1201,7 @@ says nothing about the package. `--gui-scenarios` is implied. In their place:
 |---|---|
 | `package-fetch` | `--release-run` only: the run's Linux tarball downloaded. Prints the run's workflow, branch, commit, status and conclusion. |
 | `package-extract` | the file name is `dusk-studio-X.Y.Z-Linux-<arch>.tar.xz` for this machine's architecture, and it unpacks to both executables and `install.sh`. Notes when the package version differs from the checkout's `VERSION`, since fixtures and black-box expectations come from the checkout. |
-| `package-smoke` | `scripts/release-smoke-test.sh linux` against the tarball, in a private `HOME`: version, `packaging/contents.txt`, and the bounded headless self-test. |
+| `package-smoke` | `scripts/release-smoke-test.sh linux` checks the tarball in a private `HOME`. It verifies the version and `packaging/contents.txt`, runs the headless self-test and asks the packaged scanner to reject an empty file. |
 | `package-libs` | `ldd` on this machine, which did not build the package: every library of both executables resolves, none from the checkout, and neither carries an `RPATH` or `RUNPATH`. |
 | `package-install` | the tarball's own `install.sh` into a scratch `HOME` with every XDG directory under it: program directory, `~/.local/bin/DuskStudio` launcher, desktop entry with its `Exec=` rewritten, icon, MIME type and AppStream file, the installed binary identical to the tarball's, and the launcher reporting the package version. |
 | `package-fixtures` | the fixture plug-ins the scenarios load. A package ships none, so every `dusk-studio-*-fixture` target in `build-tests/` is built from this checkout at `-j6`; `build-tests/` is configured first when it is not yet. The test binary is not built. |
@@ -1549,13 +1554,17 @@ Rust release in `RUST_TOOLCHAIN` installed (`rustup toolchain install
 is the only one the build needs. `mac-preflight` fails without that release,
 and both configure legs pass `-DDUSKSTUDIO_WITH_ACCESSKIT=ON`. The libraries the disk
 image ships (libsndfile, LAME, lilv, suil and what they need) come from
-`scripts/build-macos-runtime-deps.sh`: the first configure leg builds them into
-`~/tools/dusk-runtime`, in a few minutes, and again after that script changed. It takes its
+the recipe in `scripts/build-macos-runtime-deps.sh`. The first configure leg
+uses `~/tools/dusk-runtime` if its recipe matches. Otherwise it builds into
+`~/tools/dusk-runtime-<recipe hash>` so that other builds can keep using
+their libraries. It takes its
 build tools from `~/tools/dusk-build-tools/bin`, which needs `pkg-config`, `meson` and a
-`python` (one from pkgconf's source, the others from a Python venv with Meson). The app and
-the tests are refused when a plug-in format is off, when libsodium or libarchive is not the
-static one, or when the node's JUCE is not the one `release.yml` builds with. The donor needs no checkout of its own: configure
-fetches `DONOR_REV` into each build tree's `_deps`.
+`python` (one from pkgconf's source, the others from a Python venv with Meson).
+Both trees must use Release and enable CLAP, LV2, VST3 and Audio Units.
+The runner checks the resolved JUCE directory and the header and static
+library versions of libsodium and libarchive against `release.yml`. Both
+archives must target macOS 11. Configure fetches `DONOR_REV` into each
+build tree's `_deps`. Keep DAF, JUCE and the donor checkouts clean.
 
 The commit under test never goes through GitHub: it is pushed straight over ssh
 to `refs/heads/regress-<short sha>` in the node's checkout. The node's previous
@@ -1572,10 +1581,10 @@ stays in `.git/modules`.
 | `configure-app` / `configure-tests` | both trees configure through `scripts/regress/mac/configure.sh`, which adds the libraries the disk image ships to what `~/mac-configure.sh` sets. |
 | `donor-check` | both trees, or the app's alone in a `hands-on` run, build the donor from `DONOR_REV`: no cached `DUSK_PLUGINS_PATH`, and `_deps/dusk-plugins` at that commit. |
 | `build-app` / `build-tests` / `ctest` | the app, its sandbox helper and the Catch2 suite. The app and the helper have to run on macOS 11, and `--version` has to answer. |
-| `selftest` | `DUSKSTUDIO_RUN_SELFTEST=1` against the built `.app`, behind a marker-file deadline. |
+| `selftest` | `DUSKSTUDIO_RUN_SELFTEST=1` against the built `.app`, with the multi-bus CLAP fixture from the test build. The run must include a successful Clone Track result and finish before the deadline. |
 | `scenarios` | every headless scenario, through `scripts/regress/mac-suite.sh` and two app instances, each in a private profile. The fixtures come from the node's `build-tests` tree and `tests/fixtures`. A case that skips for a reason that is not listed for `mac-engine` fails the leg. |
 | `ipc-selftest` | the sandbox self-test. Like the two legs after it, only with `--report` or `--gui-scenarios`; a plain `mac` run skips them. |
-| `microphone` | macOS asks once for each build whether it may use the microphone. The leg starts the app and answers **Allow** over Screen Sharing, or finds that it was answered. Without it the cases that record have no input. |
+| `microphone` | The runner starts the app with `allow-prompts.js` watching its PID and exact executable, and confirms macOS granted microphone access. The SSH session has a 90-second deadline. Failure stops the window suite. |
 | `scenarios-gui` | the window suite in the Air's desktop session, one app after another because a case needs the keyboard. The screen is unlocked first and kept on. `scripts/regress/mac/own-app.c` starts the app so that the microphone counts as its own and not as ssh's. |
 | `mac-restore` | the node's checkout back on the branch or commit and submodule commits `mac-preflight` recorded, and the scratch branch deleted. Fails when that cannot be confirmed; the run's exit tries again. |
 | `footprint` | after `mac-restore`: the sizes of both build trees and the node's free space, and the run's folder under `~/.cache/dusk-regress` removed. Fails when that folder stays. |
@@ -1635,42 +1644,30 @@ next build is incremental.
 
 | Leg | What it proves |
 |---|---|
-| `mac-preflight` | node reachable, review model unloaded, no `/Applications/DuskStudio.app` already running, the free space floor met. Starts `caffeinate -d -i -u -s` for the whole leg (bounded to four hours): without it the screen locks after about 20 minutes and the GUI suite stalls. |
+| `mac-preflight` | node reachable, no `/Applications/DuskStudio.app` already running, the free space floor met. Starts `caffeinate -d -i -u -s` for the whole leg (bounded to four hours): without it the screen locks after about 20 minutes and the GUI suite stalls. |
 | `screen-unlocked` | the desktop session is unlocked, unlocking it over Screen Sharing when it is not. |
 | `package-fetch` | `--release-run` only: the run's disk image downloaded, and its head commit taken as the source commit. |
 | `dmg-install` | the file name is `dusk-studio-X.Y.Z-macOS-arm64.dmg`, the app inside reports that version, it replaces `/Applications/DuskStudio.app` (quarantine attribute cleared), the installed binary is identical to the image's, and `codesign --verify --deep --strict` passes. The app stays installed afterwards; the next run replaces it. |
 | `fixture-source` | the source commit pushed over ssh to a scratch branch in the node's checkout, checked out detached in the worktree with its submodules, and the scratch branch deleted again whether or not the checkout worked. Only the worktree's own registration is taken over when its directory has gone; the checkout's other worktrees are never pruned. |
-| `configure-fixtures` / `donor-check` / `build-fixtures` | `build-tests/` in the worktree configured through `~/mac-configure.sh` (with its `cd` retargeted at the worktree), building the donor from `DONOR_REV`, and every `dusk-studio-*-fixture` target built at `-j5`. The test binary is not built. |
-| `scenario-fixtures` | as on Linux, against the worktree's fixture table and roots. These fixtures are configured without LV2, so the LV2 ones are unresolved there. |
-| `mic-permission` | every new build is a new ad-hoc identity, so its first launch asks for the microphone, and an app started while that prompt is up comes up with no audio device. One throwaway launch through `open` gets the prompt answered Allow before any suite runs, confirmed from tccd's log. A build already denied fails with the `tccutil reset Microphone audio.dusk.studio` to run. |
+| `configure-fixtures` / `donor-check` / `build-fixtures` | The worktree uses the same configure script and libraries as the Mac source check. DAF must be clean at `DAF_REV`. The runner checks the donor against `DONOR_REV` and builds the fixture targets at `-j5`, including LV2. |
+| `scenario-fixtures` | Every entry in the worktree's fixture table must resolve. Each LV2 bundle must contain the binary named in its manifest. Missing fixtures fail the check and stop the scenario suites. |
+| `mic-permission` | The supervised launch of `/Applications/DuskStudio.app` must confirm microphone access within 90 seconds. A failed check stops the scenario and window activation runs. |
 | `scenarios-headless` | `DUSKSTUDIO_RUN_SCENARIOS=all` against the installed binary over ssh, in a private `HOME`, XDG directories, `DUSKSTUDIO_CONFIG_DIR` and `DUSKSTUDIO_MUSIC_DIR`, with `DUSKSTUDIO_FIXTURE_DIR` pointed at the worktree and `DUSKSTUDIO_EXPECT_MP3=1`. Judged as on Linux; a `BAILING` teardown line anywhere in the log adds a failed `scenarios-headless:bailing` row. |
-| `scenarios-gui` | `DUSKSTUDIO_RUN_SCENARIOS=gui` in the desktop session, started with `open -n --env ...`. The private GUI profile starts at 80% UI scale with a 1600 × 1120 window so the full console and MASTERING layouts fit on the Air. `open` returns no app exit status, so check for a missing terminal line or a crash in `crash-reports`. The runner prints `[DIRTY]` lines and fails on `BAILING`. |
+| `scenarios-gui` | `DUSKSTUDIO_RUN_SCENARIOS=gui:all` runs through the same launcher as the source check. The private GUI profile starts at 80% UI scale with a 1600 × 1120 window so the console and MASTERING layouts fit. The runner checks the app exit status and permission log, prints `[DIRTY]` lines and fails on `BAILING`. |
 | `window-activation:setup` | the app in `/Applications` reports a version and is not running, Calculator is not running, and the window-server probe (`scripts/regress/mac/window-probe.m`) builds on the node with `clang`. |
 | `window-activation:launch`, `:session-open`, `:minimized`, `:handoff` | the four cases of [tests/window_activation_smoke_test.md](../tests/window_activation_smoke_test.md), against the installed app in a private `HOME`: each time Dusk Studio is the frontmost application, its one main window is the topmost normal window with its title-bar buttons in colour in a capture, and one process runs. The cases open sessions through Cmd+O and through LaunchServices (`open -a`), with Calculator in front, and check the load alert and the save prompt in captures. Evidence (captures, probe snapshots) in `window-activation/` under the run directory. |
-| `privacy-prompts` | a watcher reads tccd's log over ssh from the first launch to the last, and answers the microphone prompt Allow over Screen Sharing. It never clicks any other prompt. Fails on a microphone prompt left unanswered while the process that asked still ran, or answered the other way, and on any folder prompt or prompt of another kind, however it was answered: the suites run in a private `HOME` and should raise none. |
+| `privacy-prompts` | A separate watcher reads the macOS privacy log over SSH. It reports any denial, a microphone prompt left unanswered while the app is running, or any unexpected prompt. Even an approved folder request fails this check because the suites should stay inside their private profiles. |
 | `crash-reports` | no `DuskStudio*` report in `~/Library/Logs/DiagnosticReports` since the leg started. |
 | `footprint` | the run's node folder removed (with the app it started and its `caffeinate`), and the size of the fixture worktree's `build-tests` and the node's free space reported. Fails when the folder stays. |
 
-The microphone prompt's Allow button is clicked at a fixed point on the Air's
-1920x1080 desktop, `DUSK_REGRESS_MAC_MIC_ALLOW` (default `1019,408`), and only
-when a screenshot taken over the same connection just before the click shows
-it there: a light two-button row whose right-hand label is the width of
-"Allow" and whose left-hand one the width of "Don't Allow". Anything else, the
-Dusk Studio window where a dismissed prompt was for one, is not clicked; the
-watcher logs `not-on-screen` and `vnc.err` says what it found instead. Each
-screenshot is kept as `prompt-<msgID>-<n>.png`, and the watcher tries each
-prompt three times, 20 s apart, stopping once tccd records an answer or the
-process that asked (the msgID's pid) has exited. If the default stops matching,
-those screenshots show where the button moved to. The watcher reads the log
-from 15 minutes before the leg started, so a prompt an interrupted run left on
-screen (which blocks this run's launches without being raised again) is
-answered too, as long as the process that raised it is still running. Screen
-Sharing logs in as the ssh user. The suite logs, `prompts.log` and the screenshots
-stay in `$TMPDIR/dusk-regress-mac-<timestamp>/`; everything on the node lives
-under `~/dusk-regress-pkg/<timestamp>/` and is removed by the `footprint` leg
-and again on exit, Ctrl-C included, along with any app the leg started and its
-`caffeinate`. Every launch's `TMPDIR` is inside its sandbox there. Other
-overrides: `DUSK_REGRESS_MAC_HOST`, `DUSK_REGRESS_MAC_VNC_HOST` (default: the
+The permission helper follows the PID and executable of each validation app.
+It records its actions in `microphone/prompts.log` and `scenarios-gui.log`.
+The privacy watcher only observes requests. Its `prompts.log`, the suite logs
+and the window activation captures stay in `$TMPDIR/dusk-regress-mac-<timestamp>/`.
+The runner cleans up the temporary profiles and the run folder on the Air
+(`~/dusk-regress-pkg/<timestamp>/`) when the run ends, including on Ctrl-C.
+
+You can set `DUSK_REGRESS_MAC_HOST`, `DUSK_REGRESS_MAC_VNC_HOST` (default: the
 ssh host), `DUSK_REGRESS_MAC_VNC_LOGIN`, `DUSK_JOBS`,
 `DUSK_REGRESS_MAC_TITLE_BAR` (the title-bar height the window-activation cases
 centre the in-window panels below, default 28).
@@ -1684,7 +1681,7 @@ TMPDIR="$HOME/dusk-scratch/tmp" scripts/regress.sh mac --window-activation-only
 
 runs only the window-activation cases, against whatever is installed in
 `/Applications`, and installs nothing: `mac-preflight`, `screen-unlocked`,
-`window-activation:setup`, the four cases, `privacy-prompts` and
+`mic-permission`, `window-activation:setup`, the four cases, `privacy-prompts` and
 `crash-reports`. It takes about 4.5 minutes. It needs what package mode needs
 for Screen Sharing (the password file and the `vncdotool` Python, whose Pillow
 also reads the captures), plus:
@@ -2412,12 +2409,12 @@ scripts/release-smoke-test.sh macos dusk-studio-X.Y.Z-macOS-arm64.dmg
 pwsh -NoProfile -File scripts/release-smoke-test.ps1 dusk-studio-X.Y.Z-Windows-x64.msi
 ```
 
-Each unpacks or mounts the artifact into a scratch directory, checks it against
-`packaging/contents.txt`, requires `--version` to report the version in the
-artifact's own file name, and on Linux and macOS runs the headless self-test
-against the packaged binary under a bounded wait, which also proves the plugin
-scan terminates. One PASS or FAIL line per check, and every check runs even
-after one fails, so a single invocation reports the whole picture.
+Each script unpacks or mounts the artifact in a scratch directory, checks
+`packaging/contents.txt` and gives `--version` 30 seconds to report the exact
+version from the file name. On Linux and macOS the packaged app has 180 seconds
+to complete its headless self-test. The packaged plug-in host gets a separate
+30 seconds to scan an empty CLAP file and return an empty descriptor list.
+This checks the scanner protocol. The scenario suites test actual plug-ins.
 
 Nothing is installed and no system location is touched. On Linux the app is
 launched under a private Xvfb display; never run this against a live session.
