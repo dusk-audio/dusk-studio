@@ -37,6 +37,7 @@
 #include <fstream>
 #include <limits>
 #include <new>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -92,19 +93,22 @@ public:
     // The path a plug-in is to keep for a file its state names in a slot's folder,
     // `own` being its own slot's. It saves by that path again, and shows it to the
     // user, while each save gives the names in cur/ to the files it has by then.
-    // So the user's own file goes by its own path, and one out of another slot's
-    // folder by that of a copy which nothing writes to. A missing file stays the
-    // link that finds it again once it is back. Empty when the copy cannot be made.
-    std::filesystem::path lastingPath (const std::filesystem::path& given, const std::filesystem::path& own)
+    // So the user's own file goes by its own path, one of its slot's by that in the
+    // store, and one out of another slot's folder by that of a copy which nothing
+    // writes to. A missing file stays the link that finds it again once it is back.
+    // Empty when the copy cannot be made. `linked` goes to pathInStore.
+    std::filesystem::path lastingPath (const std::filesystem::path& given, const std::filesystem::path& own,
+                                       std::optional<std::set<std::filesystem::path>>& linked)
     {
         std::error_code ec;
         if (! hold (given)) return given;
         const auto file = statepaths::linkedFile (given);
         if (! std::filesystem::exists (file, ec)) return given;
         if (! hold (file)) return file;
-        if (statepaths::isWithin (own, given) || (! copies.empty() && statepaths::isWithin (copies, given))
+        if ((! copies.empty() && statepaths::isWithin (copies, given))
             || ! std::filesystem::is_regular_file (file, ec))
             return given;
+        if (statepaths::isWithin (own, given)) return statepaths::pathInStore (own, given, linked);
         if (! makeCopies (ec)) return {};
         const auto files = copies / "files";
         std::filesystem::create_directory (files, ec);
@@ -264,6 +268,7 @@ struct Lv2Instance::Impl
     // carried file-backed generations with a default-state save.
     bool stateRestoreFailed = false;
     unsigned refusedPathSerial = 0;
+    std::optional<std::set<std::filesystem::path>> linkedInStore;
     // Files the last restore asked for that are not there, named for the user.
     std::vector<std::string> missingStateFiles;
     // One of the user's that has been put back is news when it goes again. One the
@@ -314,7 +319,7 @@ struct Lv2Instance::Impl
                                                  [] (const auto& file) { return stateFolders().hold (file); });
         if (! name.empty() && std::find (missing.begin(), missing.end(), name) == missing.end())
             missing.push_back (std::move (name));
-        const auto lasting = stateFolders().lastingPath (std::filesystem::u8path (absolute), self->stateDir);
+        const auto lasting = stateFolders().lastingPath (std::filesystem::u8path (absolute), self->stateDir, self->linkedInStore);
         return lasting.empty() ? self->refusedStatePath() : ::strdup (lasting.u8string().c_str());
     }
     static char* abstractPathCb (LV2_State_Map_Path_Handle handle, const char* absolutePath)
@@ -1866,6 +1871,7 @@ bool Lv2Instance::loadStateInternal (const std::vector<uint8_t>& in,
                                      bool recoverFileGeneration, bool& restoreRan)
 {
     impl->missingStateFiles.clear();
+    impl->linkedInStore.reset();
     if (impl->instance == nullptr || impl->world == nullptr || in.empty())
         return false;
 

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -619,22 +620,14 @@ inline bool makeRoomForGeneration (const std::filesystem::path& stateDir, std::e
     return true;
 }
 
-// Lilv uses symlinks from each saved generation into stable copy/link stores so
-// unchanged banks are not duplicated. Retain only entries some generation
-// references; older revisions otherwise accumulate for the lifetime of the
-// session. This walks the whole store, so callers run it only when a rotation
-// can actually have dropped the last reference to something.
-inline void pruneUnreferencedSharedFiles (const std::filesystem::path& stateDir) noexcept
+// The files in lilv's stores that the generations link to, there or not. False when one
+// of the generations cannot be read.
+inline bool findSharedFiles (const std::filesystem::path& stateDir, std::set<std::filesystem::path>& linked)
 {
     std::error_code ec;
-    const auto absoluteState = std::filesystem::absolute (stateDir, ec).lexically_normal();
-    if (ec) return;
-    const std::array<std::filesystem::path, 2> sharedRoots {
-        absoluteState / "copy", absoluteState / "link" };
-    std::set<std::filesystem::path> referenced;
-
-    const auto generations = generationsIn (absoluteState, ec);
-    if (ec) return;
+    const std::array<std::filesystem::path, 2> sharedRoots { stateDir / "copy", stateDir / "link" };
+    const auto generations = generationsIn (stateDir, ec);
+    if (ec) return false;
     for (const auto& generation : generations)
     {
         std::filesystem::recursive_directory_iterator it (generation, ec);
@@ -649,15 +642,32 @@ inline void pruneUnreferencedSharedFiles (const std::filesystem::path& stateDir)
                     const auto resolved = (target.is_absolute()
                         ? target : it->path().parent_path() / target).lexically_normal();
                     for (const auto& root : sharedRoots)
-                        if (isWithin (root, resolved)) referenced.insert (resolved);
+                        if (isWithin (root, resolved)) linked.insert (resolved);
                 }
             }
             if (ec) break;
             it.increment (ec);
         }
         // What a generation that cannot be read refers to is not known.
-        if (ec) return;
+        if (ec) return false;
     }
+    return true;
+}
+
+// Lilv uses symlinks from each saved generation into stable copy/link stores so
+// unchanged banks are not duplicated. Retain only entries some generation
+// references; older revisions otherwise accumulate for the lifetime of the
+// session. This walks the whole store, so callers run it only when a rotation
+// can actually have dropped the last reference to something.
+inline void pruneUnreferencedSharedFiles (const std::filesystem::path& stateDir) noexcept
+{
+    std::error_code ec;
+    const auto absoluteState = std::filesystem::absolute (stateDir, ec).lexically_normal();
+    if (ec) return;
+    const std::array<std::filesystem::path, 2> sharedRoots {
+        absoluteState / "copy", absoluteState / "link" };
+    std::set<std::filesystem::path> referenced;
+    if (! findSharedFiles (absoluteState, referenced)) return;
 
     for (const auto& root : sharedRoots)
     {
@@ -765,26 +775,77 @@ inline bool sameContents (const std::filesystem::path& a, const std::filesystem:
     return first && second;
 }
 
-// The copy of a file in lilv's store, made when none there has its contents. A
-// second one of the same name keeps the extension: plug-ins go by it.
-inline std::filesystem::path storedCopy (const std::filesystem::path& file, const std::filesystem::path& store,
-                                         std::error_code& ec)
+// The file in a store that has the contents of this one, put there by `put` when none
+// has. A second one of the same name keeps the extension: plug-ins go by it. A name in
+// `linked` whose file has gone stays free, or what links to it would come to this one.
+template <typename Put>
+std::filesystem::path storedAs (const std::filesystem::path& name, const std::filesystem::path& file,
+                                const std::filesystem::path& store, const std::set<std::filesystem::path>& linked,
+                                Put&& put, std::error_code& ec)
 {
     ec.clear();
-    auto copy = store / file.filename();
+    auto stored = store / name;
     for (int number = 2;; ++number)
     {
         std::error_code unknown;
-        if (! std::filesystem::exists (std::filesystem::symlink_status (copy, unknown)))
+        if (std::filesystem::exists (std::filesystem::symlink_status (stored, unknown)))
         {
-            std::filesystem::copy_file (file, copy, ec);
-            return copy;
+            if (sameContents (file, stored)) return stored;
         }
-        if (sameContents (file, copy)) return copy;
-        copy = store / file.stem();
-        copy += "-" + std::to_string (number);
-        copy += file.extension();
+        else if (linked.count (stored) == 0)
+        {
+            put (file, stored);
+            return stored;
+        }
+        stored = store / name.stem();
+        stored += "-" + std::to_string (number);
+        stored += name.extension();
     }
+}
+
+inline std::filesystem::path storedCopy (const std::filesystem::path& file, const std::filesystem::path& store,
+                                         std::error_code& ec)
+{
+    return storedAs (file.filename(), file, store, {},
+                     [&ec] (const auto& from, const auto& to) { std::filesystem::copy_file (from, to, ec); }, ec);
+}
+
+// The path in lilv's store for a file that a slot's own state names. Each save gives the
+// names in cur/ to the files anew, by those of the files in the store. A plug-in that kept
+// its name in cur/ would come to another file by it after a few saves, or to none, and the
+// next save would go without it. So a file that is not in the store yet is put there, as
+// is one whose name there has lost the extension, and the name in cur/ becomes a link to
+// it. Where that cannot be done the plug-in gets the name in cur/. `linked` is what
+// findSharedFiles finds, kept from one file of a restore to the next.
+inline std::filesystem::path pathInStore (const std::filesystem::path& stateDir, const std::filesystem::path& given,
+                                          std::optional<std::set<std::filesystem::path>>& linked)
+{
+    const auto store = stateDir / "copy";
+    const auto file = linkedFile (given);
+    if (isWithin (store, file) && file.extension() == given.extension()) return file;
+
+    std::error_code ec;
+    std::filesystem::create_directories (store, ec);
+    if (ec || std::filesystem::is_symlink (store, ec) || ec) return given;
+    if (! linked)
+    {
+        std::set<std::filesystem::path> found;
+        if (! findSharedFiles (stateDir, found)) return given;
+        linked = std::move (found);
+    }
+    const auto stored = storedAs (given.filename(), file, store, *linked, [&ec] (const auto& from, const auto& to)
+    {
+        std::filesystem::create_hard_link (from, to, ec);
+        if (! ec) return;
+        ec.clear();
+        std::filesystem::copy_file (from, to, ec);
+        if (! ec) syncPathBestEffort (to);
+    }, ec);
+    const auto link = given.parent_path() / ".dusk-link";
+    if (! ec) std::filesystem::remove (link, ec);
+    if (! ec) std::filesystem::create_symlink (stored.lexically_relative (given.parent_path()), link, ec);
+    if (! ec) std::filesystem::rename (link, given, ec);
+    return ec ? given : stored;
 }
 
 // A restored plug-in keeps the paths it was given. After a Save As they lead to

@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -667,6 +669,38 @@ TEST_CASE ("LV2 kept generations go once nothing names them",
     CHECK (stdfs::exists (dir / "kept-9"));
     std::error_code ec;
     CHECK (generationsIn (dir, ec).size() == 3);
+}
+
+TEST_CASE ("LV2 file put in the store takes no name that an older save links to",
+           "[lv2][state][regression]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto slot = duskstudio::lv2::statepaths::normalizeStateDirectory (temp.path()) / "slot";
+    const auto given = slot / "cur" / "loop.wav", older = slot / "kept-1" / "loop.wav";
+    writeText (given, "new");
+    stdfs::create_directories (slot / "copy");
+    stdfs::create_directories (older.parent_path());
+    stdfs::create_symlink ("../copy/loop.wav", older);
+    std::optional<std::set<stdfs::path>> linked;
+
+    SECTION ("whose file has gone")
+    {
+        CHECK (pathInStore (slot, given, linked) == slot / "copy" / "loop-2.wav");
+        CHECK_FALSE (stdfs::exists (older));
+    }
+    SECTION ("whose file is another one")
+    {
+        writeText (slot / "copy" / "loop.wav", "old");
+        CHECK (pathInStore (slot, given, linked) == slot / "copy" / "loop-2.wav");
+        CHECK (readText (older) == "old");
+    }
+    SECTION ("unless it is the same file")
+    {
+        writeText (slot / "copy" / "loop.wav", "new");
+        CHECK (pathInStore (slot, given, linked) == slot / "copy" / "loop.wav");
+    }
+    CHECK (stdfs::is_symlink (given));
+    CHECK (readText (given) == "new");
 }
 
 #if defined(__linux__) || defined(__APPLE__)

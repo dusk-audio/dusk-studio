@@ -746,7 +746,8 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
             lv2::Lv2Instance relocated;
             start (relocated, pathOf (dirB) / slot);
             REQUIRE (relocated.loadState (saves[i]));
-            CHECK (relocated.missingStateFiles().size() == (i == 3 ? 1u : 0u));
+            // The save it was restored from has its file in the store since then too.
+            CHECK (relocated.missingStateFiles().size() == (i >= 2 ? 1u : 0u));
         }
     }
    #endif
