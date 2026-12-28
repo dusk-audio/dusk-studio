@@ -580,7 +580,7 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
     {
         steps->push_back ({ 0, [&host, &ctx, &engine]
         {
-            ctx.expect (engine.hasPendingMultisampleLoads(), "the SFZ request was not pending before replacement");
+            ctx.expect (engine.hasPendingMultisampleLoad (0), "the SFZ request was not pending before replacement");
             host.closeSfzLibrary (0);
         }, [&host]
         {
@@ -588,10 +588,28 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
             const auto label = component != nullptr ? component->insertLabel() : std::string {};
             return label.rfind ("Conversion fixture", 0) == 0 && label.find ("(loading)") != std::string::npos;
         }, "the pending soundfont was not labelled with its own name" });
+        steps->push_back ({ 0, [&host, &ctx, &engine, &strip]
+        {
+            const double rate = engine.getCurrentSampleRate();
+            const int block = engine.getCurrentBlockSize();
+            auto* component = host.strip (0);
+            if (! ctx.expect (component != nullptr && rate > 0.0 && block > 0, "no prepared strip to restore")) return;
+            strip.resetPreparationForScenario();
+            component->loadBuiltin ("no.such.unit");
+            const bool pending = engine.hasPendingMultisampleLoad (0);
+            engine.prepareForSelfTest (rate, block);
+            ctx.expect (pending, "an unprepared strip cancelled the pending soundfont");
+        }, [&host] { return ! host.sfzLibraryOpen (0) && host.modalStackEmpty(); },
+            "closing SFZ Manager did not restore the strip controls" });
+        steps->push_back ({ 0, [&host, &ctx]
+        {
+            ctx.expect (host.modalText().find ("channel strip not prepared") != std::string::npos,
+                        "wrong reason for the refused pick: " + host.modalText());
+            ctx.expect (host.clickModalButton ("OK"), "could not dismiss the refused pick");
+        }, [&host] { return ! host.modalStackEmpty(); }, "the unprepared strip did not refuse the pick" });
         steps->push_back ({ 0, [&host, &ctx]
         { ctx.expect (host.clickInsert (0), "the pending SFZ load blocked the insert chooser"); },
-        [&host] { return ! host.sfzLibraryOpen (0) && host.modalStackEmpty(); },
-        "closing SFZ Manager did not restore the strip controls" });
+        [&host] { return host.modalStackEmpty(); }, "the refused pick left an alert up" });
         steps->push_back ({ 0, [&host, &ctx]
         { ctx.expect (host.clickModalButton ("Hardware Insert"), "the insert chooser did not offer hardware"); },
         [&host] { return ! host.modalStackEmpty(); }, "the insert chooser did not open" });
@@ -1431,6 +1449,24 @@ std::optional<ScenarioResult> runPluginKindMismatch (GuiHost& host, ScenarioCont
     });
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
 
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    const auto pending = ctx.tempDir() / "pending.sfz";
+    engine.setAssetRenderActive (true);
+    ctx.cleanupOnceSettled ([&engine]
+    {
+        engine.serviceMultisampleLoads();
+        return ! engine.hasPendingMultisampleLoads();
+    }, kSettleBoundMs, "the cancelled soundfont request did not drain");
+    ctx.cleanup ([&engine]
+    {
+        engine.cancelNativeMultisampleLoad (0);
+        engine.setAssetRenderActive (false);
+    });
+    if (! dusk::fs::writeStringToFile (pending, "<region> key=60 sample=*sine\n")
+        || ! engine.requestNativeMultisampleLoad (0, pending))
+        return ScenarioResult::fail ("could not queue the pending soundfont");
+   #endif
+
     struct Leg
     {
         int trackMode;
@@ -1479,6 +1515,9 @@ std::optional<ScenarioResult> runPluginKindMismatch (GuiHost& host, ScenarioCont
                   "plugins and an audio track for effect plugins.",
                 "the refusal did not name both kinds and the emptied slot: " + host.modalText());
             ctx.expect (! slot.isLoaded(), "the refused plugin stayed on the slot");
+           #if DUSKSTUDIO_HAS_MULTISAMPLE
+            ctx.expect (ctx.engine().hasPendingMultisampleLoad (0), "the kind mismatch cancelled the pending soundfont");
+           #endif
             ctx.expect (host.clickModalButton ("OK"), "the refusal has no usable OK button");
         }, [&host] { return host.fileBrowserPanels() == 0 && ! host.modalStackEmpty(); },
            "Open left the file browser up, or it closed without an alert", {}, 5000 });

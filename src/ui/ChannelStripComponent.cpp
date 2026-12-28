@@ -162,8 +162,9 @@ void ChannelStripComponent::openPluginPicker()
                                     {
                                         auto* self = safe.getComponent();
                                         if (self == nullptr) return;
+                                        const bool loaded = self->pluginSlot.isLoaded();
    #if DUSKSTUDIO_HAS_MULTISAMPLE
-                                        self->engine.cancelNativeMultisampleLoad (self->trackIndex);
+                                        if (loaded) self->engine.cancelNativeMultisampleLoad (self->trackIndex);
    #endif
                                         // Picking a plugin flips the strip back to Plugin mode
                                         // (overriding any prior Hardware selection on this slot).
@@ -180,7 +181,6 @@ void ChannelStripComponent::openPluginPicker()
                                             || chStrip.isNativeAuLoaded()
                                             || chStrip.isNativeMultisampleLoaded()
                                             || chStrip.isBuiltinLoaded();
-                                        const bool loaded = self->pluginSlot.isLoaded();
                                         if (loaded && (hadLiveNative || chStrip.nativeInsertRestoreFailed()))
                                         {
    #if DUSKSTUDIO_HAS_NATIVE_CLAP
@@ -1528,11 +1528,11 @@ bool ChannelStripComponent::loadNativeClapForChannel (const juce::File& clapFile
     // NativeClapSlot::load is NOT RT-safe (tears down + rebuilds the instance), so
     // fence the audio thread with the engine process gate around the swap.
     std::string err;
+    const bool prepared = strip.isPrepared();
 #if DUSKSTUDIO_HAS_MULTISAMPLE
-    drainMultisampleLoads();   // the load below evicts it; join outside the gate
+    if (prepared) drainMultisampleLoads();
 #endif
     engine.suspendProcessing();
-    const bool prepared = strip.isPrepared();
     const bool ok = strip.loadNativeClap (clapFile, err, pluginId);
     if (ok)
         strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
@@ -1586,14 +1586,14 @@ bool ChannelStripComponent::loadNativeLv2ForChannel (const juce::File& bundleDir
     remoteForeignEmbed.reset();
    #endif
 
-#if DUSKSTUDIO_HAS_MULTISAMPLE
-    drainMultisampleLoads();   // the load below evicts it; join outside the gate
-#endif
     // NativeLv2Slot::load is NOT RT-safe; fence the audio thread around the swap.
     // loadNativeLv2 itself evicts the CLAP + JUCE occupants.
     std::string err;
-    engine.suspendProcessing();
     const bool prepared = strip.isPrepared();
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+    if (prepared) drainMultisampleLoads();
+#endif
+    engine.suspendProcessing();
     const bool ok = strip.loadNativeLv2 (bundleDir, err, pluginId);
     if (ok)
         strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
@@ -1647,14 +1647,14 @@ bool ChannelStripComponent::loadNativeVst3ForChannel (const juce::File& vst3File
     remoteForeignEmbed.reset();
    #endif
 
-#if DUSKSTUDIO_HAS_MULTISAMPLE
-    drainMultisampleLoads();   // the load below evicts it; join outside the gate
-#endif
     // NativeVst3Slot::load is NOT RT-safe; fence the audio thread around the swap.
     // loadNativeVst3 itself evicts the CLAP + LV2 + JUCE occupants.
     std::string err;
-    engine.suspendProcessing();
     const bool prepared = strip.isPrepared();
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+    if (prepared) drainMultisampleLoads();
+#endif
+    engine.suspendProcessing();
     const bool ok = strip.loadNativeVst3 (vst3File, err, pluginId);
     if (ok)
         strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
@@ -1694,9 +1694,6 @@ bool ChannelStripComponent::loadNativeAuForChannel (const juce::String& componen
 #if DUSKSTUDIO_HAS_NATIVE_VST3
     vst3Editor.reset();
 #endif
-#if DUSKSTUDIO_HAS_MULTISAMPLE
-    drainMultisampleLoads();
-#endif
     auEditor.reset();
     pluginEditor.reset();
     pluginEditorOwner = nullptr;
@@ -1708,8 +1705,11 @@ bool ChannelStripComponent::loadNativeAuForChannel (const juce::String& componen
    #endif
 
     std::string err;
-    engine.suspendProcessing();
     const bool prepared = strip.isPrepared();
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+    if (prepared) drainMultisampleLoads();
+#endif
+    engine.suspendProcessing();
     const bool ok = strip.loadNativeAu (componentId, err);
     if (ok)
         strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
@@ -1750,9 +1750,6 @@ bool ChannelStripComponent::loadBuiltinForChannel (const std::string& unitId)
 #if DUSKSTUDIO_HAS_NATIVE_AU
     auEditor.reset();
 #endif
-#if DUSKSTUDIO_HAS_MULTISAMPLE
-    drainMultisampleLoads();
-#endif
     pluginEditor.reset();
     pluginEditorOwner = nullptr;
    #if JUCE_LINUX && DUSKSTUDIO_HAS_OOP_PLUGINS
@@ -1765,8 +1762,11 @@ bool ChannelStripComponent::loadBuiltinForChannel (const std::string& unitId)
     closeBuiltinEditorPopup();
 
     std::string err;
-    engine.suspendProcessing();
     const bool prepared = strip.isPrepared();
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+    if (prepared) drainMultisampleLoads();
+#endif
+    engine.suspendProcessing();
     const bool ok = strip.loadBuiltin (unitId, err);
     if (ok)
         strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
