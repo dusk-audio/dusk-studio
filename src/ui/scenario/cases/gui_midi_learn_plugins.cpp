@@ -1,6 +1,7 @@
 #include "../GuiScenarioSupport.h"
 #include "../../../foundation/Base64.h"
 #include "../../../foundation/Fs.h"
+#include "../../../foundation/Json.h"
 #include "../../../engine/builtin/BuiltinRegistry.h"
 #include "../../../engine/PluginSlot.h"
 #include "../../../dsp/ChannelStrip.h"
@@ -796,6 +797,24 @@ const ScenarioRegistrar loadFailureAlerts { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runLoadFailureAlerts (host, ctx); }
 } };
 
+void pushPluginBrowse (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
+                       const std::filesystem::path& fixture)
+{
+    steps.push_back ({ 150, [] {}, [&host] { return host.clickInsert (0); },
+                       "insert button did not receive a click", {}, kSettleBoundMs });
+    steps.push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
+                       "insert chooser did not open", {}, kSettleBoundMs });
+    steps.push_back ({ 150, [] {}, [&host] { return host.panelClick ("plugin-picker", "browse"); },
+                       "picker did not offer Browse file", {}, kSettleBoundMs });
+    steps.push_back ({ 150, [&host, &ctx, fixture]
+    {
+        ctx.expect (host.focusFileName(), "file browser filename entry was not available");
+        typeReplacing (host, fixture.string());
+    } });
+    steps.push_back ({ 200, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                       "Open did not accept the fixture path", {}, kSettleBoundMs });
+}
+
 std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContext& ctx)
 {
     const auto fixture = ctx.fixture ("relayout.vst3");
@@ -822,25 +841,7 @@ std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContex
     });
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 150, [] {}, [&host] { return host.clickInsert (0); },
-                        "insert button did not receive a click", {}, kSettleBoundMs });
-    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
-                        "insert chooser did not open", {}, kSettleBoundMs });
-    steps->push_back ({ 150, [] {}, [&host] { return host.panelClick ("plugin-picker", "browse"); },
-                        "picker did not offer Browse file", {}, kSettleBoundMs });
-    steps->push_back ({ 150, [&host, &ctx, fixture]
-    {
-        ctx.expect (host.focusFileName(), "file browser filename entry was not available");
-       #if defined (__APPLE__)
-        host.pressPeerKey ("command + A", 'a');
-       #else
-        host.pressPeerKey ("ctrl + A", 'a');
-       #endif
-        for (const char ch : fixture->string())
-            host.pressPeerKey (ch == ' ' ? "Space" : std::string (1, ch), ch);
-    } });
-    steps->push_back ({ 200, [] {}, [&host] { return host.clickModalButton ("Open"); },
-                        "Open did not accept the fixture path", {}, kSettleBoundMs });
+    pushPluginBrowse (host, ctx, *steps, *fixture);
     steps->push_back ({ 1200, [&host, &ctx, &slot, &channel, fixture]
     {
         ctx.expect (channel.isNativeVst3Loaded(), "Browse file did not load the VST3 through the native host");
@@ -886,9 +887,79 @@ std::optional<ScenarioResult> runPluginPicker (GuiHost& host, ScenarioContext& c
         applySessionDirectory (session, originalDir);
         host.switchToStage (guiStage (originalStage));
     });
+   #if defined (__linux__)
+    // tests/gui_plugin_picker.sh seeds the broken bundles on Linux.
+    const auto offline = ctx.tempDir() / "offline.json";
+    auto seed = dusk::json::Json::parse (dusk::fs::loadFileAsString (restore));
+    for (std::size_t index = 0; index < 3; ++index)
+    {
+        seed["tracks"][index]["native_au_identifier"] = "aufx:Test:Dusk";
+        seed["tracks"][index]["native_au_state"] = "QUJD";
+    }
+    if (! dusk::fs::writeStringToFile (offline, seed.dump()) || ! host.openSession (offline))
+        return ScenarioResult::fail ("could not open the session with offline Audio Units");
+   #endif
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     auto steps = std::make_shared<std::vector<Step>>();
     const auto filter = [&host, steps] (const std::string& value) { pushPickerFilter (host, *steps, value); };
+   #if defined (__linux__)
+    const auto badPick = [&] (int index, std::string format, std::string row)
+    {
+        steps->push_back ({ 150, [&session, &ctx, index]
+        {
+            ctx.expect (session.track (index).nativeAuStateBase64 == "QUJD", "the offline Audio Unit was lost before the pick");
+        }, [&host, index] { return host.clickInsert (index); }, "the insert did not take the click", {}, kSettleBoundMs });
+        steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
+                            "insert chooser did not open", {}, kSettleBoundMs });
+        filter ("Broken " + format);
+        steps->push_back ({ 150, [] {}, [&host, row] { return host.clickPickerRow (row); },
+                            "missing row for " + row, {}, kSettleBoundMs });
+        steps->push_back ({ 0, [&host, &ctx, &session, index, format]
+        {
+            ctx.expect (host.modalText().find ("Couldn't load " + format + " plugin") == 0,
+                        "wrong load failure alert for " + format);
+            ctx.expect (host.clickModalButton ("OK"), "could not dismiss the error for " + format);
+            const auto saved = ctx.tempDir() / "after-pick.json";
+            if (! ctx.expect (SessionSerializer::save (session, saved), "could not save after the pick")) return;
+            const auto model = dusk::json::Json::parse (dusk::fs::loadFileAsString (saved));
+            ctx.expect (session.track (index).nativeAuStateBase64.empty()
+                        && ! model.at ("tracks").at (static_cast<std::size_t> (index)).contains ("native_au_identifier"),
+                        "failed " + format + " pick left an Audio Unit on the track");
+        }, [&host] { return ! host.modalText().empty(); }, "no load failure alert for " + format });
+        steps->push_back ({ 0, [] {}, [&host] { return host.modalStackEmpty(); }, "OK left an alert up after " + format });
+    };
+    badPick (0, "CLAP", "Broken CLAP  (CLAP)");
+    #if DUSKSTUDIO_HAS_NATIVE_LV2
+    badPick (1, "LV2", "Broken LV2  (LV2-Native)");
+    #endif
+    #if DUSKSTUDIO_HAS_NATIVE_VST3
+    badPick (2, "VST3", "Broken VST3  (VST3-Native)");
+    #endif
+    #if DUSKSTUDIO_HAS_NATIVE_LV2
+    const auto lv2 = ctx.fixture ("file_state.lv2");
+    if (! lv2) return ScenarioResult::fail ("missing LV2 picker fixture");
+    steps->push_back ({ 0, [&host, &ctx, offline]
+    {
+        ctx.expect (host.openSession (offline), "could not reopen the offline Audio Unit");
+        host.switchToStage (GuiHost::Stage::Mixing);
+    } });
+    pushPluginBrowse (host, ctx, *steps, *lv2);
+    steps->push_back ({ 1200, [&host, &ctx, &session, offline]
+    {
+        ctx.expect (session.track (0).nativeAuStateBase64.empty(), "a standard pick kept the Audio Unit");
+        const auto saved = ctx.tempDir() / "after-browse.json";
+        if (! ctx.expect (SessionSerializer::save (session, saved), "could not save after Browse file")) return;
+        const auto model = dusk::json::Json::parse (dusk::fs::loadFileAsString (saved));
+        ctx.expect (! model.at ("tracks").at (0).contains ("native_au_identifier"),
+                    "the old Audio Unit is still in the saved session after Browse file");
+        if (auto* strip = host.strip (0)) strip->closeEditor();
+        drainModals (host);
+        ctx.expect (host.openSession (offline), "could not return to the offline Audio Unit");
+        host.switchToStage (GuiHost::Stage::Mixing);
+    }, [&engine] { return engine.getChannelStrip (0).getPluginSlot().isLoaded(); },
+        "Browse file did not load the LV2 into the standard host", {}, kSettleBoundMs });
+    #endif
+   #endif
     steps->push_back ({ 150, [] {}, [&host] { return host.clickInsert (0); },
                         "insert button did not receive a click", {}, kSettleBoundMs });
     steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
@@ -967,7 +1038,7 @@ std::optional<ScenarioResult> runPluginPicker (GuiHost& host, ScenarioContext& c
 
 const ScenarioRegistrar pluginPicker { Scenario {
     "gui.plugin_picker_filter_and_load", { "gui", "plugins" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runPluginPicker (host, ctx); }
 } };
 

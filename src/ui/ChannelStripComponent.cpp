@@ -72,6 +72,36 @@ bool attachNativePluginEditor (Editor& editor,
         [] (const std::string& title, const std::string& message) { alerts::info (title, message); });
 }
 
+// The model can hold a plug-in this build cannot load or unload.
+void clearNativeInsertReferences (Track& track)
+{
+    track.nativeClapPath = {};
+    track.nativeClapPluginId = {};
+    track.nativeClapStateBase64 = {};
+    track.nativeLv2Path = {};
+    track.nativeLv2PluginId = {};
+    track.nativeLv2StateBase64 = {};
+    track.nativeVst3Path = {};
+    track.nativeVst3PluginId = {};
+    track.nativeVst3StateBase64 = {};
+    track.nativeAuIdentifier = {};
+    track.nativeAuStateBase64 = {};
+    track.nativeMultisamplePath = {};
+    track.nativeMultisampleStateBase64 = {};
+    track.nativeMultisampleLocator.reset();
+    track.builtinUnitId.clear();
+    track.builtinStateBase64.clear();
+}
+
+// A prepared strip evicts the previous insert even when a pick fails.
+void clearEvictedInsert (Track& track)
+{
+    track.pluginDescriptor.reset();
+    track.pluginLegacyDescriptionXml.clear();
+    track.pluginStateBase64.clear();
+    clearNativeInsertReferences (track);
+}
+
 } // namespace
 
 ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s, PluginSlot& slot, AudioEngine& eng)
@@ -150,9 +180,8 @@ void ChannelStripComponent::openPluginPicker()
                                             || chStrip.isNativeAuLoaded()
                                             || chStrip.isNativeMultisampleLoaded()
                                             || chStrip.isBuiltinLoaded();
-                                        if (self->pluginSlot.isLoaded()
-                                            && (hadLiveNative
-                                                || chStrip.nativeInsertRestoreFailed()))
+                                        const bool loaded = self->pluginSlot.isLoaded();
+                                        if (loaded && (hadLiveNative || chStrip.nativeInsertRestoreFailed()))
                                         {
    #if DUSKSTUDIO_HAS_NATIVE_CLAP
                                             self->clapEditor.reset();   // references the dying instance
@@ -177,23 +206,8 @@ void ChannelStripComponent::openPluginPicker()
                                             chStrip.unloadNativeMultisample();
                                             chStrip.unloadBuiltin();
                                             if (hadLiveNative) self->engine.resumeProcessing();
-                                            self->track.nativeClapPath = {};
-                                            self->track.nativeClapPluginId = {};
-                                            self->track.nativeClapStateBase64 = {};
-                                            self->track.nativeLv2Path = {};
-                                            self->track.nativeLv2PluginId = {};
-                                            self->track.nativeLv2StateBase64 = {};
-                                            self->track.nativeVst3Path = {};
-                                            self->track.nativeVst3PluginId = {};
-                                            self->track.nativeVst3StateBase64 = {};
-                                            self->track.nativeAuIdentifier = {};
-                                            self->track.nativeAuStateBase64 = {};
-                                            self->track.nativeMultisamplePath = {};
-                                            self->track.nativeMultisampleStateBase64 = {};
-                                            self->track.nativeMultisampleLocator.reset();
-                                            self->track.builtinUnitId.clear();
-                                            self->track.builtinStateBase64.clear();
                                         }
+                                        if (loaded) clearNativeInsertReferences (self->track);
 
                                         // Loading an instrument (soundfont or VST/LV2 synth) on a
                                         // non-MIDI track leaves the strip silent - instrument
@@ -1518,22 +1532,19 @@ bool ChannelStripComponent::loadNativeClapForChannel (const juce::File& clapFile
     drainMultisampleLoads();   // the load below evicts it; join outside the gate
 #endif
     engine.suspendProcessing();
-    pluginSlot.unload();                       // ensure no JUCE plugin lingers
+    const bool prepared = strip.isPrepared();
     const bool ok = strip.loadNativeClap (clapFile, err, pluginId);
     if (ok)
         strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
     engine.resumeProcessing();
+    if (prepared) clearEvictedInsert (track);
 
     if (! ok)
     {
         std::fprintf (stderr, "[chan clap] load failed: %s\n", err.c_str());
         alerts::info ("Couldn't load CLAP plugin",
                       clapFile.getFileNameWithoutExtension().toStdString() + ":\n" + err);
-        // The runtime slot is now empty - clear the persisted native-CLAP refs so a
-        // save doesn't carry a stale path/state for a slot the user sees as empty.
-        track.nativeClapPath = {};
-        track.nativeClapPluginId = {};
-        track.nativeClapStateBase64 = {};
+        refreshPluginSlotButton();
         return false;
     }
 
@@ -1541,21 +1552,6 @@ bool ChannelStripComponent::loadNativeClapForChannel (const juce::File& clapFile
         instrumentLoaded();
     track.nativeClapPath     = strip.getNativeClapSlot().getPath();
     track.nativeClapPluginId = strip.getNativeClapSlot().getPluginId();
-    // Fresh bundle: don't reuse the previous plugin's state blob. The next save
-    // re-captures this plugin's real state.
-    track.nativeClapStateBase64 = {};
-    // The load evicted the other native hosts in this insert - drop their refs too.
-    track.nativeLv2Path = {};
-    track.nativeLv2PluginId = {};
-    track.nativeLv2StateBase64 = {};
-    track.nativeVst3Path = {};
-    track.nativeVst3PluginId = {};
-    track.nativeVst3StateBase64 = {};
-    track.nativeAuIdentifier = {};
-    track.nativeAuStateBase64 = {};
-    track.nativeMultisamplePath = {};
-    track.nativeMultisampleStateBase64 = {};
-    track.nativeMultisampleLocator.reset();
     refreshPluginSlotButton();
     return true;
 }
@@ -1597,19 +1593,19 @@ bool ChannelStripComponent::loadNativeLv2ForChannel (const juce::File& bundleDir
     // loadNativeLv2 itself evicts the CLAP + JUCE occupants.
     std::string err;
     engine.suspendProcessing();
+    const bool prepared = strip.isPrepared();
     const bool ok = strip.loadNativeLv2 (bundleDir, err, pluginId);
     if (ok)
         strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
     engine.resumeProcessing();
+    if (prepared) clearEvictedInsert (track);
 
     if (! ok)
     {
         std::fprintf (stderr, "[chan lv2] load failed: %s\n", err.c_str());
         alerts::info ("Couldn't load LV2 plugin",
                       bundleDir.getFileNameWithoutExtension().toStdString() + ":\n" + err);
-        track.nativeLv2Path = {};
-        track.nativeLv2PluginId = {};
-        track.nativeLv2StateBase64 = {};
+        refreshPluginSlotButton();
         return false;
     }
 
@@ -1617,18 +1613,6 @@ bool ChannelStripComponent::loadNativeLv2ForChannel (const juce::File& bundleDir
         instrumentLoaded();
     track.nativeLv2Path     = strip.getNativeLv2Slot().getPath();
     track.nativeLv2PluginId = strip.getNativeLv2Slot().getPluginId();
-    track.nativeLv2StateBase64 = {};
-    track.nativeClapPath = {};
-    track.nativeClapPluginId = {};
-    track.nativeClapStateBase64 = {};
-    track.nativeVst3Path = {};
-    track.nativeVst3PluginId = {};
-    track.nativeVst3StateBase64 = {};
-    track.nativeAuIdentifier = {};
-    track.nativeAuStateBase64 = {};
-    track.nativeMultisamplePath = {};
-    track.nativeMultisampleStateBase64 = {};
-    track.nativeMultisampleLocator.reset();
     refreshPluginSlotButton();
     return true;
 }
@@ -1670,19 +1654,19 @@ bool ChannelStripComponent::loadNativeVst3ForChannel (const juce::File& vst3File
     // loadNativeVst3 itself evicts the CLAP + LV2 + JUCE occupants.
     std::string err;
     engine.suspendProcessing();
+    const bool prepared = strip.isPrepared();
     const bool ok = strip.loadNativeVst3 (vst3File, err, pluginId);
     if (ok)
         strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
     engine.resumeProcessing();
+    if (prepared) clearEvictedInsert (track);
 
     if (! ok)
     {
         std::fprintf (stderr, "[chan vst3] load failed: %s\n", err.c_str());
         alerts::info ("Couldn't load VST3 plugin",
                       vst3File.getFileNameWithoutExtension().toStdString() + ":\n" + err);
-        track.nativeVst3Path = {};
-        track.nativeVst3PluginId = {};
-        track.nativeVst3StateBase64 = {};
+        refreshPluginSlotButton();
         return false;
     }
 
@@ -1690,18 +1674,6 @@ bool ChannelStripComponent::loadNativeVst3ForChannel (const juce::File& vst3File
         instrumentLoaded();
     track.nativeVst3Path     = strip.getNativeVst3Slot().getPath();
     track.nativeVst3PluginId = strip.getNativeVst3Slot().getPluginId();
-    track.nativeVst3StateBase64 = {};
-    track.nativeClapPath = {};
-    track.nativeClapPluginId = {};
-    track.nativeClapStateBase64 = {};
-    track.nativeLv2Path = {};
-    track.nativeLv2PluginId = {};
-    track.nativeLv2StateBase64 = {};
-    track.nativeAuIdentifier = {};
-    track.nativeAuStateBase64 = {};
-    track.nativeMultisamplePath = {};
-    track.nativeMultisampleStateBase64 = {};
-    track.nativeMultisampleLocator.reset();
     refreshPluginSlotButton();
     return true;
 }
@@ -1737,35 +1709,17 @@ bool ChannelStripComponent::loadNativeAuForChannel (const juce::String& componen
 
     std::string err;
     engine.suspendProcessing();
+    const bool prepared = strip.isPrepared();
     const bool ok = strip.loadNativeAu (componentId, err);
     if (ok)
         strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
     engine.resumeProcessing();
+    if (prepared) clearEvictedInsert (track);
 
     if (! ok)
     {
         std::fprintf (stderr, "[chan au] load failed: %s\n", err.c_str());
         alerts::info ("Couldn't load Audio Unit", componentId.toStdString() + ":\n" + err);
-        // loadNativeAu evicts every other host before it can fail, so the whole
-        // insert is empty now - drop all of the slot's persisted references, not
-        // just the AU pair (matches AuxLaneComponent::loadNativeAuForSlot).
-        track.pluginDescriptor.reset();
-        track.pluginLegacyDescriptionXml.clear();
-        track.pluginStateBase64.clear();
-        track.nativeAuIdentifier = {};
-        track.nativeAuStateBase64 = {};
-        track.nativeClapPath = {};
-        track.nativeClapPluginId = {};
-        track.nativeClapStateBase64 = {};
-        track.nativeLv2Path = {};
-        track.nativeLv2PluginId = {};
-        track.nativeLv2StateBase64 = {};
-        track.nativeVst3Path = {};
-        track.nativeVst3PluginId = {};
-        track.nativeVst3StateBase64 = {};
-        track.nativeMultisamplePath = {};
-        track.nativeMultisampleStateBase64 = {};
-        track.nativeMultisampleLocator.reset();
         refreshPluginSlotButton();
         return false;
     }
@@ -1774,22 +1728,6 @@ bool ChannelStripComponent::loadNativeAuForChannel (const juce::String& componen
         instrumentLoaded();
     track.nativeAuIdentifier = juce::String::fromUTF8 (
         strip.getNativeAuSlot().getPluginId().c_str());
-    track.nativeAuStateBase64 = {};
-    track.nativeClapPath = {};
-    track.nativeClapPluginId = {};
-    track.nativeClapStateBase64 = {};
-    track.nativeLv2Path = {};
-    track.nativeLv2PluginId = {};
-    track.nativeLv2StateBase64 = {};
-    track.nativeVst3Path = {};
-    track.nativeVst3PluginId = {};
-    track.nativeVst3StateBase64 = {};
-    track.nativeMultisamplePath = {};
-    track.nativeMultisampleStateBase64 = {};
-    track.nativeMultisampleLocator.reset();
-    track.pluginDescriptor.reset();
-    track.pluginLegacyDescriptionXml.clear();
-    track.pluginStateBase64.clear();
     refreshPluginSlotButton();
     return true;
 }
@@ -1828,33 +1766,12 @@ bool ChannelStripComponent::loadBuiltinForChannel (const std::string& unitId)
 
     std::string err;
     engine.suspendProcessing();
+    const bool prepared = strip.isPrepared();
     const bool ok = strip.loadBuiltin (unitId, err);
     if (ok)
         strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
     engine.resumeProcessing();
-
-    // loadBuiltin evicts every other host before it can fail, so a failure
-    // leaves the whole insert empty - drop every persisted reference, not just
-    // the built-in pair (matches loadNativeAuForChannel).
-    track.pluginDescriptor.reset();
-    track.pluginLegacyDescriptionXml.clear();
-    track.pluginStateBase64.clear();
-    track.nativeClapPath = {};
-    track.nativeClapPluginId = {};
-    track.nativeClapStateBase64 = {};
-    track.nativeLv2Path = {};
-    track.nativeLv2PluginId = {};
-    track.nativeLv2StateBase64 = {};
-    track.nativeVst3Path = {};
-    track.nativeVst3PluginId = {};
-    track.nativeVst3StateBase64 = {};
-    track.nativeAuIdentifier = {};
-    track.nativeAuStateBase64 = {};
-    track.nativeMultisamplePath = {};
-    track.nativeMultisampleStateBase64 = {};
-    track.nativeMultisampleLocator.reset();
-    track.builtinUnitId.clear();
-    track.builtinStateBase64.clear();
+    if (prepared) clearEvictedInsert (track);
 
     if (! ok)
     {

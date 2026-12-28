@@ -461,6 +461,10 @@ canonical source.
 - **Clone Track could bring back a previous insert.** Cloning before the
   next save now keeps the plug-in you picked. If a new plug-in failed to
   load and left the slot empty, the copy also leaves it empty.
+- **An old plug-in could return on another computer.** Choosing a new
+  plug-in on a track or aux lane could leave an unavailable effect in
+  the saved session, even if the slot appeared empty. Opening the session
+  on a computer that supported the old effect could bring it back.
 - **Clone Track could lose an insert when a session changed computers.** A
   plug-in format unavailable on the second computer could leave the old insert
   on the destination track. It could then play instead of the copy on the
