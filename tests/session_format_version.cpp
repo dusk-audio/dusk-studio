@@ -185,14 +185,17 @@ TEST_CASE ("SessionSerializer explains rejected loads and clears stale errors", 
     CHECK (error.fileVersion == 0);
     CHECK (error.supportedVersion == 18);
     CHECK (live->track (0).name == "Keep this session");
+    CHECK_FALSE (SessionSerializer::isFromNewerVersion (path));
 
     writeRaw (target, "not JSON");
+    CHECK_FALSE (SessionSerializer::isFromNewerVersion (path));
     CHECK_FALSE (SessionSerializer::load (*live, target, &error));
     CHECK (error.failure == SessionLoadFailure::InvalidJson);
     CHECK (error.fileVersion == 0);
     CHECK (live->track (0).name == "Keep this session");
 
     writeRaw (target, R"({"version":19,"tracks":[{"name":"Future"}]})");
+    CHECK (SessionSerializer::isFromNewerVersion (path));
     CHECK_FALSE (SessionSerializer::load (*live, path, &error));
     CHECK (error.failure == SessionLoadFailure::NewerVersion);
     CHECK (error.fileVersion == 19);
@@ -207,6 +210,7 @@ TEST_CASE ("SessionSerializer explains rejected loads and clears stale errors", 
     CHECK (live->track (0).name == "Keep this session");
 
     writeRaw (target, R"({"version":11,"tracks":[{"name":"Loaded"}]})");
+    CHECK_FALSE (SessionSerializer::isFromNewerVersion (path));
     REQUIRE (SessionSerializer::load (*live, target, &error));
     CHECK (error.failure == SessionLoadFailure::None);
     CHECK (error.fileVersion == 11);

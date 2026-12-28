@@ -3680,6 +3680,12 @@ bool SessionSerializer::load (Session& s, const std::filesystem::path& source, S
     return load (s, fileFromPath (source), error, vst3);
 }
 
+bool SessionSerializer::isFromNewerVersion (const std::filesystem::path& source)
+{
+    const auto root = nlohmann::json::parse (dusk::fs::loadFileAsString (source), nullptr, false);
+    return root.is_object() && json::getInt (root, "version", 1) > kFormatVersion;
+}
+
 namespace
 {
 std::filesystem::path fsPathOf (const String& p) { return std::filesystem::u8path (p.toStdString()); }
@@ -3790,12 +3796,6 @@ bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
     return true;
 }
 
-std::set<std::filesystem::path> backupMediaPaths (const std::filesystem::path& oldDir,
-                                                 const std::filesystem::path& newDir,
-                                                 const FolderTree& backups)
-{
-    namespace stdfs = std::filesystem;
-    std::set<stdfs::path> media;
 // backups/ whole, as every folder of the session's. When it is a link the folder it
 // leads to is the user's, who may keep other things there, and only the session's
 // backups go along: none from another session's folder, or from a drive that is gone.
@@ -3812,6 +3812,12 @@ bool listBackups (SessionSerializer::ConsolidationResult& res, const std::filesy
     return ! ec || copyFailed (res, oldDir / tree.name, newDir);
 }
 
+std::set<std::filesystem::path> backupMediaPaths (const std::filesystem::path& oldDir,
+                                                 const std::filesystem::path& newDir,
+                                                 const FolderTree& backups)
+{
+    namespace stdfs = std::filesystem;
+    std::set<stdfs::path> media;
     auto add = [&] (std::string stored)
     {
         if (stored.empty() || stored.find ('\0') != std::string::npos) return;

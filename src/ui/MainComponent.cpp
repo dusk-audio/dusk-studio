@@ -4988,8 +4988,10 @@ bool MainComponent::loadSessionFromJson (const juce::File& sessionJson,
     // Recovery prompt path. The dialog is async so we hand it a continuation
     // that runs the actual load once the user has picked. The synchronous
     // bool return reflects only "we accepted the load attempt"; the load
-    // itself completes after the dialog dismisses.
-    if (autosaveIsNewerThan (sessionJson, folder))
+    // itself completes after the dialog dismisses. A session a newer version saved
+    // gets no such offer: its autosave would roll it back.
+    if (autosaveIsNewerThan (sessionJson, folder)
+        && ! SessionSerializer::isFromNewerVersion (toPath (sessionJson)))
     {
         const auto autosave = getAutosaveFileFor (dir);
         juce::Component::SafePointer<MainComponent> safe (this);
