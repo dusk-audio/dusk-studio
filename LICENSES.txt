@@ -634,7 +634,7 @@ libarchive (bounded SFZ ZIP extraction)
              Windows LibArchive::LibArchive through the pinned vcpkg manifest.
   Notes    : The Windows baseline resolves 3.8.7 with default features
              disabled. The port enables zlib 1.3.2; optional compression and
-             crypto features are disabled. The macOS CI/release workflows and
+             crypto features are disabled. The macOS release workflow and the
              headless build node build 3.8.7 statically for macOS 11.0, with
              SDK zlib and iconv.
              Its upstream release archive SHA-256 is
