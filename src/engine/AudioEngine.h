@@ -952,6 +952,9 @@ public:
                                      const std::filesystem::path& lv2StagingRoot = {});
     void setLv2StateSessionDirectory (const std::filesystem::path& sessionRoot);
     void consumePluginStateAfterLoad();
+#if DUSKSTUDIO_HAS_NATIVE_AU
+    void deferTrackAudioUnit (int trackIndex, std::vector<std::uint8_t> state);
+#endif
 
     struct PluginNormalizationBaseline
     {
@@ -960,7 +963,7 @@ public:
         std::size_t bindingSequence = 0;
         std::array<int, Session::kNumTracks> trackOwners {};
     };
-    // Message thread; acknowledge only accepted restore identity substitutions.
+    // Message thread; acknowledge only accepted restore identities, presets and bindings.
     PluginNormalizationBaseline capturePluginNormalizationBaseline() const;
     bool normalizePluginBaseline (PluginNormalizationBaseline&, std::string& json);
 
@@ -1222,14 +1225,18 @@ private:
 
     std::vector<PluginLoadFailure> lastPluginLoadFailures;
     void collectDeferredNativeRestoreFailures();
-    enum class NativePluginFormat { Clap, Lv2, Vst3, Au };
+    enum class NativePluginFormat { Clap, Lv2, Vst3, Au, Builtin };
     struct PluginNormalization
     {
         int owner = -1;
         NativePluginFormat format = NativePluginFormat::Clap;
         std::uint64_t generation = 0;
         std::string oldLocation, oldPluginId, location, pluginId, state;
+        std::string restoredBuiltinState {};
+        std::vector<int> knobIndices {};
     };
+    static constexpr std::size_t kMaxPluginNormalizations =
+        (Session::kNumTracks + Session::kNumAuxLanes * AuxLaneParams::kMaxLanePlugins) * 4;
     std::uint64_t pluginNormalizationEpoch = 1;
     std::vector<PluginNormalization> pluginNormalizations;
     std::vector<std::pair<MidiBinding, MidiBinding>> midiBindingNormalizations;
@@ -1238,6 +1245,8 @@ private:
     template <typename Visitor>
     bool visitNativePluginOwner (int owner, NativePluginFormat, Visitor&&);
     void normalizeAcceptedNativePluginIdentity (int owner, NativePluginFormat);
+    void acceptBuiltinRestore (int trackOrLane, int auxSlot, const std::vector<std::uint8_t>& state,
+                               bool deferred);
     enum class PluginStateKind { Hosted, Clap, Lv2, Vst3, Au };
     using PluginStateTokens = std::array<PluginStateToken, kPluginStateSlots>;
     static std::size_t pluginStateIndex (int owner, PluginStateKind) noexcept;

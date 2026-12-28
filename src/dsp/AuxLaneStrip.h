@@ -181,6 +181,8 @@ public:
     void setTransport (const dusk::TransportPosition* position) noexcept { transport = position; }
     void setPendingBuiltin (int slotIdx, std::string unitId,
                             std::vector<uint8_t> state) noexcept;
+    bool hasPendingBuiltinRestore (std::size_t slot) const noexcept
+        { return ! pendingBuiltinId[slot].empty(); }
     bool builtinReloadFailed (int slotIdx) const noexcept
         { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); return builtinRestoreFailed[(size_t) slotIdx].load (std::memory_order_relaxed); }
     void markBuiltinRestoreFailed (int slotIdx) noexcept

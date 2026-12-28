@@ -3643,7 +3643,7 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 track.builtinUnitId, track.builtinStateBase64, builtinSlot.getPluginId());
             captureNativeState (builtinSlot, track.builtinStateBase64, "track built-in", t);
         }
-        else if (! strip.builtinReloadFailed())
+        else if (! strip.hasPendingBuiltinRestore() && ! strip.builtinReloadFailed())
         {
             track.builtinUnitId.clear();
             track.builtinStateBase64.clear();
@@ -3699,7 +3699,7 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     builtinSlot.getPluginId());
                 captureNativeState (builtinSlot, lane.builtinStateBase64[(size_t) s], "aux built-in", s);
             }
-            else if (! strip.builtinReloadFailed (s))
+            else if (! strip.hasPendingBuiltinRestore ((std::size_t) s) && ! strip.builtinReloadFailed (s))
             {
                 lane.builtinUnitId[(size_t) s].clear();
                 lane.builtinStateBase64[(size_t) s].clear();
@@ -4147,6 +4147,12 @@ bool AudioEngine::visitNativePluginOwner (int owner, NativePluginFormat format, 
         [[maybe_unused]] auto& strip = **found;
         switch (format)
         {
+            case NativePluginFormat::Builtin:
+            {
+                std::string noPluginId;
+                return visitor (strip.getBuiltinSlot(), track.builtinUnitId, noPluginId,
+                                track.builtinStateBase64, ! strip.builtinReloadFailed(), true);
+            }
             case NativePluginFormat::Clap:
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
                 return visitor (strip.getNativeClapSlot(), track.nativeClapPath, track.nativeClapPluginId,
@@ -4188,6 +4194,12 @@ bool AudioEngine::visitNativePluginOwner (int owner, NativePluginFormat format, 
     [[maybe_unused]] auto& strip = auxLaneStrips[(size_t) laneIndex];
     switch (format)
     {
+        case NativePluginFormat::Builtin:
+        {
+            std::string noPluginId;
+            return visitor (strip.getBuiltinSlot (slot), lane.builtinUnitId[(size_t) slot], noPluginId,
+                            lane.builtinStateBase64[(size_t) slot], ! strip.builtinReloadFailed (slot), true);
+        }
         case NativePluginFormat::Clap:
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
             return visitor (strip.getNativeClapSlot (slot), lane.nativeClapPath[(size_t) slot],
@@ -4238,10 +4250,8 @@ void AudioEngine::normalizeAcceptedNativePluginIdentity (int owner, NativePlugin
             const auto record = [&] (const std::string& previousLocation, const std::string& previousId)
             {
                 if (previousLocation == liveLocation && previousId == livePluginId) return false;
-                static constexpr auto maxReceipts = static_cast<size_t> (
-                    (Session::kNumTracks + Session::kNumAuxLanes * AuxLaneParams::kMaxLanePlugins) * 4);
                 // Repeated replacement beyond a load's slot budget remains conservatively dirty.
-                if (pluginNormalizations.size() < maxReceipts)
+                if (pluginNormalizations.size() < kMaxPluginNormalizations)
                     pluginNormalizations.push_back ({ owner, format, slot.generation(), previousLocation,
                         previousId, liveLocation, livePluginId, state });
                 location = liveLocation.c_str();
@@ -4266,6 +4276,36 @@ AudioEngine::PluginNormalizationBaseline AudioEngine::capturePluginNormalization
     return result;
 }
 
+// Apply the migration to the bindings this baseline held. A MIDI edit between
+// the load and the first prepare must not become part of the saved baseline.
+static void normalizeKnobBindings (nlohmann::ordered_json& root, MidiBindingTarget target,
+                                   int targetIndex, const std::vector<int>& indices)
+{
+    if (indices.empty() || ! root.contains ("transport")) return;
+    auto& transport = root["transport"];
+    if (! transport.contains ("midi_bindings") || ! transport["midi_bindings"].is_array()) return;
+    auto& rows = transport["midi_bindings"];
+    for (auto it = rows.begin(); it != rows.end();)
+    {
+        if (! it->contains ("target") || (*it)["target"] != static_cast<int> (target)
+            || ! it->contains ("target_idx") || (*it)["target_idx"] != targetIndex
+            || ! it->contains ("param_idx") || ! (*it)["param_idx"].is_number_integer())
+        {
+            ++it;
+            continue;
+        }
+        const auto index = (*it)["param_idx"].get<std::size_t>();
+        if (index >= indices.size() || indices[index] < 0)
+            it = rows.erase (it);
+        else
+        {
+            (*it)["param_idx"] = indices[index];
+            ++it;
+        }
+    }
+    if (rows.empty()) transport.erase ("midi_bindings");
+}
+
 bool AudioEngine::normalizePluginBaseline (PluginNormalizationBaseline& baseline, std::string& json)
 {
     if (baseline.epoch != pluginNormalizationEpoch
@@ -4283,7 +4323,7 @@ bool AudioEngine::normalizePluginBaseline (PluginNormalizationBaseline& baseline
                   bool healthy, bool)
             {
                 if (! healthy || ! slot.isLoaded() || slot.generation() != receipt.generation
-                    || state != receipt.state)
+                    || (receipt.format != NativePluginFormat::Builtin && state != receipt.state))
                     return false;
                 if constexpr (std::is_same_v<std::decay_t<decltype (location)>, std::string>)
                     return location == receipt.location && pluginId == receipt.pluginId;
@@ -4292,16 +4332,19 @@ bool AudioEngine::normalizePluginBaseline (PluginNormalizationBaseline& baseline
             });
         if (! current) continue;
         nlohmann::ordered_json* node = nullptr;
+        int targetIndex = 0;
         if (receipt.owner < Session::kNumTracks)
         {
             const auto row = std::find (baseline.trackOwners.begin(), baseline.trackOwners.end(), receipt.owner);
             if (row == baseline.trackOwners.end() || ! parsed.contains ("tracks") || ! parsed["tracks"].is_array()) continue;
             const auto index = static_cast<size_t> (row - baseline.trackOwners.begin());
+            targetIndex = static_cast<int> (index);
             if (index < parsed["tracks"].size()) node = &parsed["tracks"][index];
         }
         else
         {
             const int lane = (receipt.owner - Session::kNumTracks) / AuxLaneParams::kMaxLanePlugins;
+            targetIndex = lane;
             const int slot = (receipt.owner - Session::kNumTracks) % AuxLaneParams::kMaxLanePlugins;
             if (! parsed.contains ("aux_lanes") || ! parsed["aux_lanes"].is_array()
                 || static_cast<size_t> (lane) >= parsed["aux_lanes"].size()) continue;
@@ -4315,6 +4358,8 @@ bool AudioEngine::normalizePluginBaseline (PluginNormalizationBaseline& baseline
         const char* stateKey = nullptr;
         switch (receipt.format)
         {
+            case NativePluginFormat::Builtin:
+                locationKey = "builtin_id"; stateKey = "builtin_state"; break;
             case NativePluginFormat::Clap:
                 locationKey = "native_clap_path"; pluginKey = "native_clap_plugin"; stateKey = "native_clap_state"; break;
             case NativePluginFormat::Lv2:
@@ -4332,6 +4377,13 @@ bool AudioEngine::normalizePluginBaseline (PluginNormalizationBaseline& baseline
             || (pluginKey != nullptr && ! matches (pluginKey, receipt.oldPluginId))) continue;
         (*node)[locationKey] = receipt.location;
         if (pluginKey != nullptr) (*node)[pluginKey] = receipt.pluginId;
+        if (receipt.format == NativePluginFormat::Builtin)
+        {
+            (*node)[stateKey] = receipt.restoredBuiltinState;
+            normalizeKnobBindings (parsed, receipt.owner < Session::kNumTracks
+                ? MidiBindingTarget::TrackPluginParam : MidiBindingTarget::AuxPluginParam,
+                targetIndex, receipt.knobIndices);
+        }
         changed = true;
     }
     baseline.sequence = pluginNormalizations.size();
@@ -4466,6 +4518,56 @@ bool AudioEngine::pluginStateChangedSince (const PluginStateBaseline& baseline) 
     return baseline.differsFrom (livePluginStates());
 }
 
+// A pending or failed restore keeps the old preset for Save. Its bindings
+// must use the old indices too, or the next load will move them a second time.
+void AudioEngine::acceptBuiltinRestore (int trackOrLane, int auxSlot,
+                                        const std::vector<std::uint8_t>& state, bool deferred)
+{
+    const bool track = auxSlot < 0;
+    auto& slot = track ? getChannelStrip (trackOrLane).getBuiltinSlot()
+                       : getAuxLaneStrip (trackOrLane).getBuiltinSlot (auxSlot);
+    auto& saved = track ? session.track (trackOrLane).builtinStateBase64
+                        : session.auxLane (trackOrLane).builtinStateBase64[(size_t) auxSlot];
+    const auto& unitId = slot.getPluginId();
+    std::string accepted;
+    if (! captureNativeState (slot, accepted, track ? "track built-in" : "aux built-in", trackOrLane)
+        || accepted.empty() || accepted == saved)
+        return;
+
+    // An aux binding drives the lane's first slot only.
+    auto knobIndices = auxSlot > 0 ? std::vector<int>() : builtin::knobUnitParamIndices (unitId, state);
+    if (! knobIndices.empty())
+    {
+        const auto target = track ? MidiBindingTarget::TrackPluginParam : MidiBindingTarget::AuxPluginParam;
+        session.midiBindings.mutate ([&] (std::vector<MidiBinding>& binds)
+        {
+            remapPluginParamBindings (binds, target, trackOrLane, knobIndices);
+        });
+    }
+    if (deferred && pluginNormalizations.size() < kMaxPluginNormalizations)
+    {
+        const int owner = track ? pluginNormalizationTrackOwner (trackOrLane)
+                                : pluginNormalizationAuxOwner (trackOrLane, auxSlot);
+        pluginNormalizations.push_back ({ owner, NativePluginFormat::Builtin, slot.generation(),
+            unitId, {}, unitId, {}, saved, accepted, std::move (knobIndices) });
+    }
+    saved = std::move (accepted);
+}
+
+#if DUSKSTUDIO_HAS_NATIVE_AU
+void AudioEngine::deferTrackAudioUnit (int trackIndex, std::vector<std::uint8_t> state)
+{
+    auto& strip = getStrip (trackIndex);
+    const auto& track = session.track (trackIndex);
+    strip.unloadNativeClap();
+    strip.unloadNativeLv2();
+    strip.unloadNativeVst3();
+    strip.unloadNativeMultisample();
+    strip.unloadBuiltin();
+    strip.setPendingNativeAu (track.nativeAuIdentifier, std::move (state));
+}
+#endif
+
 void AudioEngine::consumePluginStateAfterLoad()
 {
     ++pluginNormalizationEpoch;
@@ -4534,19 +4636,6 @@ void AudioEngine::consumePluginStateAfterLoad()
     {
         const auto* unit = builtin::findUnit (unitId);
         return unit != nullptr ? std::string (unit->name) : unitId;
-    };
-
-    // Only for a blob the slot takes: a failed restore keeps the knob unit's blob
-    // for the next save, and bindings moved beside it would move again on the
-    // next load.
-    auto adoptKnobUnitBindings = [this] (MidiBindingTarget target, int targetIndex,
-                                         const std::vector<int>& knobIndices)
-    {
-        if (knobIndices.empty()) return;
-        session.midiBindings.mutate ([&] (std::vector<MidiBinding>& binds)
-        {
-            remapPluginParamBindings (binds, target, targetIndex, knobIndices);
-        });
     };
 
     auto rejectUnreadableTrackState = [&] (
@@ -4857,14 +4946,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                 }
             }
             else
-            {
-                strip.unloadNativeClap();
-                strip.unloadNativeLv2();
-                strip.unloadNativeVst3();
-                strip.unloadNativeMultisample();
-                strip.unloadBuiltin();
-                strip.setPendingNativeAu (track.nativeAuIdentifier, std::move (blob));
-            }
+                deferTrackAudioUnit (t, std::move (blob));
             continue;
         }
 #endif
@@ -4914,7 +4996,6 @@ void AudioEngine::consumePluginStateAfterLoad()
                     builtinName (unitId), "built-in"))
                 continue;
             auto& blob = decoded.bytes;
-            const auto knobIndices = builtin::knobUnitParamIndices (unitId, blob);
             if (strip.isPrepared())
             {
                 suspendProcessing();
@@ -4930,6 +5011,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                 const auto reason = hosting::enforceRestorePolicy (
                     loaded, stateWasSupplied, stateAccepted, err, blob.size(),
                     [&] { strip.unloadBuiltin(); });
+                if (reason.empty()) acceptBuiltinRestore (t, -1, blob, false);
                 resumeProcessing();
                 if (! reason.empty())
                 {
@@ -4938,14 +5020,9 @@ void AudioEngine::consumePluginStateAfterLoad()
                         dusk::text::format ("Track %d", t + 1),
                         builtinName (unitId), "built-in", reason });
                 }
-                else
-                {
-                    adoptKnobUnitBindings (MidiBindingTarget::TrackPluginParam, t, knobIndices);
-                }
             }
             else
             {
-                adoptKnobUnitBindings (MidiBindingTarget::TrackPluginParam, t, knobIndices);
                 strip.unloadNativeClap();   // see the CLAP pending branch above
                 strip.unloadNativeLv2();
                 strip.unloadNativeVst3();
@@ -5297,9 +5374,6 @@ void AudioEngine::consumePluginStateAfterLoad()
                         builtinName (unitId), "built-in"))
                     continue;
                 auto& blob = decoded.bytes;
-                // An aux binding drives the lane's first slot only.
-                const auto knobIndices = s == 0 ? builtin::knobUnitParamIndices (unitId, blob)
-                                                : std::vector<int>();
                 if (strip.isPrepared())
                 {
                     suspendProcessing();
@@ -5316,6 +5390,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                     const auto reason = hosting::enforceRestorePolicy (
                         loaded, stateWasSupplied, stateAccepted, err, blob.size(),
                         [&] { strip.unloadBuiltin (s); });
+                    if (reason.empty()) acceptBuiltinRestore (a, s, blob, false);
                     resumeProcessing();
                     if (! reason.empty())
                     {
@@ -5324,14 +5399,9 @@ void AudioEngine::consumePluginStateAfterLoad()
                             dusk::text::format ("Aux %d slot %d", a + 1, s + 1),
                             builtinName (unitId), "built-in", reason });
                     }
-                    else
-                    {
-                        adoptKnobUnitBindings (MidiBindingTarget::AuxPluginParam, a, knobIndices);
-                    }
                 }
                 else
                 {
-                    adoptKnobUnitBindings (MidiBindingTarget::AuxPluginParam, a, knobIndices);
                     strip.unloadNativeClap (s);
                     strip.unloadNativeLv2 (s);
                     strip.unloadNativeVst3 (s);
@@ -5633,7 +5703,10 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
 #if DUSKSTUDIO_HAS_NATIVE_AU
         const bool pendingAu = strip.hasPendingNativeAuRestore();
 #endif
+        const bool pendingBuiltin = strip.hasPendingBuiltinRestore();
         strip.prepare (sr, bs, oxFactor);
+        if (pendingBuiltin && strip.isBuiltinLoaded() && ! strip.builtinReloadFailed())
+            acceptBuiltinRestore (track, -1, decodeStoredStateBase64 (session.track (track).builtinStateBase64).bytes, true);
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
         if (pendingClap && ! strip.hasPendingNativeClapRestore()
             && strip.isNativeClapLoaded() && ! strip.nativeClapReloadFailed())
@@ -5693,9 +5766,17 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
         for (int slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
             pendingAu[(size_t) slot] = strip.hasPendingNativeAuRestore (slot);
 #endif
+        std::array<bool, AuxLaneParams::kMaxLanePlugins> pendingBuiltin {};
+        for (std::size_t slot = 0; slot < pendingBuiltin.size(); ++slot)
+            pendingBuiltin[slot] = strip.hasPendingBuiltinRestore (slot);
         strip.prepare (sr, bs);
         for (int slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
         {
+            if (pendingBuiltin[(size_t) slot] && strip.isBuiltinLoaded (slot) && ! strip.builtinReloadFailed (slot))
+            {
+                const auto& saved = session.auxLane (lane).builtinStateBase64[(size_t) slot];
+                acceptBuiltinRestore (lane, slot, decodeStoredStateBase64 (saved).bytes, true);
+            }
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
             if (pendingClap[(size_t) slot] && ! strip.hasPendingNativeClapRestore (slot)
                 && strip.isNativeClapLoaded (slot) && ! strip.nativeClapReloadFailed (slot))

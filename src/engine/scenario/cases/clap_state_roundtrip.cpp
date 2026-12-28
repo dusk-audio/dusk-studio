@@ -2,12 +2,17 @@
 #include "../ScenarioContext.h"
 #include "OopStubHarness.h"
 #include "../../AudioEngine.h"
+#include "../../builtin/BuiltinRegistry.h"
 #include "../../../dsp/AuxLaneStrip.h"
 #include "../../../dsp/ChannelStrip.h"
+#include "../../../foundation/Base64.h"
+#include "../../../foundation/Fs.h"
+#include "../../../session/MidiBindings.h"
 #include "../../../session/Session.h"
 #include "../../../session/SessionSerializer.h"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -380,6 +385,179 @@ ScenarioResult runCheapStandardIdentity (ScenarioContext& ctx)
     return ctx.verdict();
 }
 #endif
+
+ScenarioResult runPendingBuiltinState (ScenarioContext& ctx)
+{
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    auto& strip = engine.getChannelStrip (0);
+    auto& aux = engine.getAuxLaneStrip (0);
+    auto& track = session.track (0);
+    auto& lane = session.auxLane (0);
+    ctx.keep (strip.insertMode);
+    ctx.keep (aux.insertMode[0]);
+    ctx.keep (track.hardwareInsert.enabled);
+    ctx.keep (lane.hardwareInserts[0].enabled);
+    ctx.cleanup ([&engine, &strip, &aux, &track, &lane,
+                  trackId = track.builtinUnitId, trackPreset = track.builtinStateBase64,
+                  auxId = lane.builtinUnitId[0], auxPreset = lane.builtinStateBase64[0]]
+    {
+        strip.unloadBuiltin();
+        aux.unloadBuiltin (0);
+        track.builtinUnitId = trackId;
+        track.builtinStateBase64 = trackPreset;
+        lane.builtinUnitId[0] = auxId;
+        lane.builtinStateBase64[0] = auxPreset;
+        if (! strip.isPrepared() || ! aux.isPrepared())
+            engine.prepareForSelfTest (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
+    });
+
+    const bool hasTape = builtin::findUnit ("dusk.builtin.tape") != nullptr;
+    const std::string auxUnit = hasTape ? "dusk.builtin.tape" : "dusk.builtin.utility";
+    const auto& directory = ctx.tempDir();
+    if (directory.empty()) return ScenarioResult::fail ("could not create the temporary session directory");
+    const auto original = directory / "original.json";
+    const auto saved = directory / "saved.json";
+    std::string error;
+    if (! ctx.expect (strip.loadBuiltin ("dusk.builtin.utility", error), "could not load Utility on the track")
+        || ! ctx.expect (aux.loadBuiltin (0, auxUnit, error), "could not load the aux built-in")
+        || ! ctx.expect (engine.publishPluginStateForSave (true) && SessionSerializer::save (session, original),
+                         "could not save the original built-ins"))
+        return ctx.verdict();
+    const auto trackState = track.builtinStateBase64;
+    const auto auxState = lane.builtinStateBase64[0];
+    if (! ctx.expect (! trackState.empty() && ! auxState.empty(), "a built-in supplied no state"))
+        return ctx.verdict();
+
+    strip.unloadBuiltin();
+    aux.unloadBuiltin (0);
+    strip.resetPreparationForScenario();
+    aux.resetPreparationForScenario();
+    for (const bool capture : { false, true })
+    {
+        if (! ctx.expect (SessionSerializer::load (session, original), "could not reopen the original session"))
+            return ctx.verdict();
+        engine.consumePluginStateAfterLoad();
+        ctx.expect (! strip.isBuiltinLoaded() && ! aux.isBuiltinLoaded (0), "the built-ins loaded before prepare");
+        if (! ctx.expect (engine.publishPluginStateForSave (capture) && SessionSerializer::save (session, saved)
+                          && SessionSerializer::load (session, saved), "could not round-trip the unprepared session"))
+            return ctx.verdict();
+        const std::string action = capture ? "Save" : "Autosave";
+        ctx.expect (track.builtinUnitId == "dusk.builtin.utility" && track.builtinStateBase64 == trackState,
+                    action + " lost the pending track built-in");
+        ctx.expect (lane.builtinUnitId[0] == auxUnit && lane.builtinStateBase64[0] == auxState,
+                    action + " lost the pending aux built-in");
+        if (! capture)
+        {
+            strip.unloadBuiltin();
+            aux.unloadBuiltin (0);
+            ctx.expect (engine.publishPluginStateForSave (false)
+                        && track.builtinUnitId.empty() && track.builtinStateBase64.empty()
+                        && lane.builtinUnitId[0].empty() && lane.builtinStateBase64[0].empty(),
+                        "explicitly unloaded built-ins survived before prepare");
+        }
+    }
+    engine.consumePluginStateAfterLoad();
+    engine.prepareForSelfTest (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
+    ctx.expect (strip.isBuiltinLoaded() && aux.isBuiltinLoaded (0), "first prepare did not restore both built-ins");
+    if (! hasTape) return ctx.verdict();
+
+    // The knob unit's Output binding must travel with its version 1 preset
+    // until Tape Machine 2 actually accepts that preset.
+    strip.unloadBuiltin();
+    aux.unloadBuiltin (0);
+    strip.resetPreparationForScenario();
+    aux.resetPreparationForScenario();
+    const std::string legacy = R"({"id":"dusk.builtin.tape","version":1,"params":{"output":-3}})";
+    const auto preset = dusk::base64::encode ((const std::uint8_t*) legacy.data(), legacy.size());
+    track.builtinUnitId = lane.builtinUnitId[0] = "dusk.builtin.tape";
+    track.builtinStateBase64 = lane.builtinStateBase64[0] = preset;
+    ctx.cleanup ([&session, savedBindings = session.midiBindings.current()]
+    {
+        session.midiBindings.mutate ([&] (std::vector<MidiBinding>& binds) { binds = savedBindings; });
+    });
+    static constexpr int kOutput = 8;
+    MidiBinding trackBinding, auxBinding;
+    trackBinding.target = MidiBindingTarget::TrackPluginParam;
+    trackBinding.dataNumber = 74;
+    auxBinding.target = MidiBindingTarget::AuxPluginParam;
+    auxBinding.dataNumber = 75;
+    trackBinding.paramIndex = auxBinding.paramIndex = kOutput;
+    auto obsolete = trackBinding;
+    obsolete.dataNumber = 76;
+    obsolete.paramIndex = 99;
+    session.midiBindings.mutate ([&] (std::vector<MidiBinding>& binds)
+    {
+        binds = { trackBinding, auxBinding, obsolete };
+    });
+    const auto boundIndex = [&session] (int cc)
+    {
+        for (const auto& b : session.midiBindings.current())
+            if (b.dataNumber == cc) return b.paramIndex;
+        return -1;
+    };
+    engine.consumePluginStateAfterLoad();
+    if (! ctx.expect (engine.publishPluginStateForSave (true) && SessionSerializer::save (session, saved)
+                      && SessionSerializer::load (session, saved), "could not round-trip the pending knob units"))
+        return ctx.verdict();
+    ctx.expect (track.builtinStateBase64 == preset && lane.builtinStateBase64[0] == preset,
+                "the pending knob presets changed before prepare");
+    ctx.expect (boundIndex (74) == kOutput && boundIndex (75) == kOutput && boundIndex (76) == 99,
+                "Save wrote new binding indices beside the old knob presets");
+    engine.consumePluginStateAfterLoad();
+    if (! ctx.expect (SessionSerializer::save (session, original), "could not capture the pre-device baseline"))
+        return ctx.verdict();
+    auto baseline = engine.capturePluginNormalizationBaseline();
+    auto baselineJson = dusk::fs::loadFileAsString (original);
+    auto autosave = baseline;
+    auto autosaveJson = baselineJson;
+    engine.prepareForSelfTest (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
+    const auto isOutput = [&boundIndex] (const builtin::NativeBuiltinSlot& slot, int cc)
+    {
+        const int index = boundIndex (cc);
+        const auto* info = slot.paramInfo (index);
+        return info != nullptr && info->id != nullptr && std::string (info->id) == "outputGain"
+            && std::abs (slot.getParamValue (index) + 3.0f) < 1.0e-6f;
+    };
+    ctx.expect (isOutput (strip.getBuiltinSlot(), 74), "the track binding moved off Output after prepare");
+    ctx.expect (isOutput (aux.getBuiltinSlot (0), 75), "the aux binding moved off Output after prepare");
+    ctx.expect (boundIndex (76) == -1, "the obsolete binding survived the knob migration");
+    if (! ctx.expect (engine.publishPluginStateForSave (false) && SessionSerializer::save (session, saved),
+                      "could not save the migrated knob presets"))
+        return ctx.verdict();
+    const auto migrated = dusk::fs::loadFileAsString (saved);
+    ctx.expect (engine.normalizePluginBaseline (baseline, baselineJson) && baselineJson == migrated,
+                "deferred knob presets and bindings made an untouched session appear edited");
+
+    strip.getBuiltinSlot().setParamValue (boundIndex (74), 2.0f);
+    aux.getBuiltinSlot (0).setParamValue (boundIndex (75), 4.0f);
+    session.midiBindings.mutate ([] (std::vector<MidiBinding>& binds) { binds.clear(); });
+    const auto edited = directory / "edited.json";
+    if (! ctx.expect (engine.publishPluginStateForSave (false) && SessionSerializer::save (session, edited),
+                      "could not snapshot edits after prepare"))
+        return ctx.verdict();
+    ctx.expect (engine.normalizePluginBaseline (autosave, autosaveJson) && autosaveJson == migrated
+                && autosaveJson != dusk::fs::loadFileAsString (edited),
+                "the autosave baseline did not distinguish a deferred restore from later edits");
+    if (! ctx.expect (SessionSerializer::load (session, saved), "could not reopen the migrated knob presets"))
+        return ctx.verdict();
+    engine.consumePluginStateAfterLoad();
+    ctx.expect (track.builtinStateBase64 != preset && lane.builtinStateBase64[0] != preset
+                && isOutput (strip.getBuiltinSlot(), 74) && isOutput (aux.getBuiltinSlot (0), 75),
+                "Output bindings did not survive the prepared session round-trip");
+
+    if (! ctx.expect (SessionSerializer::load (session, original), "could not reopen the old knob presets"))
+        return ctx.verdict();
+    engine.consumePluginStateAfterLoad();
+    ctx.expect (SessionSerializer::save (session, saved) && dusk::fs::loadFileAsString (saved) == migrated,
+                "immediate knob migration left a stale preset in the saved baseline");
+    return ctx.verdict();
+}
+
+const ScenarioRegistrar pendingBuiltinRegistrar { Scenario {
+    "plugin.pending_builtin_state_before_prepare", { "plugin", "state", "autosave" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) -> std::optional<ScenarioResult> { return runPendingBuiltinState (ctx); }
+} };
 
 const ScenarioRegistrar registrar { Scenario {
     "clap.state_roundtrip",
