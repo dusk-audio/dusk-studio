@@ -58,6 +58,7 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
 
     auto& dh = dst.hardwareInsert;
     auto& sh = src.hardwareInsert;
+    f.value (dh.savedSelection, sh.savedSelection);
     f.atomic (dh.enabled, sh.enabled);
     f.routing (dh.routing, sh.routing);
     f.atomic (dh.outputGainDb, sh.outputGainDb);

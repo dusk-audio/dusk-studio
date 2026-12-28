@@ -1,7 +1,9 @@
 #include "../Scenario.h"
 #include "../ScenarioContext.h"
 #include "../../AudioEngine.h"
+#include "../../../dsp/ChannelStrip.h"
 #include "../../../foundation/Fs.h"
+#include "../../../session/TrackInsertReferences.h"
 
 #if DUSKSTUDIO_HAS_MULTISAMPLE
 #include <algorithm>
@@ -31,15 +33,26 @@ std::optional<ScenarioResult> loadedSoundfontSounds (ScenarioContext& ctx, bool 
     if (engine.getChannelStrip (trackIndex).getNativeMultisampleSlot().getInstance() != nullptr)
         return ScenarioResult::skip ("requires an empty soundfont slot");
 
+    auto& strip = engine.getChannelStrip (trackIndex);
+    ctx.keep (strip.insertMode);
+    ctx.keep (track.frozen);
+    ctx.keep (track.hardwareInsert.enabled);
     ctx.keep (track.mode);
     ctx.keep (track.inputMonitor);
     ctx.keep (track.midiInputIndex);
     ctx.keep (track.midiChannel);
-    ctx.cleanup ([&engine, trackIndex]
+    ctx.cleanup ([&engine, &track, &strip, trackIndex, selection = track.hardwareInsert.savedSelection,
+                  bypass = strip.getPluginSlot().isBypassed(), path = trackSoundfontPath (track),
+                  state = track.nativeMultisampleStateBase64, locator = track.nativeMultisampleLocator]
     {
         engine.cancelNativeMultisampleLoad (trackIndex);
         engine.suspendProcessing();
-        engine.getChannelStrip (trackIndex).unloadNativeMultisample();
+        strip.unloadNativeMultisample();
+        strip.getPluginSlot().setBypassed (bypass);
+        track.hardwareInsert.savedSelection = selection;
+        setTrackSoundfontPath (track, path);
+        track.nativeMultisampleStateBase64 = state;
+        track.nativeMultisampleLocator = locator;
         engine.resumeProcessing();
     });
 
@@ -53,6 +66,12 @@ std::optional<ScenarioResult> loadedSoundfontSounds (ScenarioContext& ctx, bool 
     track.inputMonitor.store (true);
     track.midiInputIndex.store (keyboard);
     track.midiChannel.store (0);
+    if (restoring)
+    {
+        track.frozen.store (true);
+        track.hardwareInsert.enabled.store (true);
+        strip.insertMode.store (ChannelStrip::kInsertHardware);
+    }
 
     struct Load { bool done = false, succeeded = false; std::string error; };
     const auto load = std::make_shared<Load>();
@@ -67,11 +86,20 @@ std::optional<ScenarioResult> loadedSoundfontSounds (ScenarioContext& ctx, bool 
     {
         engine.serviceMultisampleLoads();
         return load->done && ! engine.hasPendingMultisampleLoads();
-    }, 10000, [&ctx, &engine, load, keyboard]
+    }, 10000, [&ctx, &engine, &strip, load, keyboard, restoring, trackIndex]
     {
         if (! ctx.expect (load->succeeded, "the soundfont did not load: " + load->error))
         { ctx.complete (ctx.verdict()); return; }
 
+        if (restoring)
+        {
+            ctx.expect (strip.insertMode.load() == ChannelStrip::kInsertHardware,
+                        "the soundfont restore took the frozen track out of hardware mode");
+            engine.unfreezeTrack (trackIndex);
+            ctx.expect (strip.insertMode.load() == ChannelStrip::kInsertPlugin
+                        && ! ctx.session().track (trackIndex).hardwareInsert.enabled.load(),
+                        "unfreezing MIDI did not return the slot to its instrument");
+        }
         dusk::MidiBuffer noteOn;
         const std::uint8_t down[] { 0x90, 60, 100 };
         noteOn.addEvent (down, 3, 0);

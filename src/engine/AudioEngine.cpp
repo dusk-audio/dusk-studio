@@ -1779,6 +1779,12 @@ void AudioEngine::unfreezeTrack (int trackIndex)
     // plugin in the user's intended bypass state.
     strips[(size_t) trackIndex]->getPluginSlot().setBypassed (
         track.frozenPluginBypass.load (std::memory_order_relaxed));
+    if (track.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Midi)
+    {
+        track.hardwareInsert.savedSelection = HardwareInsertParams::Selection::Automatic;
+        track.hardwareInsert.enabled.store (false, std::memory_order_relaxed);
+        strips[(size_t) trackIndex]->insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
+    }
     track.frozen.store (false, std::memory_order_release);
 
     // Rebuild readers without the frozen stream (closes the frozen WAV handle)
@@ -2405,7 +2411,8 @@ void AudioEngine::serviceMultisampleLoads()
             strip.getNativeMultisampleSlot().prepareReplacement();
             suspendProcessing();
             loaded = strip.commitNativeMultisample (result.primed);
-            if (loaded) strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
+            if (loaded && ! request.restoring)
+                strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
             resumeProcessing();
         }
         loads.pending[index] = false;
@@ -3606,6 +3613,25 @@ void AudioEngine::setLv2StateSessionDirectory ([[maybe_unused]] const std::files
 #endif
 }
 
+static void captureInsertSelections (AudioEngine& engine)
+{
+    for (int t = 0; t < Session::kNumTracks; ++t)
+    {
+        auto& hw = engine.getSession().track (t).hardwareInsert;
+        const int mode = engine.getStrip (t).insertMode.load (std::memory_order_acquire);
+        hw.savedSelection = hw.selectionForSave (mode == ChannelStrip::kInsertHardware,
+                                                 mode == ChannelStrip::kInsertEmpty);
+    }
+    for (int a = 0; a < Session::kNumAuxLanes; ++a)
+        for (int s = 0; s < AuxLaneParams::kMaxLanePlugins; ++s)
+        {
+            auto& hw = engine.getSession().auxLane (a).hardwareInserts[(size_t) s];
+            const int mode = engine.getAuxLaneStrip (a).insertMode[(size_t) s].load (std::memory_order_acquire);
+            hw.savedSelection = hw.selectionForSave (mode == AuxLaneStrip::kInsertHardware,
+                                                     mode == AuxLaneStrip::kInsertEmpty);
+        }
+}
+
 bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                                              PreparedPluginState* prepared,
                                              std::string* error,
@@ -3631,6 +3657,7 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     const auto lv2CaptureRoot = capturePluginState && lv2StagingRoot.empty() ? inPlaceRoot : lv2StagingRoot;
 #endif
+    captureInsertSelections (*this);
     // Built-ins and multisample snapshot controls without pausing DSP. Here as below,
     // a plug-in that is offline because it could not be restarted is still read: one
     // that refused its saved state is not loaded.
@@ -4796,11 +4823,26 @@ void AudioEngine::consumePluginStateAfterLoad()
         return true;
     };
 
+    // A plug-in can stay loaded behind hardware for the crossfade. Older
+    // sessions inferred the active side from the contents of the slot.
+    const auto selectedMode = [] (const HardwareInsertParams& hw, int inferred) -> int
+    {
+        switch (hw.savedSelection)
+        {
+            case HardwareInsertParams::Selection::Hardware: return ChannelStrip::kInsertHardware;
+            case HardwareInsertParams::Selection::Plugin:   return ChannelStrip::kInsertPlugin;
+            case HardwareInsertParams::Selection::Empty:    return ChannelStrip::kInsertEmpty;
+            case HardwareInsertParams::Selection::Automatic: break;
+        }
+        return inferred;
+    };
+
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         auto& track = session.track (t);
         auto& strip = *strips[(size_t) t];
         auto& slot  = strip.getPluginSlot();
+        const int trackMode = selectedMode (track.hardwareInsert, ChannelStrip::kInsertPlugin);
 
 #if DUSKSTUDIO_HAS_NATIVE_AU
         migrateLegacyAuSlot (track.pluginDescriptor,
@@ -4821,7 +4863,7 @@ void AudioEngine::consumePluginStateAfterLoad()
         if (! track.nativeClapPath.empty())
         {
             slot.unload();
-            strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
+            strip.insertMode.store (trackMode, std::memory_order_release);
 
             auto decoded = decodeBase64Blob (track.nativeClapStateBase64, "track CLAP");
             const auto clapFile = dusk::fs::resolveSessionPluginPath (track.nativeClapPath);
@@ -4879,7 +4921,7 @@ void AudioEngine::consumePluginStateAfterLoad()
         if (! track.nativeLv2Path.empty())
         {
             slot.unload();
-            strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
+            strip.insertMode.store (trackMode, std::memory_order_release);
 
             auto decoded = decodeBase64Blob (track.nativeLv2StateBase64, "track LV2");
             const auto lv2File = dusk::fs::resolveSessionPluginPath (track.nativeLv2Path);
@@ -4940,7 +4982,7 @@ void AudioEngine::consumePluginStateAfterLoad()
         if (! track.nativeVst3Path.empty())
         {
             slot.unload();
-            strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
+            strip.insertMode.store (trackMode, std::memory_order_release);
 
             auto decoded = decodeBase64Blob (track.nativeVst3StateBase64, "track VST3");
             const auto vst3File = dusk::fs::resolveSessionPluginPath (track.nativeVst3Path);
@@ -4997,7 +5039,7 @@ void AudioEngine::consumePluginStateAfterLoad()
         if (track.nativeAuIdentifier.isNotEmpty())
         {
             slot.unload();
-            strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
+            strip.insertMode.store (trackMode, std::memory_order_release);
             auto decoded = decodeBase64Blob (track.nativeAuStateBase64, "track Audio Unit");
             if (rejectUnreadableTrackState (
                     decoded, strip, [&] { strip.markNativeAuRestoreFailed(); },
@@ -5041,7 +5083,7 @@ void AudioEngine::consumePluginStateAfterLoad()
         if (track.nativeMultisamplePath.isNotEmpty() || track.nativeMultisampleLocator)
         {
             slot.unload();
-            strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
+            strip.insertMode.store (trackMode, std::memory_order_release);
 
             auto decoded = decodeBase64Blob (
                 track.nativeMultisampleStateBase64, "track multisample");
@@ -5072,7 +5114,7 @@ void AudioEngine::consumePluginStateAfterLoad()
         if (! track.builtinUnitId.empty())
         {
             slot.unload();
-            strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
+            strip.insertMode.store (trackMode, std::memory_order_release);
 
             auto decoded = decodeBase64Blob (track.builtinStateBase64, "track built-in");
             const auto unitId = track.builtinUnitId;
@@ -5155,18 +5197,12 @@ void AudioEngine::consumePluginStateAfterLoad()
             && track.pluginLegacyDescriptionXml.isEmpty())
         {
             slot.unload();   // session has no plugin here - clear any carried over from the prior one
-            // Reconstruct the insert mode from session state so a strip that ran
-            // a plugin in the previous session doesn't stay in kInsertPlugin and
-            // route around an enabled hardware insert (mirrors the aux path below).
-            strip.insertMode.store (
-                track.hardwareInsert.enabled.load (std::memory_order_relaxed)
-                    ? ChannelStrip::kInsertHardware : ChannelStrip::kInsertEmpty,
-                std::memory_order_release);
+            const bool enabled = track.hardwareInsert.enabled.load (std::memory_order_relaxed);
+            strip.insertMode.store (selectedMode (track.hardwareInsert,
+                enabled ? ChannelStrip::kInsertHardware : ChannelStrip::kInsertEmpty), std::memory_order_release);
             continue;
         }
-        // Plugin intended on this track - pin the mode to Plugin (offline if the
-        // restore below fails) so a prior session's kInsertHardware can't linger.
-        strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
+        strip.insertMode.store (trackMode, std::memory_order_release);
         juce::String error;
         if (! slot.restoreFromSavedState (track.pluginDescriptor,
                                           track.pluginLegacyDescriptionXml,
@@ -5193,6 +5229,8 @@ void AudioEngine::consumePluginStateAfterLoad()
         {
             auto& strip = auxLaneStrips[(size_t) a];
             auto& slot  = strip.getPluginSlot (s);
+            auto& hardware = lane.hardwareInserts[(size_t) s];
+            const int auxMode = selectedMode (hardware, AuxLaneStrip::kInsertPlugin);
 
 #if DUSKSTUDIO_HAS_NATIVE_AU
             migrateLegacyAuSlot (lane.pluginDescriptor[(size_t) s],
@@ -5213,7 +5251,7 @@ void AudioEngine::consumePluginStateAfterLoad()
             if (lane.nativeClapPath[(size_t) s].isNotEmpty())
             {
                 slot.unload();   // ensure no JUCE plugin lingers in this slot
-                strip.insertMode[(size_t) s].store (AuxLaneStrip::kInsertPlugin, std::memory_order_release);
+                strip.insertMode[(size_t) s].store (auxMode, std::memory_order_release);
 
                 auto decoded = decodeBase64Blob (
                     lane.nativeClapStateBase64[(size_t) s], "aux CLAP");
@@ -5270,7 +5308,7 @@ void AudioEngine::consumePluginStateAfterLoad()
             if (! lane.nativeLv2Path[(size_t) s].empty())
             {
                 slot.unload();
-                strip.insertMode[(size_t) s].store (AuxLaneStrip::kInsertPlugin, std::memory_order_release);
+                strip.insertMode[(size_t) s].store (auxMode, std::memory_order_release);
 
                 auto decoded = decodeBase64Blob (
                     lane.nativeLv2StateBase64[(size_t) s], "aux LV2");
@@ -5334,7 +5372,7 @@ void AudioEngine::consumePluginStateAfterLoad()
             if (lane.nativeVst3Path[(size_t) s].isNotEmpty())
             {
                 slot.unload();
-                strip.insertMode[(size_t) s].store (AuxLaneStrip::kInsertPlugin, std::memory_order_release);
+                strip.insertMode[(size_t) s].store (auxMode, std::memory_order_release);
 
                 auto decoded = decodeBase64Blob (
                     lane.nativeVst3StateBase64[(size_t) s], "aux VST3");
@@ -5395,7 +5433,7 @@ void AudioEngine::consumePluginStateAfterLoad()
             {
                 slot.unload();
                 strip.insertMode[(size_t) s].store (
-                    AuxLaneStrip::kInsertPlugin, std::memory_order_release);
+                    auxMode, std::memory_order_release);
                 auto decoded = decodeBase64Blob (
                     lane.nativeAuStateBase64[(size_t) s], "aux Audio Unit");
                 const auto identifier = lane.nativeAuIdentifier[(size_t) s];
@@ -5449,7 +5487,7 @@ void AudioEngine::consumePluginStateAfterLoad()
             {
                 slot.unload();
                 strip.insertMode[(size_t) s].store (
-                    AuxLaneStrip::kInsertPlugin, std::memory_order_release);
+                    auxMode, std::memory_order_release);
                 auto decoded = decodeBase64Blob (
                     lane.builtinStateBase64[(size_t) s], "aux built-in");
                 const auto unitId = lane.builtinUnitId[(size_t) s];
@@ -5528,20 +5566,12 @@ void AudioEngine::consumePluginStateAfterLoad()
                 // prior session and route around it (or through the hardware
                 // insert when this slot is in HW mode).
                 slot.unload();
-                const bool hw = lane.hardwareInserts[(size_t) s].enabled.load (std::memory_order_relaxed);
-                auxLaneStrips[(size_t) a].insertMode[(size_t) s].store (
-                    hw ? AuxLaneStrip::kInsertHardware : AuxLaneStrip::kInsertEmpty,
-                    std::memory_order_release);
+                const bool enabled = hardware.enabled.load (std::memory_order_relaxed);
+                strip.insertMode[(size_t) s].store (selectedMode (hardware,
+                    enabled ? AuxLaneStrip::kInsertHardware : AuxLaneStrip::kInsertEmpty), std::memory_order_release);
                 continue;
             }
-            // Plugin intended on this aux slot - pin the mode to Plugin BEFORE the
-            // restore (offline if it fails) so a prior session's mode can't linger.
-            // The crossfade gate defaults to kInsertEmpty after prepare() (routes
-            // AROUND the plugin); without this a reload leaves a restored plugin
-            // live but starved (meters dark, AUX output is the raw send sum).
-            // Mirrors the channel-strip path above.
-            auxLaneStrips[(size_t) a].insertMode[(size_t) s].store (
-                AuxLaneStrip::kInsertPlugin, std::memory_order_release);
+            strip.insertMode[(size_t) s].store (auxMode, std::memory_order_release);
             juce::String error;
             if (! slot.restoreFromSavedState (descriptor, legacyXml,
                                               lane.pluginStateBase64[(size_t) s], error))
@@ -5559,6 +5589,7 @@ void AudioEngine::consumePluginStateAfterLoad()
             legacyXml = slot.getLegacyDescriptionXmlForSave();
         }
     }
+    captureInsertSelections (*this);
     // Every restore above has returned; one the device prepare completes
     // later arrives as a receipt.
     pluginStateCapture = { pluginNormalizationEpoch, pluginStateReceipts.size(), livePluginStates(), {} };

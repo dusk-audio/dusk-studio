@@ -69,6 +69,22 @@ using juce::String;
 
 inline std::string toStd (const String& s) { return s.toStdString(); }
 
+void writeInsertSelection (JObj& hardware, HardwareInsertParams::Selection selection)
+{
+    if (selection == HardwareInsertParams::Selection::Hardware) hardware["selection"] = "hardware";
+    if (selection == HardwareInsertParams::Selection::Plugin) hardware["selection"] = "plugin";
+    if (selection == HardwareInsertParams::Selection::Empty) hardware["selection"] = "empty";
+}
+
+HardwareInsertParams::Selection readInsertSelection (const nlohmann::json& hardware)
+{
+    const auto choice = json::getString (hardware, "selection");
+    if (choice == "hardware") return HardwareInsertParams::Selection::Hardware;
+    if (choice == "plugin") return HardwareInsertParams::Selection::Plugin;
+    if (choice == "empty") return HardwareInsertParams::Selection::Empty;
+    return HardwareInsertParams::Selection::Automatic;
+}
+
 using Lv2ModelFields = std::array<std::string, 3>;
 
 Lv2ModelFields lv2ModelFields (const Track& track)
@@ -1377,6 +1393,7 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     {
         JObj hwi;
         hwi["enabled"] = t.hardwareInsert.enabled.load();
+        writeInsertSelection (hwi, t.hardwareInsert.savedSelection);
         const auto& routing = t.hardwareInsert.routing.current();
         hwi["output_ch_l"]     = routing.outputChL;
         hwi["output_ch_r"]     = routing.outputChR;
@@ -2116,6 +2133,13 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     // the flag - inheriting the prior session's enabled insert would
     // route audio out to hardware this session never asked for.
     t.hardwareInsert.enabled.store (json::getBool (json::child (v, "hardware_insert"), "enabled", false));
+    t.hardwareInsert.savedSelection = readInsertSelection (json::child (v, "hardware_insert"));
+    if (! t.frozen.load (std::memory_order_relaxed)
+        && t.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Midi)
+    {
+        t.hardwareInsert.savedSelection = HardwareInsertParams::Selection::Automatic;
+        t.hardwareInsert.enabled.store (false, std::memory_order_relaxed);
+    }
     if (json::has (v, "hardware_insert"))
     {
         const auto& hwi = json::child (v, "hardware_insert");
@@ -2525,6 +2549,7 @@ juce::String SessionSerializer::serialize (const Session& s)
             JObj hwi;
             const auto& hw = lane.hardwareInserts[(size_t) p];
             hwi["enabled"] = hw.enabled.load();
+            writeInsertSelection (hwi, hw.savedSelection);
             const auto& routing = hw.routing.current();
             hwi["output_ch_l"]     = routing.outputChL;
             hwi["output_ch_r"]     = routing.outputChR;
@@ -3101,6 +3126,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
                     // Same default-off rationale as the track hardware_insert.
                     lane.hardwareInserts[(size_t) p].enabled.store (
                         json::getBool (json::child (sv, "hardware_insert"), "enabled", false));
+                    lane.hardwareInserts[(size_t) p].savedSelection = readInsertSelection (json::child (sv, "hardware_insert"));
                     if (json::has (sv, "hardware_insert"))
                     {
                         const auto& hwi = json::child (sv, "hardware_insert");

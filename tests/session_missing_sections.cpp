@@ -452,6 +452,7 @@ TEST_CASE ("a non-object where the default holds a section resets that section",
         s.track (0).hardwareInsert.routing.publish (std::move (ghostRouting));
     }
     s.track (0).hardwareInsert.outputGainDb.store (-6.0f);
+    s.track (0).hardwareInsert.savedSelection = HardwareInsertParams::Selection::Hardware;
     s.track (0).hardwareInsert.inputGainDb .store ( 3.0f);
     s.track (0).hardwareInsert.dryWet      .store (0.25f);
 
@@ -470,6 +471,7 @@ TEST_CASE ("a non-object where the default holds a section resets that section",
     REQUIRE (routing.format         == defaults.format);
 
     REQUIRE_THAT (s.track (0).hardwareInsert.outputGainDb.load(), WithinAbs (0.0f, 1e-6f));
+    REQUIRE (s.track (0).hardwareInsert.savedSelection == HardwareInsertParams::Selection::Automatic);
     REQUIRE_THAT (s.track (0).hardwareInsert.inputGainDb .load(), WithinAbs (0.0f, 1e-6f));
     REQUIRE_THAT (s.track (0).hardwareInsert.dryWet      .load(), WithinAbs (1.0f, 1e-6f));
 }
@@ -521,6 +523,7 @@ TEST_CASE ("an aux lane's undescribed plugin slot drops the previous plugin",
         ghostRouting->inputChL  = 7;
         s.auxLane (0).hardwareInserts[0].routing.publish (std::move (ghostRouting));
         s.auxLane (0).hardwareInserts[0].enabled.store (true);
+        s.auxLane (0).hardwareInserts[0].savedSelection = HardwareInsertParams::Selection::Empty;
     }
 
     // The lane is described, but its plugin slot is not.
@@ -536,6 +539,7 @@ TEST_CASE ("an aux lane's undescribed plugin slot drops the previous plugin",
     REQUIRE (s.auxLane (0).nativeClapPath[0].isEmpty());
     REQUIRE (s.auxLane (0).nativeClapPluginId[0].isEmpty());
     REQUIRE_FALSE (s.auxLane (0).hardwareInserts[0].enabled.load());
+    REQUIRE (s.auxLane (0).hardwareInserts[0].savedSelection == HardwareInsertParams::Selection::Automatic);
 
     const auto routing = s.auxLane (0).hardwareInserts[0].routing.current();
     REQUIRE (routing.outputChL == -1);

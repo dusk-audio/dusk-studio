@@ -8,6 +8,7 @@
 #include "../../../session/SessionSerializer.h"
 #include "../../PluginPickerModel.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -142,6 +143,16 @@ std::optional<ScenarioResult> runDialogRealPicks (GuiHost& host, ScenarioContext
    #endif
 }
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
+void keepHardwareMode (ScenarioContext& ctx, HardwareInsertParams& insert, std::atomic<int>& mode)
+{
+    ctx.keep (mode);
+    ctx.keep (insert.enabled);
+    // The autosave before cleanup also copies the live mode into the session.
+    ctx.cleanup ([&insert, selection = insert.savedSelection] { insert.savedSelection = selection; });
+}
+#endif
+
 // A hardware insert's panel, worked with real pointer and keyboard input as a strip's
 // dialog and inline in an aux lane. On the strip, a mono track: a drag sets the output
 // volume, the Output box's list picks the first pair, Mono turns the patch into single
@@ -176,11 +187,10 @@ std::optional<ScenarioResult> runHardwareInsertRealPicks (GuiHost& host, Scenari
     if (track.frozen.load()) return ScenarioResult::skip ("requires an unfrozen first track");
     auto& insert = track.hardwareInsert;
     auto& laneInsert = ctx.session().auxLane (0).hardwareInserts[0];
-    ctx.keep (ctx.engine().getChannelStrip (0).insertMode);
-    ctx.keep (ctx.engine().getAuxLaneStrip (0).insertMode[0]);
+    keepHardwareMode (ctx, insert, ctx.engine().getChannelStrip (0).insertMode);
+    keepHardwareMode (ctx, laneInsert, ctx.engine().getAuxLaneStrip (0).insertMode[0]);
     for (auto* params : { &insert, &laneInsert })
     {
-        ctx.keep (params->enabled);
         ctx.keep (params->outputGainDb);
         ctx.keep (params->inputGainDb);
         ctx.keep (params->dryWet);
@@ -930,8 +940,7 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     ctx.keep (keys.strip.compEnabled);
     auto& auxRoute = session.auxLane (0).hardwareInserts[0];
     auto& auxMode = engine.getAuxLaneStrip (0).insertMode[0];
-    ctx.keep (auxRoute.enabled);
-    ctx.keep (auxMode);
+    keepHardwareMode (ctx, auxRoute, auxMode);
     auxMode.store (AuxLaneStrip::kInsertHardware);
     auxRoute.enabled.store (false);
     keys.strip.mute.store (false);
@@ -1117,8 +1126,7 @@ ScenarioResult runHardwareInsertCloseStopsFollowing (GuiHost& host, ScenarioCont
     if (strip == nullptr) return ScenarioResult::fail ("the first strip is unavailable");
     auto& engine = ctx.engine();
     auto& insert = ctx.session().track (0).hardwareInsert;
-    ctx.keep (engine.getChannelStrip (0).insertMode);
-    ctx.keep (insert.enabled);
+    keepHardwareMode (ctx, insert, engine.getChannelStrip (0).insertMode);
     keepStage (host, ctx);
     ctx.cleanup ([&host] { drainModals (host); });
     host.switchToStage (GuiHost::Stage::Recording);

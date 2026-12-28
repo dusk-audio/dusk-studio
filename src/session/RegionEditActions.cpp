@@ -938,6 +938,7 @@ struct CloneTrackAction::Impl
     // Held on the engine's strip, not the Track: a track can carry a plugin
     // and a hardware insert's settings at once, and the mode picks which runs.
     int   insertMode = ChannelStrip::kInsertPlugin;
+    HardwareInsertParams::Selection selection = HardwareInsertParams::Selection::Automatic;
     bool  hardwareInsertEnabled = false;
     HardwareInsertRouting hardwareInsertRouting;
     float hardwareInsertOutputGainDb = 0.0f;
@@ -1124,6 +1125,7 @@ bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Imp
     s.midiOutputIdentifier = t.midiOutputIdentifier;
 
     s.insertMode = engine.getStrip (idx).insertMode.load (std::memory_order_acquire);
+    s.selection = t.hardwareInsert.savedSelection;
     s.hardwareInsertEnabled      = t.hardwareInsert.enabled.load      (std::memory_order_relaxed);
     s.hardwareInsertRouting      = t.hardwareInsert.routing.current();
     s.hardwareInsertOutputGainDb = t.hardwareInsert.outputGainDb.load (std::memory_order_relaxed);
@@ -1354,6 +1356,7 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
     if (s.midiOutputIndex >= 0)
         engine.ensureMidiOutputOpen (s.midiOutputIndex);
 
+    t.hardwareInsert.savedSelection = s.selection;
     t.hardwareInsert.enabled.store      (s.hardwareInsertEnabled,      std::memory_order_relaxed);
     t.hardwareInsert.routing.publish (std::make_unique<HardwareInsertRouting> (s.hardwareInsertRouting));
     t.hardwareInsert.outputGainDb.store (s.hardwareInsertOutputGainDb, std::memory_order_relaxed);
