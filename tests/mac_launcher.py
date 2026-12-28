@@ -137,15 +137,28 @@ exit 2
         done, trouble = runner.run("lost-log", ["gui.test"])
         assert not done.missing() and "permission" in trouble
 
-        # SSH stops reading immediately after the request reached the Mac.
-        stub(root / "ssh", 'head -1 | /bin/bash -c "${@: -1}"\n')
-        for name in ("app", "active", "handler", "watched"):
-            (root / name).unlink(missing_ok=True)
+        # EOF can stop a child in the middle of writing its PID. Check the
+        # supervisor's whole group, including children that never ran a line.
+        stub(root / "ssh", r'''
+head -1 | setsid --wait /bin/bash -c 'echo "$$" >"$TRACE/group"; exec /bin/bash -c "$1"' supervisor "${@: -1}"
+''')
+        stub(binary, 'exec sleep 20\n')
+        stub(root / "osascript", r'''
+if [[ "$3" == -e ]]; then touch "$TRACE/active"; exit 0; fi
+echo '{"action":"watching"}'
+exec sleep 20
+''')
+        (root / "active").unlink(missing_ok=True)
         done, trouble = runner.run("lost-contact", ["gui.test"])
         assert trouble and not (root / "active").exists()
-        for name in ("app", "handler"):
-            if (root / name).exists():
-                assert not Path(f"/proc/{int((root / name).read_text())}").exists()
+        assert "The driver disconnected" in (root / "lost-contact/mac/app.err").read_text()
+        group = int((root / "group").read_text())
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise AssertionError(f"disconnected supervisor left processes in group {group}")
         assert not list(root.glob("dusk-mic.*"))
 
     # The installed app must use the same PID-bound helper as the build.
