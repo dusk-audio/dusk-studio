@@ -510,6 +510,7 @@ private:
     std::int64_t leadInFor (StemTarget::Kind kind) const;
 
     bool runStemsMode();
+    bool letMixerRest (double seconds);
     bool runRealtimeMode();
 };
 } // namespace duskstudio

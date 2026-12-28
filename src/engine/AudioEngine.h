@@ -720,17 +720,33 @@ public:
         // written.
         std::atomic<bool> writeFailed { false };
     };
-    void armRealtimeBounce (RtBounceSink* sinks, int count) noexcept
+    // A realtime bounce prints the mixer whatever stage is on screen, MASTERING too,
+    // where nothing else runs it. The mixer takes on new plug-in and compressor delays
+    // only in blocks that do not roll, so the bounce asks for it before it arms its
+    // sinks, and arms them once the mixer has rested for a while.
+    void beginRealtimeBounce() noexcept
     {
         rtBounceAborted.store (false, std::memory_order_relaxed);
+        rtBounceRestedSamples.store (0, std::memory_order_relaxed);
+        rtBounceHoldsMixer.store (true, std::memory_order_release);
+    }
+    // How long the mixer has run without rolling since beginRealtimeBounce().
+    std::int64_t realtimeBounceRestedSamples() const noexcept
+    {
+        return rtBounceRestedSamples.load (std::memory_order_acquire);
+    }
+    void endRealtimeBounce() noexcept { rtBounceHoldsMixer.store (false, std::memory_order_release); }
+
+    void armRealtimeBounce (RtBounceSink* sinks, int count) noexcept
+    {
         rtBounceRolled.store (false, std::memory_order_relaxed);
         rtBounceSinks.store (sinks, std::memory_order_relaxed);
         rtBounceSinkCount.store (count, std::memory_order_release);
     }
     // True when a re-prepare (device change, buffer-size renegotiation) killed
-    // an armed realtime bounce: the capture scratches are sized at arm time,
-    // so a grown block would overrun them - prepare disarms instead and the
-    // bounce worker fails the render.
+    // a realtime bounce: the capture scratches are sized as it begins, so a
+    // grown block would overrun them - prepare disarms instead and the bounce
+    // worker fails the render.
     bool wasRealtimeBounceAborted() const noexcept
     {
         return rtBounceAborted.load (std::memory_order_acquire);
@@ -1385,6 +1401,8 @@ private:
     // when nonzero.
     std::atomic<AudioEngine::RtBounceSink*> rtBounceSinks { nullptr };
     std::atomic<int> rtBounceSinkCount { 0 };
+    std::atomic<bool> rtBounceHoldsMixer { false };
+    std::atomic<std::int64_t> rtBounceRestedSamples { 0 };
     std::atomic<bool> rtBounceAborted { false };
     std::atomic<bool> rtBounceRolled { false };
 

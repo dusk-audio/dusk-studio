@@ -1,6 +1,7 @@
 #include "BounceEngine.h"
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -9,14 +10,15 @@
 #include <memory>
 #include <optional>
 #include <system_error>
+#include <thread>
 #include <vector>
 #include "AudioEngine.h"
 #include "LameMp3Writer.h"
 #include "MasteringPlayer.h"
 #include "../foundation/AtomicFile.h"
+#include "../foundation/FolderRoute.h"
 #include "../foundation/MessageThread.h"
 #include "../session/Session.h"
-#include "../foundation/FolderRoute.h"
 #include "../session/UnreferencedAudio.h"
 #include "audiofile/FileWriter.h"
 #include "audiofile/ThreadedFileWriter.h"
@@ -274,9 +276,9 @@ struct BounceEngine::StagedRender
                                                       target().parent_path(), ignored)))
                 return std::make_error_code (std::errc::file_exists);
             previous.reset();
+            destination = free;
             return {};
         }
-            destination = free;
         const auto error = replacementAccess (target());
         return error ? error : copyAccessPermissions (target(), dusk::fs::nativeIOPath (file));
     }
@@ -309,12 +311,12 @@ struct BounceEngine::StagedRender
         else          std::filesystem::remove (target(), ignored);
     }
 
+    // An NFS server keeps a file someone has open, and with it the folder.
     void dropPrevious()
     {
-    // An NFS server keeps a file someone has open, and with it the folder.
+        previous.reset();
         std::error_code ignored;
         std::filesystem::remove (setAside(), ignored);
-        previous.reset();
     }
 };
 
@@ -1307,6 +1309,31 @@ bool BounceEngine::runStemsMode()
     return succeeded;
 }
 
+// Lets the mixer run that long without rolling. False when it does not, with the reason
+// set, or when the bounce was cancelled.
+bool BounceEngine::letMixerRest (double seconds)
+{
+    const auto enough = (std::int64_t) (seconds * renderSampleRate);
+    const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+    while (! cancelRequested.load (std::memory_order_relaxed))
+    {
+        if (engine.wasRealtimeBounceAborted())
+        {
+            setError ("Audio device changed during the realtime bounce");
+            return false;
+        }
+        // One that rolls by now is refused where the bounce would start it.
+        if (engine.realtimeBounceRestedSamples() >= enough || ! engine.getTransport().isStopped()) return true;
+        if (std::chrono::steady_clock::now() > giveUp)
+        {
+            setError ("Realtime bounce stalled (no audio callbacks)");
+            return false;
+        }
+        std::this_thread::sleep_for (std::chrono::milliseconds (2));
+    }
+    return false;
+}
+
 bool BounceEngine::runRealtimeMode()
 {
     // Realtime capture: the engine stays attached and the session PLAYS.
@@ -1320,6 +1347,13 @@ bool BounceEngine::runRealtimeMode()
     else
         files.push_back ({ output, StemTarget::Kind::Mix, -1 });
     const int numFiles = (int) files.size();
+
+    engine.beginRealtimeBounce();
+    const struct MixerHold
+    {
+        AudioEngine& engine;
+        ~MixerHold() { engine.endRealtimeBounce(); }
+    } mixerHold { engine };
 
     // Capture scratches sized to the live block; the callback never hands the
     // strips more than the prepared block size (oversized host blocks are
@@ -1365,6 +1399,10 @@ bool BounceEngine::runRealtimeMode()
     const auto savedPlayhead = transport.getPlayhead();
     const bool savedLoop     = transport.isLoopEnabled();
 
+    // Longer than any fade of the mixer's compressor stages. The lead-ins below are
+    // the delays it has settled on.
+    if (succeeded) succeeded = letMixerRest (0.05);
+
     if (succeeded)
     {
         auto sinks = std::make_unique<AudioEngine::RtBounceSink[]> ((size_t) numFiles);
@@ -1401,6 +1439,9 @@ bool BounceEngine::runRealtimeMode()
                     transportWasBusy = true;
                     return;
                 }
+                // The MASTERING stage does not run its player while the mixer prints, so
+                // it would play on from where it was once this is over.
+                engine.getMasteringPlayer().stop();
                 transport.setLoopEnabled (false);
                 transport.setPlayhead (0);
                 engine.play (PlaybackEngine::Audition::Ignore);
@@ -1484,6 +1525,12 @@ bool BounceEngine::runRealtimeMode()
             }
 
             runOnMessageThread ([this] { engine.stop(); });
+            // The block behind a stop lets go of every note that still sounded, on gear
+            // outside too, and once this is over MASTERING runs the mixer no more.
+            const auto rested = engine.realtimeBounceRestedSamples();
+            for (int i = 0; i < 100 && engine.realtimeBounceRestedSamples() == rested
+                            && ! engine.wasRealtimeBounceAborted(); ++i)
+                std::this_thread::sleep_for (std::chrono::milliseconds (5));
         }
 
         engine.disarmRealtimeBounce();

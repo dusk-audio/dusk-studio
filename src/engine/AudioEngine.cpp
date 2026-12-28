@@ -5609,7 +5609,7 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
     // them from the audio thread (the mixL guard tracks the NEW size and
     // passes). The gate above guarantees no callback is mid-sink-loop; kill
     // the arming here and let the bounce worker fail the render cleanly.
-    if (rtBounceSinkCount.load (std::memory_order_relaxed) > 0)
+    if (rtBounceHoldsMixer.load (std::memory_order_relaxed))
     {
         rtBounceSinkCount.store (0, std::memory_order_relaxed);
         rtBounceAborted.store (true, std::memory_order_release);
@@ -7684,8 +7684,10 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     // Mastering stage runs an entirely different signal flow: stereo file ->
     // MasteringChain -> output. No track processing, no aux/master, no
     // recorder. We share `mixL/mixR` as scratch so we don't allocate on
-    // the audio thread.
-    if (stage.load (std::memory_order_acquire) == Stage::Mastering)
+    // the audio thread. A realtime bounce started here prints the mix, so the
+    // mixer runs until it is done.
+    if (stage.load (std::memory_order_acquire) == Stage::Mastering
+        && ! rtBounceHoldsMixer.load (std::memory_order_acquire))
     {
         // The mixer's blocks stop here, and what its compressor stages held
         // must not play when they start again.
@@ -9808,6 +9810,8 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             }
         }
     }
+    if (! (isPlaying || isRecording) && rtBounceHoldsMixer.load (std::memory_order_relaxed))
+        rtBounceRestedSamples.fetch_add (numSamples, std::memory_order_release);
 
     // Metronome - push session BPM + enable into the click generator each
     // block (cheap atomic loads), then mix the click into the post-master
