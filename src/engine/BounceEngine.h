@@ -184,7 +184,13 @@ public:
     // insert routed. Offline renders can't run the external loop (the device
     // callback is detached), so the insert returns dry or silence - the UI
     // warns before an offline bounce of such a session.
-    static bool anyHardwareInsertActive (const Session& session)
+    static bool anyHardwareInsertActive (const AudioEngine& engine);
+
+    // Without the live strip selections, count all enabled loops. Their
+    // settings survive a switch back to the plug-in in the same slot.
+    static bool anyHardwareInsertActive (const Session& session,
+                                         const std::function<bool (int)>& trackSelected = {},
+                                         const std::function<bool (int, int)>& auxSelected = {})
     {
         for (int t = 0; t < Session::kNumTracks; ++t)
         {
@@ -193,12 +199,14 @@ public:
                                   || ! tr.midiRegions.current().empty();
             const bool armed = tr.recordArmed.load (std::memory_order_relaxed);
             if ((hasContent || armed)
-                && tr.hardwareInsert.enabled.load (std::memory_order_relaxed))
+                && tr.hardwareInsert.enabled.load (std::memory_order_relaxed)
+                && (! trackSelected || trackSelected (t)))
                 return true;
         }
         for (int a = 0; a < Session::kNumAuxLanes; ++a)
-            for (const auto& hw : session.auxLane (a).hardwareInserts)
-                if (hw.enabled.load (std::memory_order_relaxed))
+            for (int slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
+                if (session.auxLane (a).hardwareInserts[(size_t) slot].enabled.load (std::memory_order_relaxed)
+                    && (! auxSelected || auxSelected (a, slot)))
                     return true;
         return false;
     }

@@ -3092,7 +3092,7 @@ bool MainComponent::askBeforeBounce (const BounceAnswers& answers, std::function
                                            again (next);
                                        }))
         return true;
-    if (answers.realtime || ! BounceEngine::anyHardwareInsertActive (session)) return false;
+    if (answers.realtime || ! BounceEngine::anyHardwareInsertActive (engine)) return false;
 
     const auto answer = [answers, again, asked = std::weak_ptr<char> (loadedSession)] (bool realtime)
     {

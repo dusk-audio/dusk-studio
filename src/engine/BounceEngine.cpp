@@ -320,6 +320,21 @@ struct BounceEngine::StagedRender
     }
 };
 
+bool BounceEngine::anyHardwareInsertActive (const AudioEngine& engine)
+{
+    return anyHardwareInsertActive (engine.getSession(),
+        [&engine] (int track)
+        {
+            return engine.getChannelStrip (track).insertMode.load (std::memory_order_acquire)
+                == ChannelStrip::kInsertHardware;
+        },
+        [&engine] (int lane, int slot)
+        {
+            return engine.getAuxLaneStrip (lane).insertMode[(size_t) slot].load (std::memory_order_acquire)
+                == AuxLaneStrip::kInsertHardware;
+        });
+}
+
 BounceEngine::BounceEngine (AudioEngine& e, Session& s, OfflineRenderQuality quality) noexcept
     : juce::Thread ("Dusk Studio bounce"), engine (e), session (s),
       renderOversamplingFactor (quality == OfflineRenderQuality::MatchPlayback ? 0 : 4)

@@ -928,13 +928,18 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     const auto held = std::make_shared<bool> (false);
     ctx.keep (keys.strip.mute);
     ctx.keep (keys.strip.compEnabled);
+    auto& auxRoute = session.auxLane (0).hardwareInserts[0];
+    auto& auxMode = engine.getAuxLaneStrip (0).insertMode[0];
+    ctx.keep (auxRoute.enabled);
+    ctx.keep (auxMode);
+    auxMode.store (AuxLaneStrip::kInsertHardware);
+    auxRoute.enabled.store (false);
     keys.strip.mute.store (false);
-    ctx.cleanup ([&host, &engine, &session, &keys, &pad, held, mode = pad.mode.load(), regions = pad.midiRegions.current()]
+    ctx.cleanup ([&host, &engine, &session, &pad, held, mode = pad.mode.load(), regions = pad.midiRegions.current()]
     {
         engine.cancelNativeMultisampleLoad (1);
         if (std::exchange (*held, false)) engine.setAssetRenderActive (false);
         session.setTrackKeySource (0, ChannelStripParams::kNoKeySource);
-        keys.hardwareInsert.enabled.store (false);
         pad.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (regions));
         if (auto* restored = host.strip (1)) restored->restoreTrackMode (mode);
     });
@@ -997,12 +1002,12 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     };
     // Nothing is known about a soundfont while another one loads, so the question about
     // hardware comes first, and the load ends under it.
-    const auto beginWhileLoading = [&ctx, &engine, &keys, steps, held, soundfont] (const std::function<void()>& start)
+    const auto beginWhileLoading = [&ctx, &engine, &auxRoute, steps, held, soundfont] (const std::function<void()>& start)
     {
-        steps->push_back ({ 300, [&ctx, &engine, &keys, held, soundfont, start]
+        steps->push_back ({ 300, [&ctx, &engine, &auxRoute, held, soundfont, start]
         {
             takeSoundfontOffline (engine, 0);
-            keys.hardwareInsert.enabled.store (true);
+            auxRoute.enabled.store (true);
             engine.setAssetRenderActive (true);
             *held = true;
             ctx.expect (engine.requestNativeMultisampleLoad (1, soundfont, {}, [&ctx] (bool ok, std::string error)
@@ -1052,10 +1057,10 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     answer ("Bounce stems with an answer about the hardware", offline (kKeys), "Cancel");
     leftAlone ("Bounce stems", stem);
 
-    steps->push_back ({ 0, [&host, &ctx, &keys]
+    steps->push_back ({ 0, [&host, &ctx, &keys, &auxRoute]
     {
         keys.strip.mute.store (true);
-        keys.hardwareInsert.enabled.store (false);
+        auxRoute.enabled.store (false);
         ctx.expect (host.pressPeerKey (commandChord ('b'), 'b'), "the window did not handle Cmd+B");
     } });
     steps->push_back ({ 700, [&host, &ctx]
@@ -1067,15 +1072,15 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     answer ("Bounce", { "Replace file?", "This file already exists and will be replaced:\n\nMix.wav\n\nContinue?" }, "Replace",
             [&keys] { keys.strip.mute.store (false); });
     answer ("Bounce with the track unmuted", offline (kKeys), "Render without them",
-            [&keys] { keys.hardwareInsert.enabled.store (true); });
+            [&auxRoute] { auxRoute.enabled.store (true); });
     answer ("Bounce with the insert switched on", hardware, "Offline");
     steps->push_back ({ 0, [&ctx, bounce]
     { ctx.expect (fileBytes (bounce) != kFinished, "Bounce with every question answered did not write Mix.wav"); },
        [&host] { return host.clickModalButton ("Close"); }, "Bounce with every question answered did not finish", {}, kFreezeBoundMs });
 
-    steps->push_back ({ 300, [&host, &keys, &engine, &ctx]
+    steps->push_back ({ 300, [&host, &auxRoute, &engine, &ctx]
     {
-        keys.hardwareInsert.enabled.store (false);
+        auxRoute.enabled.store (false);
         ctx.expect (takeSoundfontOffline (engine, 1), "Pad had no soundfont to take offline");
         host.pressStripPrint (0);
     } });

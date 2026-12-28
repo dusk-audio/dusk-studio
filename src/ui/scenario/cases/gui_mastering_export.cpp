@@ -1,4 +1,5 @@
 #include "../GuiScenarioSupport.h"
+#include "../../../engine/BounceEngine.h"
 #include "../../../engine/audiofile/FileWriter.h"
 #include "../../../engine/audiofile/FileReader.h"
 #include "../../../session/SessionSerializer.h"
@@ -982,7 +983,7 @@ std::optional<ScenarioResult> runRefusedMixdownKeepsMix (GuiHost& host, Scenario
     ctx.cleanup ([&host, &session, &engine, originalDir, restore]
     {
         engine.stop();
-        session.track (0).hardwareInsert.enabled.store (false);
+        session.auxLane (0).hardwareInserts[0].enabled.store (false);
         drainModals (host);
         reopenSavedSession (host, restore);
         applySessionDirectory (session, originalDir);
@@ -1006,9 +1007,35 @@ std::optional<ScenarioResult> runRefusedMixdownKeepsMix (GuiHost& host, Scenario
     session.uiStage.store ((int) AudioEngine::Stage::Mastering);
     if (! openLongSession (host, ctx, folder / "session.json"))
         return ScenarioResult::fail ("could not open the session to mix down");
-    // Flagged after the open, so the load does not route the strip through a
-    // hardware loop; the flag alone is what makes Mixdown offer a realtime pass.
-    session.track (0).hardwareInsert.enabled.store (true);
+    auto& track = session.track (1);
+    auto& strip = engine.getChannelStrip (1);
+    auto& lane = engine.getAuxLaneStrip (0);
+    auto& auxInsert = session.auxLane (0).hardwareInserts[0];
+    std::string error;
+    engine.suspendProcessing();
+    const bool loaded = strip.loadBuiltin ("dusk.builtin.utility", error)
+                     && lane.loadBuiltin (0, "dusk.builtin.utility", error);
+    engine.resumeProcessing();
+    if (! loaded) return ScenarioResult::fail ("could not load Utility: " + error);
+
+    track.recordArmed.store (true);
+    track.hardwareInsert.enabled.store (true);
+    strip.insertMode.store (ChannelStrip::kInsertHardware);
+    ctx.expect (BounceEngine::anyHardwareInsertActive (engine),
+                "an active track hardware insert did not warn");
+    strip.insertMode.store (ChannelStrip::kInsertPlugin);
+    ctx.expect (! BounceEngine::anyHardwareInsertActive (engine),
+                "switching the track back to Utility still warned about hardware");
+    track.hardwareInsert.enabled.store (false);
+    track.recordArmed.store (false);
+    auxInsert.enabled.store (true);
+    lane.insertMode[0].store (AuxLaneStrip::kInsertHardware);
+    ctx.expect (BounceEngine::anyHardwareInsertActive (engine),
+                "an active aux hardware insert did not warn");
+    lane.insertMode[0].store (AuxLaneStrip::kInsertPlugin);
+    ctx.expect (! BounceEngine::anyHardwareInsertActive (engine),
+                "switching the aux back to Utility still warned about hardware");
+    lane.insertMode[0].store (AuxLaneStrip::kInsertHardware);
 
     const auto held = [&player] { return player.getLoadedFile(); };
     const auto holdsMix = [held, mix]
