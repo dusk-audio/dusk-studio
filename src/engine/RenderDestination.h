@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 
 namespace duskstudio
@@ -14,14 +15,14 @@ struct RenderDestination
 {
     struct Existing
     {
+        class Identity;
+
         std::filesystem::path location;   // every link followed
         std::uintmax_t size = 0;
         std::filesystem::file_time_type modified {};
+        std::shared_ptr<const Identity> identity;   // empty where the drive has none to rely on
 
-        bool operator== (const Existing& other) const
-        {
-            return location == other.location && size == other.size && modified == other.modified;
-        }
+        bool operator== (const Existing& other) const;
         bool operator!= (const Existing& other) const { return ! (*this == other); }
     };
 

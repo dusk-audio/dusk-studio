@@ -16,6 +16,7 @@
 #include "../foundation/AtomicFile.h"
 #include "../foundation/MessageThread.h"
 #include "../session/Session.h"
+#include "../foundation/FolderRoute.h"
 #include "../session/UnreferencedAudio.h"
 #include "audiofile/FileWriter.h"
 #include "audiofile/ThreadedFileWriter.h"
@@ -262,10 +263,20 @@ struct BounceEngine::StagedRender
             const bool taken = std::filesystem::exists (dusk::fs::nativeIOPath (chosen), unknown)
                             || std::filesystem::exists (target(), targetUnknown);
             if (taken || unknown || targetUnknown) return std::make_error_code (std::errc::file_exists);
-            // Deleted while the render ran, so the name is free.
+            // Deleted while the render ran, so the name is free: its own again, for a
+            // link that went with the file. One that is a link now has to lead where
+            // the render was allowed to go.
+            const auto free = dusk::fs::routeOf (chosen).end;
+            std::error_code ignored;
+            if (std::filesystem::is_symlink (std::filesystem::symlink_status (dusk::fs::nativeIOPath (chosen), ignored))
+                && (free.filename() != destination.filename()
+                    || ! std::filesystem::equivalent (dusk::fs::nativeIOPath (free.parent_path()),
+                                                      target().parent_path(), ignored)))
+                return std::make_error_code (std::errc::file_exists);
             previous.reset();
             return {};
         }
+            destination = free;
         const auto error = replacementAccess (target());
         return error ? error : copyAccessPermissions (target(), dusk::fs::nativeIOPath (file));
     }
@@ -300,8 +311,10 @@ struct BounceEngine::StagedRender
 
     void dropPrevious()
     {
+    // An NFS server keeps a file someone has open, and with it the folder.
         std::error_code ignored;
         std::filesystem::remove (setAside(), ignored);
+        previous.reset();
     }
 };
 
@@ -594,8 +607,9 @@ std::string BounceEngine::publish (std::vector<StagedRender>& renders)
             for (auto published = i; published-- > 0;) renders[published].takeBack();
             return refuse (renders[i], error);
         }
-    if (inSet)
-        for (auto& render : renders) render.dropPrevious();
+    output.replaces.reset();
+    for (auto& stem : stemTargets) stem.replaces.reset();
+    for (auto& render : renders) render.dropPrevious();
     return {};
 }
 

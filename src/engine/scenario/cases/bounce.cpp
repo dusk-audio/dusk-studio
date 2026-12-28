@@ -176,6 +176,7 @@ struct Render
     bool realtime = false;             // clocked by the blocks the scenario pumps
     std::int64_t freezeSamples = 0;    // FreezeTrack: how much of track 1 to print
 };
+    std::optional<std::vector<BounceEngine::StemDestination>> stems {};   // Stems: chosen before now
 
 // One bounce in flight. The worker hands its device detach and reattach back to
 // the message thread, so a scenario waits on it rather than blocking.
@@ -214,7 +215,8 @@ std::shared_ptr<BounceRun> startRender (ScenarioContext& ctx, const RenderDestin
         : render.mode == BounceEngine::Mode::FreezeTrack
         ? run->bounce->startFreeze (0, out.file, render.freezeSamples, render.sampleRate)
         : run->bounce->start (out, render.sampleRate, 1024, render.tailSeconds,
-                              render.mode, render.format, 320, render.wavBitDepth, render.realtime);
+                              render.mode, render.format, 320, render.wavBitDepth, render.realtime,
+                              render.stems);
     if (! started)
     {
         ctx.complete (ScenarioResult::fail ("the bounce refused to start: "
@@ -1609,6 +1611,22 @@ bool writeBytes (const std::filesystem::path& path, const std::string& bytes)
 }
 
 // An existing file in a writable folder that this user cannot open for
+// Renames a file as long and as old as `file` over it, as a copy put back from a
+// backup or a second render of the same second is. Returns what is there now.
+std::optional<std::string> putAnotherInPlaceOf (const std::filesystem::path& file)
+{
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const auto written = fs::last_write_time (file, error);
+    if (error) return std::nullopt;
+    const std::string bytes (static_cast<std::size_t> (fs::file_size (file, error)), '#');
+    const auto other = fs::path (file).concat (".other");
+    if (error || ! writeBytes (other, bytes)) return std::nullopt;
+    fs::last_write_time (other, written, error);
+    if (! error) fs::rename (other, file, error);
+    return error ? std::nullopt : std::optional<std::string> (bytes);
+}
+
 // writing. False when the file modes are not enforced (root), so there is
 // nothing to refuse.
 bool makeRefusedTarget (ScenarioContext& ctx, const std::filesystem::path& path, const std::string& bytes)
@@ -1838,7 +1856,8 @@ private:
    #endif
 };
 
-enum class Ending { Finished, Cancelled, DiskFull, DiskFullAtTheEnd, StemTaken, TakenAtTheStart, Redirected, Deleted };
+enum class Ending { Finished, Cancelled, DiskFull, DiskFullAtTheEnd, StemTaken, TakenAtTheStart, Redirected,
+                    LinkDeleted, TargetDeleted, Deleted, LinkedAway, Swapped };
 
 struct OverwriteLeg
 {
@@ -1881,14 +1900,22 @@ std::vector<OverwriteLeg> overwriteLegs (std::int64_t length)
         legs.push_back ({ name + ", disk full at the end", render, Ending::DiskFullAtTheEnd });
         if (render.mode == Mode::MasterMix && render.format == Format::Wav && ! render.realtime)
             legs.push_back ({ name + ", link redirected during render", render, Ending::Redirected });
+        {
        #endif
+            legs.push_back ({ name + ", link and its file deleted meanwhile", render, Ending::LinkDeleted });
+            legs.push_back ({ name + ", the file a link leads to deleted meanwhile", render, Ending::TargetDeleted });
+            legs.push_back ({ name + ", the earlier file made a link to nothing", render, Ending::LinkedAway });
+        }
         if (render.mode == Mode::Stems)
             legs.push_back ({ name + ", a stem's name taken meanwhile", render, Ending::StemTaken });
         if (render.mode != Mode::FreezeTrack)
             legs.push_back ({ name + ", a name taken before the worker ran", render, Ending::TakenAtTheStart });
         if (! render.realtime && render.mode != Mode::FreezeTrack)
             legs.push_back ({ name + ", the earlier file deleted meanwhile", render, Ending::Deleted });
+        {
         legs.push_back ({ name + ", finished", render, Ending::Finished });
+            legs.push_back ({ name + ", another as long and as old put in its place", render, Ending::Swapped });
+        }
     }
     return legs;
 }
@@ -1897,8 +1924,10 @@ std::vector<OverwriteLeg> overwriteLegs (std::int64_t length)
 // stem set only when every stem can. Cancelled, out of disk space part way or as
 // the file is finished, or kept from placing one stem, it leaves every earlier
 // file byte for byte and nothing of its own. A file that was not there when it
-// was started, which nobody was asked about, stops it. One deleted while the render ran
-// frees its name. A freeze writes to a new name, so an unfinished one leaves no file.
+// was started, which nobody was asked about, stops it, and so do one as long and as
+// old as the file it was started over and a link in that one's place. One deleted
+// while the render ran frees its name. A freeze writes to a new name, so an
+// unfinished one leaves no file.
 std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ctx)
 {
     static constexpr int kLength = 24000;
@@ -1930,7 +1959,8 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
         std::filesystem::create_directories (folder, folderError);
         const auto out = folder / (mp3 ? "song.mp3" : "song.wav");
         std::vector<std::filesystem::path> outputs { out };
-        if (ending == Ending::Redirected)
+        const bool linked = ending == Ending::Redirected || ending == Ending::LinkDeleted || ending == Ending::TargetDeleted;
+        if (linked)
         {
             outputs.front() = folder / "original.wav";
             std::filesystem::create_symlink (outputs.front(), out, folderError);
@@ -1967,7 +1997,19 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
             if (ending == Ending::Cancelled) bounce.cancel();
             if (ending == Ending::DiskFull || (ending == Ending::DiskFullAtTheEnd && progress >= 1.0f)) disk->fill();
             if (ending == Ending::StemTaken && ! std::filesystem::exists (taken, ignored)) writeBytes (taken, earlier);
-            if (ending == Ending::Deleted && fileBytes (taken) == earlier) std::filesystem::remove (taken, ignored);
+            if ((ending == Ending::Deleted || ending == Ending::TargetDeleted) && fileBytes (taken) == earlier)
+                std::filesystem::remove (taken, ignored);
+            if (ending == Ending::LinkedAway && fileBytes (taken) == earlier)
+            {
+                std::filesystem::remove (taken, ignored);
+                std::filesystem::create_symlink (taken.parent_path() / "nowhere.wav", taken, ignored);
+            }
+            if (ending == Ending::Swapped && fileBytes (taken) == earlier) putAnotherInPlaceOf (taken);
+            if (ending == Ending::LinkDeleted && fileBytes (out) == earlier)
+            {
+                std::filesystem::remove (out, ignored);
+                std::filesystem::remove (taken, ignored);
+            }
             if (ending == Ending::Redirected && std::filesystem::equivalent (out, taken, ignored))
             {
                 const auto other = out.parent_path() / "other.wav";
@@ -1990,7 +2032,8 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
             disk->clear();
             ctx.note (label + ": " + (run->ok ? "finished" : run->error));
 
-            const bool finished = ending == Ending::Finished || ending == Ending::Deleted;
+            const bool finished = ending == Ending::Finished || ending == Ending::Deleted
+                               || ending == Ending::LinkDeleted || ending == Ending::TargetDeleted;
             ctx.expect (run->ok == finished, label + ": reported " + (run->ok ? "success" : "'" + run->error + "'"));
             if (ending == Ending::Cancelled)
                 ctx.expect (run->error == BounceEngine::kCancelledError && run->bounce->getRenderedSamples() > 0,
@@ -1998,25 +2041,29 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
             if (ending == Ending::DiskFull || ending == Ending::DiskFullAtTheEnd)
                 ctx.expect (wasFull && ! run->error.empty() && run->error != BounceEngine::kCancelledError,
                             label + ": did not report the full disk: '" + run->error + "'");
-            if (ending == Ending::StemTaken)
+            if (ending == Ending::StemTaken || ending == Ending::Swapped || ending == Ending::LinkedAway)
                 ctx.expect (run->error.rfind ("Could not replace " + taken.filename().u8string() + ": ", 0) == 0,
-                            label + ": did not name the stem: '" + run->error + "'");
+                            label + ": did not name the file it kept: '" + run->error + "'");
             if (ending == Ending::TakenAtTheStart)
                 ctx.expect (run->error.rfind ("Could not write " + taken.filename().u8string() + ": ", 0) == 0,
                             label + ": did not name the file: '" + run->error + "'");
 
             if (ending == Ending::Redirected)
                 ctx.expect (fileBytes (folder / "song.wav") == "other mix", label + ": the new target changed");
-            const int expectedFiles = ending == Ending::Redirected ? 3 : freeze && ! finished ? 0 : (int) outputs.size();
+            const int expectedFiles = ending == Ending::Redirected ? 3 : ending == Ending::TargetDeleted ? 2
+                                    : freeze && ! finished ? 0 : (int) outputs.size();
             ctx.expect (filesIn (folder) == expectedFiles,
                         label + ": left " + std::to_string (filesIn (folder)) + " files in the folder");
-            for (const auto& output : outputs)
+            for (const auto& written : outputs)
             {
                 const auto name = output.filename().u8string();
+                // The name that was asked for, with nothing left of where the link led.
+                const auto output = ending == Ending::LinkDeleted ? folder / "song.wav" : written;
                 const auto bytes = fileBytes (output);
                 if (! finished)
                 {
-                    ctx.expect (freeze ? ! bytes : bytes == earlier, label + ": did not leave " + name + " as it was");
+                    const auto kept = ending == Ending::Swapped && output == taken ? std::string (earlier.size(), '#') : earlier;
+                    ctx.expect (freeze || ending == Ending::LinkedAway ? ! bytes : bytes == kept, label + ": did not leave " + name + " as it was");
                     continue;
                 }
                 if (mp3)
@@ -2070,6 +2117,7 @@ std::optional<ScenarioResult> replacesOnlyTheFileItWasStartedOver (ScenarioConte
         std::string refusal;
         std::vector<std::pair<fs::path, std::string>> kept;
     };
+        std::optional<std::vector<BounceEngine::StemDestination>> stems {};   // as they were chosen
     auto legs = std::make_shared<std::vector<Leg>>();
     const auto folderFor = [&ctx, &error] (const char* name)
     {
@@ -2087,6 +2135,22 @@ std::optional<ScenarioResult> replacesOnlyTheFileItWasStartedOver (ScenarioConte
     writeBytes (changed, foreign);
 
     const auto appeared = folderFor ("appeared") / "bounce.wav";
+    for (const auto mode : { Mode::MasterMix, Mode::MasteringChain, Mode::Stems })
+    {
+        const auto swapped = folderFor (("swapped-" + std::to_string ((int) mode)).c_str()) / "song.wav";
+        const auto stems = mode == Mode::Stems ? BounceEngine::collectStemTargets (ctx.session(), swapped)
+                                               : std::vector<BounceEngine::StemDestination> {};
+        const auto file = stems.empty() ? swapped : stems.back().file;
+        writeBytes (file, earlier);
+        Leg leg { "another file as long and as old as the one chosen, mode " + std::to_string ((int) mode), mode, swapped,
+                  "Could not write " + file.filename().u8string() + ": the file there has changed since you chose it", {} };
+        if (mode == Mode::Stems) leg.stems = BounceEngine::collectStemTargets (ctx.session(), swapped);
+        const auto other = putAnotherInPlaceOf (file);
+        if (! ctx.expect (other && *other != earlier, leg.label + ": could not put it there")) return ctx.verdict();
+        leg.kept = { { file, *other } };
+        legs->push_back (std::move (leg));
+    }
+
     legs->push_back ({ "a file put there since the name was chosen", Mode::MasterMix, appeared,
                        "Could not write bounce.wav: " + std::make_error_code (std::errc::file_exists).message(),
                        { { appeared, foreign } } });
@@ -2153,6 +2217,7 @@ std::optional<ScenarioResult> replacesOnlyTheFileItWasStartedOver (ScenarioConte
         render.mode = leg.mode;
         render.tailSeconds = 0.1;
         const auto folder = leg.out.file.parent_path();
+        render.stems = leg.stems;
         const int before = filesIn (folder);
         renderThen (ctx, leg.out, render,
             [&ctx, legs, index, folder, before, advance = weakNext.lock()] (bool ok, const std::string& reason)

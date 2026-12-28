@@ -595,7 +595,8 @@ const ScenarioRegistrar quitDuringMixdown { Scenario {
 // holding the session's mix lets go of it while the render runs. A cancelled
 // one leaves the file byte for byte, and the player, the waveform and the page
 // have it back once it is closed. A Bounce... that replaces the mix lets go of
-// it the same way and loads the new render, with nothing holding the old one.
+// it the same way and loads the new render, with nothing holding the old one. One
+// that replaces another name of the mix's file leaves the mix, and loads that again.
 std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, ScenarioContext& ctx)
 {
     namespace fs = std::filesystem;
@@ -640,7 +641,8 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
     if (! same (held(), mix)) return ScenarioResult::fail ("the session did not open with its mix loaded");
 
     // One second of session, so the bounce finishes on its own.
-    const auto bounceOverMix = [&host, &ctx, &engine, &session, &player, same, held, mix]
+    const auto bounceOver = [&host, &ctx, &engine, &session, &player, same, held, mix]
+                            (const std::string& name, std::function<bool (std::int64_t)> isItsLength, std::function<void()> then)
     {
         MidiRegion region;
         region.lengthInSamples = static_cast<std::int64_t> (engine.getCurrentSampleRate());
@@ -650,36 +652,58 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
         auto bounce = std::make_shared<std::vector<Step>>();
         bounce->push_back ({ 200, [&host, &ctx]
         { ctx.expect (host.pressPeerKey (commandChord ('b'), 'b'), "the window did not handle Cmd+B"); } });
-        bounce->push_back ({ 700, [&host, &ctx]
+        bounce->push_back ({ 700, [&host, &ctx, name]
         {
             if (! ctx.expect (host.focusFileName(), "Cmd+B showed '" + host.modalText() + "', not the bounce browser"))
                 return;
-            typeReplacing (host, "mixdown");
+            typeReplacing (host, name);
             ctx.expect (host.clickModalButton ("Save"), "the bounce browser has no Save button");
         } });
         bounce->push_back ({ 500, [] {}, [&host] { return host.clickModalButton ("Replace"); },
-                             "a bounce over mixdown.wav did not ask to replace it", {}, kSettleBoundMs });
-        bounce->push_back ({ 100, [&ctx, &player]
-        { ctx.expect (! player.isLoaded(), "the bounce started with the mastering player still holding mixdown.wav"); } });
-        runSteps (ctx, bounce, [&host, &ctx, &player, same, held, mix]
+                             "a bounce over " + name + ".wav did not ask to replace it", {}, kSettleBoundMs });
+        bounce->push_back ({ 100, [&ctx, &player, name]
+        { ctx.expect (! player.isLoaded(), "the bounce over " + name + " started with the mastering player still holding the mix"); } });
+        runSteps (ctx, bounce, [&host, &ctx, &player, same, held, mix, name, isItsLength, then]
         {
-            ctx.waitUntil ([&host] { return host.clickModalButton ("Close"); }, 20000, [&host, &ctx, &player, same, held, mix]
+            ctx.waitUntil ([&host] { return host.clickModalButton ("Close"); }, 20000,
+                           [&host, &ctx, &player, same, held, mix, name, isItsLength, then]
             {
-                ctx.later (300, [&host, &ctx, &player, same, held, mix]
+                ctx.later (300, [&host, &ctx, &player, same, held, mix, name, isItsLength, then]
                 {
                     ctx.expect (player.isLoaded() && same (held(), mix),
-                                "the finished bounce left the mastering player holding '" + held().string() + "'");
-                    ctx.expect (player.getLengthSamples() > kMixFrames,
-                                "the mastering player holds the old mix, not the bounce");
+                                "the bounce over " + name + " left the mastering player holding '" + held().string() + "'");
+                    ctx.expect (isItsLength (player.getLengthSamples()),
+                                "after the bounce over " + name + " the mastering player holds a mix of "
+                                    + std::to_string (player.getLengthSamples()) + " samples");
                     ctx.expect (deletedHandlesInProcess (mix) == 0, "the mix the bounce replaced is still open");
                     const auto line = mix.filename().string() + "  (" + mix.parent_path().filename().string() + "/)";
                     ctx.expect (host.masteringSourceText() == line,
                                 "after the bounce the page reads '" + host.masteringSourceText() + "', not '" + line + "'");
                     ctx.expect (same (host.masteringWaveformFile(), mix),
                                 "after the bounce the waveform shows '" + host.masteringWaveformFile().string() + "'");
-                    ctx.complete (ctx.verdict());
+                    then();
                 });
-            }, "the bounce over mixdown.wav did not finish with a Close button");
+            }, "the bounce over " + name + ".wav did not finish with a Close button");
+        });
+    };
+    const auto bounceOverMix = [&ctx, bounceOver]
+    {
+        bounceOver ("mixdown", [] (std::int64_t length) { return length > kMixFrames; }, [&ctx] { ctx.complete (ctx.verdict()); });
+    };
+    const auto bounceOverItsOtherName = [&ctx, bounceOver, bounceOverMix, mix, mixBytes]
+    {
+        std::error_code error;
+        fs::create_hard_link (mix, mix.parent_path() / "linked.wav", error);
+        if (! ctx.expect (! error, "could not give the mix another name: " + error.message()))
+        {
+            ctx.complete (ctx.verdict());
+            return;
+        }
+        bounceOver ("linked", [] (std::int64_t length) { return length == kMixFrames; }, [&ctx, bounceOverMix, mix, mixBytes]
+        {
+            ctx.expect (fileBytes (mix) == mixBytes, "a bounce over another name of the mix changed the mix");
+            ctx.expect (fileBytes (mix.parent_path() / "linked.wav") != mixBytes, "the bounce over linked.wav did not replace it");
+            bounceOverMix();
         });
     };
 
@@ -696,15 +720,15 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
         ctx.expect (host.mixdownRunning(), "the mixdown stopped before it was cancelled");
         ctx.expect (host.clickModalButton ("Cancel"), "the mixdown did not offer Cancel");
     } });
-    runSteps (ctx, steps, [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverMix]
+    runSteps (ctx, steps, [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverItsOtherName]
     {
         ctx.waitUntil ([&host] { return ! host.mixdownRunning(); }, 5000,
-                       [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverMix]
+                       [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverItsOtherName]
         {
-            ctx.later (200, [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverMix]
+            ctx.later (200, [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverItsOtherName]
             {
                 ctx.expect (host.clickModalButton ("Close"), "the cancelled mixdown did not offer Close");
-                ctx.later (300, [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverMix]
+                ctx.later (300, [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverItsOtherName]
                 {
                     ctx.expect (host.modalStackEmpty(), "the cancelled mixdown left '" + host.modalText() + "' up");
                     ctx.expect (fileBytes (mix) == mixBytes, "the cancelled mixdown changed mixdown.wav");
@@ -718,7 +742,7 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
                                 "the page reads '" + host.masteringSourceText() + "', not '" + line + "'");
                     ctx.expect (same (host.masteringWaveformFile(), mix),
                                 "the waveform shows '" + host.masteringWaveformFile().string() + "'");
-                    bounceOverMix();
+                    bounceOverItsOtherName();
                 });
             });
         }, "the mixdown did not cancel");

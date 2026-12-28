@@ -193,6 +193,7 @@ private:
     class AuxView* ensureAuxView();
     void doMixdown (const BounceAnswers& answers = {});
     void releaseMasteringMixFor (const std::filesystem::path& target);
+    bool masteringMixReleased = false;   // by the render that is running
     void reloadMasteringMixAfterRender (const std::filesystem::path& target);
 
     // Every Save, Save As and prompt Save runs through here. onComplete hears

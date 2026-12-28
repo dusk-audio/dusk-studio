@@ -488,7 +488,7 @@ private:
 
     // Puts finished renders in place of their targets, all of them or none.
     // Returns what went wrong, empty when they are all in place.
-    static std::string publish (std::vector<StagedRender>& renders);
+    std::string publish (std::vector<StagedRender>& renders);
 
     // Ends a render whose files are closed: publishes them when it succeeded
     // and nobody cancelled, and removes the temporary files either way. Reads

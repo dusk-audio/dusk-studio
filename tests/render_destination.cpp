@@ -43,6 +43,48 @@ TEST_CASE ("A render destination knows the file it was chosen over", "[bounce]")
         CHECK (RenderDestination::existingAt (file) != chosen.replaces);
     }
 
+    SECTION ("nor is another as long and as old")
+    {
+        const auto other = folder.path() / "other.wav";
+        write (other, "another");
+        std::filesystem::last_write_time (other, chosen.replaces->modified);
+
+        SECTION ("moved over it") {}
+        SECTION ("moved to its name once it was deleted") { std::filesystem::remove (file); }
+        std::filesystem::rename (other, file);
+
+        const auto now = RenderDestination::existingAt (file);
+        REQUIRE (now);
+        CHECK (now->size == chosen.replaces->size);
+        CHECK (now->modified == chosen.replaces->modified);
+        CHECK (now != chosen.replaces);
+    }
+
+    SECTION ("nor is one made there once it was deleted, which can be given its number")
+    {
+        for (int attempt = 0; attempt < 20; ++attempt)
+        {
+            std::filesystem::remove (file);
+            write (file, "another");
+            std::filesystem::last_write_time (file, chosen.replaces->modified);
+            const auto now = RenderDestination::existingAt (file);
+            REQUIRE (now);
+            CHECK (now->modified == chosen.replaces->modified);
+            CHECK (now != chosen.replaces);
+        }
+    }
+
+    SECTION ("it still is while other files come and go")
+    {
+        for (const char* name : { "a.wav", "b.wav", "c.wav" })
+        {
+            write (folder.path() / name, "another");
+            CHECK (RenderDestination::existingAt (file) == chosen.replaces);
+            std::filesystem::remove (folder.path() / name);
+        }
+        CHECK (RenderDestination (file).replaces == chosen.replaces);
+    }
+
     SECTION ("nor is a file as long and as old that a link there leads to")
     {
         const auto mix = folder.path() / "mixdown.wav";

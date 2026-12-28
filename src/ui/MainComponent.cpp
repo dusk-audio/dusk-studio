@@ -87,6 +87,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <optional>
+#include <utility>
 
 namespace duskstudio
 {
@@ -3119,17 +3120,21 @@ void MainComponent::releaseMasteringMixFor (const std::filesystem::path& target)
     auto& player = engine.getMasteringPlayer();
     if (! savecheck::isSameLocation (player.getLoadedFile(), target)) return;
     player.unloadFile();
+    masteringMixReleased = true;
     if (masteringView != nullptr) masteringView->followSource();
 }
 
 // Loads the session's mix again after a render over it: the new file when it
-// finished, the one it left in place when it was cancelled or failed.
+// finished, the one it left in place when it was cancelled or failed. A render over
+// a hard link to the mix leaves the two different files, and the mix as it was.
 void MainComponent::reloadMasteringMixAfterRender (const std::filesystem::path& target)
 {
-    const auto& source = session.mastering().sourceFile;
-    if (! savecheck::isSameLocation (target, toPath (source)) || engine.getMasteringPlayer().getLoadedFile() == toPath (source))
+    const auto source = toPath (session.mastering().sourceFile);
+    const bool released = std::exchange (masteringMixReleased, false);
+    if ((! released && ! savecheck::isSameLocation (target, source))
+        || engine.getMasteringPlayer().getLoadedFile() == source)
         return;
-    MasteringView::loadSessionSource (engine, toPath (session.mastering().sourceFile));
+    MasteringView::loadSessionSource (engine, source);
     if (masteringView != nullptr) masteringView->followSource();
 }
 
