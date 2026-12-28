@@ -723,12 +723,15 @@ public:
     // A realtime bounce prints the mixer whatever stage is on screen, MASTERING too,
     // where nothing else runs it. The mixer takes on new plug-in and compressor delays
     // only in blocks that do not roll, so the bounce asks for it before it arms its
-    // sinks, and arms them once the mixer has rested for a while.
-    void beginRealtimeBounce() noexcept
+    // sinks, and arms them once the mixer has rested for a while. Returns the block
+    // size its captures have to hold: from here on a re-prepare aborts the bounce.
+    int beginRealtimeBounce()
     {
+        const std::lock_guard<std::mutex> lock (rtBounceArming);
         rtBounceAborted.store (false, std::memory_order_relaxed);
         rtBounceRestedSamples.store (0, std::memory_order_relaxed);
         rtBounceHoldsMixer.store (true, std::memory_order_release);
+        return getCurrentBlockSize();
     }
     // How long the mixer has run without rolling since beginRealtimeBounce().
     std::int64_t realtimeBounceRestedSamples() const noexcept
@@ -737,11 +740,19 @@ public:
     }
     void endRealtimeBounce() noexcept { rtBounceHoldsMixer.store (false, std::memory_order_release); }
 
-    void armRealtimeBounce (RtBounceSink* sinks, int count) noexcept
+    // setTaps points the strips, buses and lanes at the captures the sinks read. False,
+    // with nothing armed, when a re-prepare aborted the bounce: a block may be longer
+    // than the captures by now.
+    template <typename SetTaps>
+    [[nodiscard]] bool armRealtimeBounce (RtBounceSink* sinks, int count, SetTaps&& setTaps)
     {
+        const std::lock_guard<std::mutex> lock (rtBounceArming);
+        if (wasRealtimeBounceAborted()) return false;
+        setTaps();
         rtBounceRolled.store (false, std::memory_order_relaxed);
         rtBounceSinks.store (sinks, std::memory_order_relaxed);
         rtBounceSinkCount.store (count, std::memory_order_release);
+        return true;
     }
     // True when a re-prepare (device change, buffer-size renegotiation) killed
     // a realtime bounce: the capture scratches are sized as it begins, so a
@@ -1401,6 +1412,9 @@ private:
     // when nonzero.
     std::atomic<AudioEngine::RtBounceSink*> rtBounceSinks { nullptr };
     std::atomic<int> rtBounceSinkCount { 0 };
+    // Makes a re-prepare one step beside the bounce thread's begin and arm. The audio
+    // thread never takes it.
+    std::mutex rtBounceArming;
     std::atomic<bool> rtBounceHoldsMixer { false };
     std::atomic<std::int64_t> rtBounceRestedSamples { 0 };
     std::atomic<bool> rtBounceAborted { false };

@@ -86,6 +86,7 @@ public:
     // tell a user cancel from a real failure without a string literal that
     // silently drifts out of sync with run().
     static constexpr const char* kCancelledError = "Cancelled";
+    static constexpr const char* kDeviceChangedError = "Audio device changed during the realtime bounce";
 
     // <dir>/<base>_<NN>_<safe>.wav. Empty / default ("5") track names
     // fall back to "track" so the user doesn't open 24 files called

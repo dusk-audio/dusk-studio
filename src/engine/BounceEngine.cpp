@@ -1319,7 +1319,7 @@ bool BounceEngine::letMixerRest (double seconds)
     {
         if (engine.wasRealtimeBounceAborted())
         {
-            setError ("Audio device changed during the realtime bounce");
+            setError (kDeviceChangedError);
             return false;
         }
         // One that rolls by now is refused where the bounce would start it.
@@ -1348,7 +1348,7 @@ bool BounceEngine::runRealtimeMode()
         files.push_back ({ output, StemTarget::Kind::Mix, -1 });
     const int numFiles = (int) files.size();
 
-    engine.beginRealtimeBounce();
+    const int liveBlock = engine.beginRealtimeBounce();
     const struct MixerHold
     {
         AudioEngine& engine;
@@ -1358,7 +1358,7 @@ bool BounceEngine::runRealtimeMode()
     // Capture scratches sized to the live block; the callback never hands the
     // strips more than the prepared block size (oversized host blocks are
     // guarded upstream).
-    const int scratchLen = std::max (engine.getCurrentBlockSize(), 4096);
+    const int scratchLen = std::max (liveBlock, 4096);
     std::vector<std::vector<float>> capL, capR;
     if (renderMode == Mode::Stems)
     {
@@ -1420,19 +1420,27 @@ bool BounceEngine::runRealtimeMode()
                 sink.srcR = r;
                 sink.wipeL = l;
                 sink.wipeR = r;
-                armStemTap (files[(size_t) i], l, r);
             }
             // Mix sinks keep srcL null - the callback feeds them the mix bus.
         }
 
-        engine.armRealtimeBounce (sinks.get(), numFiles);
+        const bool armed = engine.armRealtimeBounce (sinks.get(), numFiles, [&]
+        {
+            for (int i = 0; i < numFiles; ++i)
+                armStemTap (files[(size_t) i], sinks[(size_t) i].wipeL, sinks[(size_t) i].wipeR);
+        });
 
         // Re-check the transport INSIDE the marshaled start: start()'s
         // stopped-gate ran when the dialog opened, but MCU / MIDI-binding
         // transport commands can start playback in the gap - yanking a live
         // take to sample 0 here would corrupt it.
         bool transportWasBusy = false;
-        if (! runOnMessageThread ([this, &transport, &transportWasBusy]
+        if (! armed)
+        {
+            setError (kDeviceChangedError);
+            succeeded = false;
+        }
+        else if (! runOnMessageThread ([this, &transport, &transportWasBusy]
             {
                 if (! transport.isStopped())
                 {
@@ -1494,8 +1502,7 @@ bool BounceEngine::runRealtimeMode()
                 {
                     // A re-prepare (device change, buffer renegotiation)
                     // invalidated the armed scratches; the engine disarmed.
-                    const std::lock_guard<std::mutex> lock (lastErrorLock);
-                    lastError = "Audio device changed during the realtime bounce";
+                    setError (kDeviceChangedError);
                     succeeded = false;
                     break;
                 }

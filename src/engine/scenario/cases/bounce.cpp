@@ -4668,6 +4668,90 @@ std::optional<ScenarioResult> realtimeRenderFromMastering (ScenarioContext& ctx)
     return std::nullopt;
 }
 
+// The captures of a realtime bounce are as long as the device's blocks when it begins.
+// A device prepared anew with longer ones ends the bounce, also between the mixer's
+// rest and the arming of the captures, which no block may then write.
+std::optional<ScenarioResult> realtimeStopsWhenTheDeviceChanges (ScenarioContext& ctx)
+{
+    static constexpr int kLength = 24000;
+    static constexpr int kLongBlock = 8192;
+    auto& engine = ctx.engine();
+    ctx.cleanup ([&engine]
+    {
+        engine.disarmRealtimeBounce();
+        engine.endRealtimeBounce();
+        engine.getStrip (0).setStemCapture (nullptr, nullptr);
+        engine.prepareForSelfTest (kRate, ScenarioContext::kBlockSize);
+    });
+
+    AudioEngine::RtBounceSink sink;
+    std::vector<float> left ((size_t) ScenarioContext::kBlockSize), right (left.size());
+    int tapped = 0;
+    const auto arm = [&]
+    {
+        return engine.armRealtimeBounce (&sink, 1, [&]
+        {
+            ++tapped;
+            engine.getStrip (0).setStemCapture (left.data(), right.data());
+        });
+    };
+    ctx.expect (engine.beginRealtimeBounce() == ScenarioContext::kBlockSize, "the captures were asked for another block size");
+    ctx.expect (arm() && tapped == 1, "a bounce on an unchanged device was not armed");
+    engine.prepareForSelfTest (kRate, kLongBlock);
+    ctx.expect (engine.wasRealtimeBounceAborted(), "the armed bounce outlived the device change");
+    ctx.expect (! arm() && tapped == 1, "the aborted bounce was armed again");
+    ctx.expect (engine.beginRealtimeBounce() == kLongBlock, "the next bounce was not told of the longer blocks");
+    ctx.expect (arm() && tapped == 2, "the next bounce was not armed");
+    engine.prepareForSelfTest (kRate, ScenarioContext::kBlockSize);
+    engine.disarmRealtimeBounce();
+    engine.endRealtimeBounce();
+
+    const auto take = ctx.tempDir() / "take.wav";
+    if (! writeMono (take, sine (440.0f, 0.25f, kLength))) return ScenarioResult::fail ("could not write the take");
+    placeRegion (ctx, 0, take, 0, kLength);
+    placeRegion (ctx, 1, take, 0, kLength);
+
+    auto next = std::make_shared<std::function<void (bool)>>();
+    std::weak_ptr<std::function<void (bool)>> weakNext = next;
+    ctx.cleanup ([next] {});
+    *next = [&ctx, &engine, weakNext] (bool rolling)
+    {
+        const std::string label = rolling ? "changed while it printed" : "changed before it printed";
+        const auto out = ctx.sessionDir() / (rolling ? "rolling" : "resting") / "song.wav";
+        std::error_code ec;
+        std::filesystem::create_directories (out.parent_path(), ec);
+        Render render;
+        render.mode = BounceEngine::Mode::Stems;
+        render.realtime = true;
+        render.tailSeconds = 0.1;
+        auto run = startRender (ctx, out, render);
+        if (run == nullptr) return;
+        auto changed = std::make_shared<bool> (false);
+        ctx.waitUntil ([&ctx, &engine, run, rolling, changed]
+        {
+            if (! *changed && (rolling ? engine.hasRealtimeBounceRolled() : engine.realtimeBounceRestedSamples() > 0))
+            {
+                engine.prepareForSelfTest (kRate, kLongBlock);
+                *changed = true;
+            }
+            ctx.pump (1);
+            return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering();
+        }, kRenderTimeoutMs, [&ctx, &engine, run, rolling, changed, label, out, self = weakNext.lock()]
+        {
+            ctx.expect (*changed, label + ": the device never changed");
+            ctx.expect (! run->ok && run->error == BounceEngine::kDeviceChangedError, label + ": ended with '" + run->error + "'");
+            std::error_code listing;
+            ctx.expect (std::filesystem::is_empty (out.parent_path(), listing) && ! listing, label + ": left a file behind");
+            ctx.expect (engine.getTransport().isStopped(), label + ": left the transport running");
+            engine.prepareForSelfTest (kRate, ScenarioContext::kBlockSize);
+            if (rolling) ctx.complete (ctx.verdict());
+            else if (self) (*self) (true);
+        }, label + ": the realtime render never finished");
+    };
+    (*next) (false);
+    return std::nullopt;
+}
+
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
 // The mixer does not run on MASTERING, so what changes there, a compressor put in or
 // an audio device prepared anew, has it settle its delays before the bounce prints.
@@ -5518,6 +5602,9 @@ const ScenarioRegistrar overwriteRegistrar { Scenario {
 const ScenarioRegistrar realtimeFromMasteringRegistrar { Scenario {
     "bounce.realtime_from_mastering_prints_the_mix", { "bounce", "stems", "mastering" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return realtimeRenderFromMastering (ctx); }, 180000 } };
+const ScenarioRegistrar realtimeDeviceChangeRegistrar { Scenario {
+    "bounce.realtime_stops_when_the_device_changes", { "bounce", "stems", "pipeline" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return realtimeStopsWhenTheDeviceChanges (ctx); }, 120000 } };
 const ScenarioRegistrar exportRegistrar { Scenario {
     "bounce.export_master_post_limiter", { "bounce", "mastering" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return exportMasterPostLimiter (ctx); }, 120000 } };

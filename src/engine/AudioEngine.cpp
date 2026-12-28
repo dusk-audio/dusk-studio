@@ -5578,17 +5578,19 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
     // them from the audio thread (the mixL guard tracks the NEW size and
     // passes). The gate above guarantees no callback is mid-sink-loop; kill
     // the arming here and let the bounce worker fail the render cleanly.
-    if (rtBounceHoldsMixer.load (std::memory_order_relaxed))
     {
-        rtBounceSinkCount.store (0, std::memory_order_relaxed);
-        rtBounceAborted.store (true, std::memory_order_release);
-        for (auto& s : stripStorage) s.setStemCapture (nullptr, nullptr);
-        for (int a = 0; a < Session::kNumBuses; ++a)    setBusStemCapture (a, nullptr, nullptr);
-        for (int a = 0; a < Session::kNumAuxLanes; ++a) setAuxStemCapture (a, nullptr, nullptr);
+        const std::lock_guard<std::mutex> lock (rtBounceArming);
+        if (rtBounceHoldsMixer.load (std::memory_order_relaxed))
+        {
+            rtBounceSinkCount.store (0, std::memory_order_relaxed);
+            rtBounceAborted.store (true, std::memory_order_release);
+            for (auto& s : stripStorage) s.setStemCapture (nullptr, nullptr);
+            for (int a = 0; a < Session::kNumBuses; ++a)    setBusStemCapture (a, nullptr, nullptr);
+            for (int a = 0; a < Session::kNumAuxLanes; ++a) setAuxStemCapture (a, nullptr, nullptr);
+        }
+        currentSampleRate.store (sr, std::memory_order_relaxed);
+        currentBlockSize.store  (bs, std::memory_order_relaxed);
     }
-
-    currentSampleRate.store (sr, std::memory_order_relaxed);
-    currentBlockSize.store  (bs, std::memory_order_relaxed);
     seedStoppedHostedTransport();
 
     // Cache the tick->seconds reciprocal once - the xrun watchdog hits this
