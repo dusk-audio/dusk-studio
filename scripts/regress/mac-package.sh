@@ -5,15 +5,11 @@
 # scripts/regress.sh mac --dmg <path> | --release-run <id>, or with
 # --window-activation-only for those cases alone against whatever is installed.
 #
-# The engine suite runs over ssh. The GUI suite cannot (a GUI launched over
-# plain ssh aborts in the main window constructor), so it goes through `open`,
-# which starts the app in the logged-in desktop session. That session raises
-# the macOS privacy prompts, and nothing over ssh can see or answer them, so a
-# watcher reads tccd's log over ssh and answers the microphone prompt Allow
-# through Screen Sharing, once a screenshot shows that button at the point.
-# Folder prompts are never clicked: the suites run in a private HOME and should
-# raise none, so one fails the leg. The fixtures come from a worktree of the
-# node's checkout at the commit the package was built from, so the checkout
+# The microphone probe and GUI suite use the same supervised app launchers
+# as the source build. A separate watcher only records the system's privacy
+# decisions. The suites run in a private HOME and any folder prompt fails the
+# leg. The fixtures come from a worktree of the node's checkout at the
+# commit the package was built from, so the checkout
 # itself is never touched. /bin/bash on the node is 3.2: the remote scripts
 # avoid mapfile, associative arrays and GNU options.
 
@@ -22,6 +18,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=scripts/regress/common.sh
 source "${REPO_ROOT}/scripts/regress/common.sh"
+source "${REPO_ROOT}/scripts/regress/real-input-host.sh"
 REGRESS_PLATFORM=mac
 
 MAC_HOST="${DUSK_REGRESS_MAC_HOST:-marc@macbook-air.local}"
@@ -31,13 +28,8 @@ JOBS="${DUSK_JOBS:-5}"
 REPO_SLUG="dusk-audio/dusk-studio"
 ENGINE_TIMEOUT=900
 GUI_TIMEOUT=1800
-MIC_TIMEOUT=90
 FREE_GB="${DUSK_REGRESS_MAC_FREE_PACKAGE_GB:-$(regress_floor_warm "$REGRESS_MAC_PACKAGE_GB")}"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30)
-
-# Screen coordinates of the microphone prompt's Allow button on the node's
-# 1920x1080 desktop.
-MIC_ALLOW="${DUSK_REGRESS_MAC_MIC_ALLOW:-1019,408}"
 
 DMG=""
 RELEASE_RUN=""
@@ -80,7 +72,7 @@ if [[ -n "$DMG" ]]; then
 fi
 [[ "$FREE_GB" =~ ^[0-9]+$ ]] || regress_die "DUSK_REGRESS_MAC_FREE_PACKAGE_GB is a whole number of GB"
 regress_require ssh scp git timeout flock
-regress_host_lock mac shared || regress_die "could not take the mac host lock"
+regress_host_lock mac exclusive || regress_die "could not take the mac host lock"
 if [[ -n "$RELEASE_RUN" ]]; then
     regress_require gh
     regress_require_release_run "$REPO_SLUG" "$RELEASE_RUN"
@@ -99,7 +91,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 RUN_DIR="${TMPDIR:-/tmp}/dusk-regress-mac-${STAMP}"
 ((WA_ONLY)) && RUN_DIR="${TMPDIR:-/tmp}/dusk-wa-mac-${STAMP}"
 REMOTE_RUN="dusk-regress-pkg/${STAMP}"
-mkdir -p "$RUN_DIR"
+mkdir -m 700 "$RUN_DIR"
 
 MAC_HOME=""
 SOURCE_SHA=""
@@ -246,9 +238,6 @@ trap 'exit 143' TERM
 leg_preflight() {
     local out rc=0
     out="$(mac_run 120 FREE_GB="$FREE_GB" <<'REMOTE'
-if curl -s -m 5 localhost:11434/api/generate -d '{"model":"qwen-review","keep_alive":0}' >/dev/null 2>&1; then
-    echo "ollama: unload requested"
-fi
 echo "macOS $(sw_vers -productVersion), $(uname -m)"
 running="$(pgrep -f "$BIN" || true)"
 if [[ -n "$running" ]]; then
@@ -369,7 +358,9 @@ set -e
 repo="$HOME/$REPO"
 tree="$HOME/$TREE"
 if [[ -e "$tree/.git" ]]; then
-    git -C "$tree" checkout -q -f --detach "$SHA"
+    changes="$(git -C "$tree" status --porcelain --untracked-files=all --ignore-submodules=none)"
+    [[ -z "$changes" ]] || { echo "error: $tree has local changes" >&2; exit 1; }
+    git -C "$tree" checkout -q --detach "$SHA"
 else
     git -C "$repo" worktree add -q -f --detach "$tree" "$SHA"
 fi
@@ -396,18 +387,32 @@ delete_remote_branch() {
 # main checkout, so it runs with its cd pointed at the worktree instead.
 leg_configure_fixtures() {
     mac_run 1800 <<'REMOTE'
-set -e
-script="$(sed 's|^cd ~/src/dusk-studio$|cd "$REGRESS_TREE"|' "$HOME/mac-configure.sh")"
-grep -qxF 'cd "$REGRESS_TREE"' <<<"$script" || {
+set -euo pipefail
+export REGRESS_SOURCE="$HOME/$TREE" REGRESS_DAF="$HOME/src/DAF" REGRESS_CONFIGURE="$HOME/$RUN/configure"
+cd "$REGRESS_SOURCE"
+configure="$REGRESS_SOURCE/scripts/regress/mac/configure.sh"
+[[ -f "$configure" ]] || { echo "error: the package source has no $configure" >&2; exit 1; }
+want="$(tr -d '[:space:]' <DAF_REV)"
+[[ "$want" =~ ^[0-9a-f]{40}$ && "$(git -C "$REGRESS_DAF" rev-parse HEAD)" == "$want" ]] || {
+    echo "error: $REGRESS_DAF must be at DAF_REV $want" >&2; exit 1; }
+for dependency in "$REGRESS_DAF" build-tests/_deps/dusk-plugins; do
+    [[ -d "$dependency" ]] || continue
+    changes="$(git -C "$dependency" status --porcelain --untracked-files=all --ignore-submodules=none)"
+    [[ -z "$changes" ]] || { echo "error: $dependency has local changes" >&2; exit 1; }
+done
+sed 's|^cd ~/src/dusk-studio$|cd "$REGRESS_SOURCE"|' "$HOME/mac-configure.sh" >"$REGRESS_CONFIGURE"
+grep -qxF 'cd "$REGRESS_SOURCE"' "$REGRESS_CONFIGURE" || {
     echo "error: ~/mac-configure.sh no longer has the 'cd ~/src/dusk-studio' line this leg retargets" >&2
     exit 1
 }
-REGRESS_TREE="$HOME/$TREE" bash -c "$script" mac-configure build-tests -DDUSKSTUDIO_BUILD_TESTS=ON
+chmod 700 "$REGRESS_CONFIGURE"
+bash "$configure" "$REGRESS_SOURCE/build-tests" "-DDAF_PATH=$REGRESS_DAF" -UDUSK_PLUGINS_PATH -DDUSKSTUDIO_BUILD_TESTS=ON
 REMOTE
 }
 
 leg_donor_check() {
     mac_run 120 <<'REMOTE'
+set -euo pipefail
 cd "$HOME/$TREE" || exit 1
 want="$(tr -d '[:space:]' <DONOR_REV)"
 cached="$(sed -n 's/^DUSK_PLUGINS_PATH:[^=]*=//p' build-tests/CMakeCache.txt | head -1)"
@@ -415,8 +420,10 @@ if [[ -n "$cached" ]]; then
     echo "error: build-tests builds the donor from DUSK_PLUGINS_PATH='$cached', not DONOR_REV" >&2
     exit 1
 fi
+changes="$(git -C build-tests/_deps/dusk-plugins status --porcelain --untracked-files=all --ignore-submodules=none)"
+[[ -z "$changes" ]] || { echo "error: the donor has local changes" >&2; exit 1; }
 head="$(git -C build-tests/_deps/dusk-plugins rev-parse HEAD 2>/dev/null || true)"
-if [[ "$head" != "$want" ]]; then
+if [[ ! "$want" =~ ^[0-9a-f]{40}$ || "$head" != "$want" ]]; then
     echo "error: build-tests/_deps/dusk-plugins is at '${head:-nothing}', DONOR_REV is $want" >&2
     exit 1
 fi
@@ -429,7 +436,8 @@ leg_build_fixtures() {
     mac_run 5400 JOBS="$JOBS" <<'REMOTE'
 cd "$HOME/$TREE" || exit 1
 targets="$(cmake --build build-tests --target help 2>/dev/null | grep -oE 'dusk-studio-[A-Za-z0-9_-]+-fixture' | sort -u | tr '\n' ' ')"
-[[ -n "$targets" ]] || { echo "error: build-tests declares no dusk-studio-*-fixture targets" >&2; exit 1; }
+[[ "$targets" == *"dusk-studio-file-state-lv2-fixture "* ]] || {
+    echo "error: build-tests declares no LV2 file-state fixture target" >&2; exit 1; }
 echo "fixture targets: $targets"
 # shellcheck disable=SC2086
 cmake --build build-tests --target $targets -j"$JOBS"
@@ -448,12 +456,19 @@ sed -E -n 's/^[[:space:]]*\{[[:space:]]*"([^"]+)",[[:space:]]*"([^"]+)"[[:space:
 while read -r logical relative; do
     found=-
     for root in "$HOME/$TREE/build-tests" "$HOME/$TREE/tests/fixtures"; do
-        if [[ -e "$root/$relative" ]]; then found="$root/$relative"; break; fi
+        path="$root/$relative"
+        [[ -e "$path" ]] || continue
+        if [[ "$relative" == *.lv2 ]]; then
+            binary="$(sed -n 's/.*lv2:binary <\([^>]*\)>.*/\1/p' "$path/manifest.ttl" | head -1)"
+            [[ -n "$binary" && -s "$path/$binary" ]] || continue
+        fi
+        found="$path"
+        break
     done
     echo "fixture $logical $found"
 done
 REMOTE
-)" || true
+)" || out=""
     while read -r _ logical path; do
         [[ -n "$logical" ]] || continue
         if [[ -z "${resolved[$logical]:-}" || "${resolved[$logical]}" == - ]]; then
@@ -474,7 +489,7 @@ REMOTE
         fi
     done
     if [[ -n "$missing" ]]; then
-        regress_skip "scenario-fixtures" "unresolved, cases using them prove nothing: ${missing}"
+        regress_record "scenario-fixtures" FAIL 0 "unresolved: ${missing}"
     else
         regress_record "scenario-fixtures" PASS 0 "all ${count} resolve"
     fi
@@ -482,16 +497,13 @@ REMOTE
 
 # ---------------------------------------------------------------- prompts
 
-# prompt_watch: runs in the background from the first launch to the last. Each
-# prompt the installed app raises is logged "seen", and "answered <authValue>"
-# once tccd records the answer (2 allowed, 0 denied). A microphone prompt is
-# clicked Allow only when vnc.py finds that button at the point in a fresh
-# capture, and no longer once the process that asked (the msgID's pid) has
-# exited. Folder prompts and any other kind are logged and never clicked.
+# Record prompts even when an app exits before the next poll. The PID-bound
+# permission helper is the only process allowed to answer one.
 prompt_watch() {
-    local log="${RUN_DIR}/prompts.log" since="$WATCH_SINCE" out line msg service value now pids pid shot rc
-    local -A service_of=() clicks=() clicked_at=() answered=() closed=() alive=()
+    local log="${RUN_DIR}/prompts.log" since="$WATCH_SINCE" out line msg service value now pids pid last=0
+    local -A service_of=() answered=() closed=() alive=()
     while :; do
+        [[ ! -f "${RUN_DIR}/prompts.finish" ]] || last=1
         pids=""
         for msg in "${!service_of[@]}"; do
             [[ -n "${answered[$msg]:-}${closed[$msg]:-}" ]] || pids="${pids} ${msg%%.*}"
@@ -499,14 +511,14 @@ prompt_watch() {
         out="$(mac_run 60 SINCE="$since" PIDS="$pids" <<'REMOTE'
 lines="$(log show --start "$SINCE" --style compact \
     --predicate 'process == "tccd" AND (eventMessage CONTAINS "AUTHREQ_PROMPTING" OR eventMessage CONTAINS "AUTHREQ_RESULT")' \
-    2>/dev/null | grep -E 'AUTHREQ_(PROMPTING|RESULT)')"
+    2>/dev/null)" || exit 1
 printf '%s\n' "$lines"
 for pid in $PIDS $(sed -n 's/.*AUTHREQ_PROMPTING: msgID=\([0-9]*\)\..*/\1/p' <<<"$lines" | sort -u); do
     ps -p "$pid" >/dev/null 2>&1 && echo "regress:alive $pid"
 done
 echo "regress:since $(date -v-60S '+%Y-%m-%d %H:%M:%S')"
 REMOTE
-)" || true
+)" || out=""
         while IFS= read -r line; do
             if [[ "$line" =~ AUTHREQ_PROMPTING:\ msgID=([0-9.]+),\ service=([A-Za-z]+), ]] \
                 && [[ "$line" == *"binary_path=/Applications/DuskStudio.app/"* ]]; then
@@ -528,6 +540,7 @@ REMOTE
         now="$(sed -n 's/^regress:since //p' <<<"$out")"
         # Without a complete poll nothing is known about which pids are alive.
         if [[ -z "$now" ]]; then
+            ((last == 0)) || return 1
             sleep 4
             continue
         fi
@@ -543,28 +556,9 @@ REMOTE
             if [[ -z "${alive[${msg%%.*}]:-}" ]]; then
                 closed[$msg]=gone
                 echo "gone ${msg} ${service}: pid ${msg%%.*} has exited" >>"$log"
-                continue
             fi
-            if [[ "$service" != kTCCServiceMicrophone ]]; then
-                closed[$msg]=refused
-                vnc cap "${RUN_DIR}/prompt-${msg}.png" >/dev/null 2>>"${RUN_DIR}/vnc.err" || true
-                echo "refused ${msg} ${service}: only the microphone prompt is clicked" >>"$log"
-                continue
-            fi
-            ((${clicks[$msg]:-0} < 3)) || continue
-            ((SECONDS - ${clicked_at[$msg]:-0} >= 20)) || continue
-            clicks[$msg]=$((${clicks[$msg]:-0} + 1))
-            clicked_at[$msg]=$SECONDS
-            shot="${RUN_DIR}/prompt-${msg}-${clicks[$msg]}.png"
-            rc=0
-            vnc click "${MIC_ALLOW%,*}" "${MIC_ALLOW#*,}" --expect allow --pre-cap "$shot" \
-                >/dev/null 2>>"${RUN_DIR}/vnc.err" || rc=$?
-            case "$rc" in
-                0) echo "clicked ${msg} ${service} Allow at ${MIC_ALLOW}" >>"$log" ;;
-                3) echo "not-on-screen ${msg} ${service}: no Allow button at ${MIC_ALLOW} in $(basename "$shot") (reason in vnc.err)" >>"$log" ;;
-                *) echo "click-failed ${msg} ${service} (see vnc.err)" >>"$log" ;;
-            esac
         done
+        ((last == 0)) || return 0
         sleep 4
     done
 }
@@ -575,61 +569,15 @@ start_watcher() {
     WATCH_PID=$!
 }
 
-# Every new build is a new ad-hoc identity, so its first launch asks for the
-# microphone, and an app started while that prompt is up comes up with no
-# device. One throwaway launch gets it answered before any suite runs. The
-# answer shows up either in the watcher's log, when this launch raised the
-# prompt, or as the launch's own query result, when the build was answered
-# before.
 leg_mic_permission() {
-    local pid out value="" deadline=$((SECONDS + MIC_TIMEOUT))
-    pid="$(mac_run 60 <<'REMOTE'
-open_app "$HOME/$RUN/mic" DUSKSTUDIO_SKIP_STARTUP_DIALOG=1
-REMOTE
-)" || return 1
-    [[ "$pid" =~ ^[0-9]+$ ]] || { echo "error: no pid for the permission launch: ${pid}" >&2; return 1; }
-    echo "permission launch: pid ${pid}"
-    while ((SECONDS < deadline)); do
-        value="$(awk -v pid="$pid" '$1 == "answered" && index($2, pid ".") == 1 && $3 == "kTCCServiceMicrophone" { print $4 }' \
-            "${RUN_DIR}/prompts.log" | tail -1)"
-        [[ -n "$value" ]] && break
-        out="$(mac_run 60 PID="$pid" SINCE="$WATCH_SINCE" <<'REMOTE'
-log show --start "$SINCE" --style compact \
-    --predicate "process == \"tccd\" AND eventMessage CONTAINS \"msgID=$PID.\"" 2>/dev/null |
-    grep -E 'AUTHREQ_(CTX|RESULT)'
-REMOTE
-)" || true
-        value="$(awk '
-            /AUTHREQ_CTX: .*service=kTCCServiceMicrophone/ { match($0, /msgID=[0-9.]+/); mic[substr($0, RSTART + 6, RLENGTH - 6)] = 1 }
-            /AUTHREQ_RESULT: / {
-                match($0, /msgID=[0-9.]+/); id = substr($0, RSTART + 6, RLENGTH - 6)
-                if (id in mic) { match($0, /authValue=[0-9]+/); v = substr($0, RSTART + 10, RLENGTH - 10); if (v != 1) last = v }
-            }
-            END { print last }' <<<"$out")"
-        [[ -n "$value" ]] && break
-        sleep 5
-    done
-    mac_run 60 PID="$pid" <<'REMOTE' || true
-kill "$PID" 2>/dev/null
-sleep 3
-kill -9 "$PID" 2>/dev/null
-exit 0
-REMOTE
-    case "$value" in
-        2)
-            echo "microphone: allowed"
-            ;;
-        0)
-            echo "error: the microphone is denied for this build; reset it on the node with" >&2
-            echo "       tccutil reset Microphone audio.dusk.studio" >&2
-            return 1
-            ;;
-        *)
-            vnc cap "${RUN_DIR}/mic-timeout.png" >/dev/null 2>&1 || true
-            echo "error: no microphone decision within ${MIC_TIMEOUT}s; see ${RUN_DIR}/mic-timeout.png and prompts.log" >&2
-            return 1
-            ;;
-    esac
+    local REAL_INPUT_WORK="${RUN_DIR}/microphone"
+    real_input_host "$VNC_PYTHON" mac "$MAC_HOST" /Applications/DuskStudio.app \
+        "${MAC_HOME}/${MAC_TREE}/tests/fixtures" --microphone-only || return 1
+    grep -q '"action":"watching"' "$REAL_INPUT_WORK/prompts.log" || {
+        echo "error: no permission helper evidence in $REAL_INPUT_WORK/prompts.log" >&2
+        return 1
+    }
+    echo "Mac permission log: $REAL_INPUT_WORK/prompts.log"
 }
 
 # ---------------------------------------------------------------- suites
@@ -651,12 +599,10 @@ mac_suite_leg() {
     fi
 }
 
-# The last line a suite script prints is its verdict: an exit status, TIMEOUT,
-# or EXITED for an app started through open, whose status nothing can read.
+# The last line a suite script prints is its exit status or TIMEOUT.
 suite_rc() {
     case "$(sed -n 's/^regress:exit //p' "$1" | tail -1)" in
         TIMEOUT) echo 124 ;;
-        EXITED) echo 0 ;;
         '' | *[!0-9]*) echo 125 ;;
         *) sed -n 's/^regress:exit //p' "$1" | tail -1 ;;
     esac
@@ -701,31 +647,25 @@ leg_scenarios_gui() {
     if screen_locked; then
         leg_screen >/dev/null 2>&1 || true
     fi
-    mac_run $((GUI_TIMEOUT + 180)) BUDGET="$GUI_TIMEOUT" >"$raw" 2>&1 <<'REMOTE' || true
+    mac_run $((GUI_TIMEOUT + 180)) BUDGET="$GUI_TIMEOUT" \
+        LAUNCHER="$(cat scripts/regress/mac-suite.sh)" OWNER="$(cat scripts/regress/mac/own-app.c)" \
+        PROMPTS="$(cat scripts/regress/mac/allow-prompts.js)" >"$raw" 2>&1 <<'REMOTE' || true
 d="$HOME/$RUN/gui"
-# Fit the 1120-point layouts inside the Air's 960 usable screen points.
-config="$d/home/.config/Dusk Studio"
-mkdir -p -m 700 "$config" || exit 1
-echo 'ui_scale=0.8' >"$config/app-config.properties" || exit 1
-echo '400 80 1600 1120' >"$config/window-state.txt" || exit 1
-pid="$(open_app "$d" DUSKSTUDIO_RUN_SCENARIOS=gui DUSKSTUDIO_EXPECT_MP3=1 DUSKSTUDIO_FIXTURE_DIR="$FIXTURE_DIR")" || exit 1
-waited=0
-while kill -0 "$pid" 2>/dev/null && ((waited < BUDGET)); do
-    sleep 5
-    waited=$((waited + 5))
-done
-verdict=EXITED
-if kill -0 "$pid" 2>/dev/null; then
-    kill -9 "$pid" 2>/dev/null
-    verdict=TIMEOUT
-fi
-sleep 1
-cat "$d/stdout.log" "$d/stderr.log" 2>/dev/null
-echo "regress:exit $verdict"
+mkdir -m 700 "$d" "$d/mac" || exit 1
+printf '%s\n' "$LAUNCHER" >"$d/mac-suite.sh" || exit 1
+printf '%s\n' "$PROMPTS" >"$d/mac/allow-prompts.js" || exit 1
+printf '%s\n' "$OWNER" | clang -O1 -x c - -o "$d/own-app" || exit 1
+echo gui:all >"$d/spec" || exit 1
+export DUSK_REGRESS_APP="$BIN" DUSK_REGRESS_FIXTURE_ROOTS="$FIXTURE_DIR" DUSK_REGRESS_OWN_APP="$d/own-app"
+bash "$d/mac-suite.sh" --launch "$d/spec" "$d/suite.log" "$BUDGET"
+status=$?
+cat "$d/suite.log" || exit 1
+echo "regress:exit $status"
 REMOTE
     rc="$(suite_rc "$raw")"
     grep -v '^regress:exit ' "$raw" >"$log" || true
     cat "$log"
+    grep -q '^\[PERMISSION\] .*"action":"watching"' "$log" || rc=1
     mac_suite_leg "scenarios-gui" "$((SECONDS - start))" "$log" "$rc"
 }
 
@@ -736,6 +676,9 @@ REMOTE
 prompts_leg() {
     local log="${RUN_DIR}/prompts.log" msg service value seen=0 bad="" notes=""
     printf '\n--- privacy-prompts ---\n'
+    touch "${RUN_DIR}/prompts.finish"
+    if ! wait "$WATCH_PID"; then bad="could not finish reading the privacy log"; fi
+    WATCH_PID=""
     cat "$log"
     while read -r _ msg service; do
         seen=$((seen + 1))
@@ -758,7 +701,7 @@ prompts_leg() {
         esac
     done < <(grep '^seen ' "$log")
     if [[ -n "$bad" ]]; then
-        regress_record "privacy-prompts" FAIL 0 "${bad}; screenshots in ${RUN_DIR}"
+        regress_record "privacy-prompts" FAIL 0 "${bad}; see ${RUN_DIR}/prompts.log"
     elif ((seen == 0)); then
         regress_record "privacy-prompts" PASS 0 "none raised"
     else
@@ -785,6 +728,31 @@ source "${REPO_ROOT}/scripts/regress/mac-window-activation.sh"
 
 regress_last_passed() {
     [[ "${REGRESS_LEG_STATUS[${#REGRESS_LEG_STATUS[@]} - 1]}" == PASS ]]
+}
+
+run_suites() {
+    local leg
+    regress_leg "mic-permission" leg_mic_permission
+    if ! regress_last_passed; then
+        if ((!WA_ONLY)); then
+            regress_skip scenarios-headless "microphone access was not confirmed"
+            regress_skip scenarios-gui "microphone access was not confirmed"
+        fi
+        for leg in window-activation:setup "${WA_ROWS[@]}"; do
+            regress_skip "$leg" "microphone access was not confirmed"
+        done
+        return 0
+    fi
+    if ((!WA_ONLY)); then
+        if ((FIXTURES_READY)); then
+            leg_scenarios_headless
+            leg_scenarios_gui
+        else
+            regress_skip scenarios-headless "fixtures unavailable"
+            regress_skip scenarios-gui "fixtures unavailable"
+        fi
+    fi
+    leg_window_activation
 }
 
 echo "Dusk Studio regression - mac package"
@@ -814,8 +782,7 @@ regress_leg "screen-unlocked" leg_screen
 
 if ((WA_ONLY)); then
     start_watcher
-    leg_window_activation
-    stop_watcher
+    run_suites
     prompts_leg
     regress_leg "crash-reports" leg_crash_reports
     pkg_footprint_leg
@@ -840,33 +807,34 @@ else
     regress_skip "dmg-install" "no disk image"
 fi
 
+FIXTURES_READY=0
 if [[ -n "$SOURCE_SHA" ]]; then
     echo
     echo "fixtures from ${SOURCE_SHA} in ${MAC_HOST}:~/${MAC_TREE}"
     regress_leg "fixture-source" leg_fixture_source
+    for leg in configure-fixtures donor-check build-fixtures; do
+        if regress_last_passed; then
+            regress_leg "$leg" "leg_${leg//-/_}"
+        else
+            regress_skip "$leg" "a fixture prerequisite failed"
+        fi
+    done
     if regress_last_passed; then
-        regress_leg "configure-fixtures" leg_configure_fixtures
-        regress_leg "donor-check" leg_donor_check
-        regress_leg "build-fixtures" leg_build_fixtures
+        mac_fixture_leg
+        if regress_last_passed; then FIXTURES_READY=1; fi
     else
-        for leg in configure-fixtures donor-check build-fixtures; do
-            regress_skip "$leg" "no worktree at the source commit"
-        done
+        regress_skip scenario-fixtures "a fixture prerequisite failed"
     fi
-    mac_fixture_leg
 else
-    for leg in fixture-source configure-fixtures donor-check build-fixtures scenario-fixtures; do
+    regress_record fixture-source FAIL 0 "the source commit is unknown"
+    for leg in configure-fixtures donor-check build-fixtures scenario-fixtures; do
         regress_skip "$leg" "the source commit is unknown"
     done
 fi
 
 if ((installed)); then
     start_watcher
-    regress_leg "mic-permission" leg_mic_permission
-    leg_scenarios_headless
-    leg_scenarios_gui
-    leg_window_activation
-    stop_watcher
+    run_suites
     prompts_leg
     regress_leg "crash-reports" leg_crash_reports
 else
