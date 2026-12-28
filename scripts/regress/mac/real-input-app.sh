@@ -11,7 +11,8 @@ summary=""
 finish() {
     [[ -z "$summary" ]] || rm -f "$summary"
     "${SSH[@]}" "bash -s" <<REMOTE >/dev/null 2>&1
-[[ -n "$pid" ]] && [[ "\$(ps -p "$pid" -o command= 2>/dev/null)" == *DuskStudio* ]] && kill -9 "$pid"
+pid="\$(cat "\$HOME/$RUN/pid" 2>/dev/null)"
+[[ -n "\$pid" ]] && [[ "\$(ps -p "\$pid" -o command= 2>/dev/null)" == *DuskStudio* ]] && kill -9 "\$pid"
 rm -rf "\$HOME/$RUN"
 REMOTE
 }
@@ -21,7 +22,7 @@ extra=(DUSKSTUDIO_SKIP_STARTUP_DIALOG=1)
 [[ -n "${DUSK_REAL_INPUT_PLAIN_START:-}" ]] || extra=("DUSKSTUDIO_REAL_INPUT_DRIVER=$DUSKSTUDIO_REAL_INPUT_DRIVER"
     "DUSKSTUDIO_RUN_SCENARIOS=$DUSKSTUDIO_RUN_SCENARIOS")
 given="$(printf '%q ' "$DUSK_REAL_INPUT_APP" "$DUSK_REAL_INPUT_FIXTURES" "${extra[@]}")"
-pid="$("${SSH[@]}" "bash -s -- $given" <<REMOTE
+pid="$(timeout -k 5 90 "${SSH[@]}" "bash -s -- $given" <<REMOTE
 D="\$HOME/$RUN"
 under_home() { [[ "\$1" == /* ]] && echo "\$1" || echo "\$HOME/\$1"; }
 APP="\$(under_home "\$1")"; BIN="\$APP/Contents/MacOS/DuskStudio"
@@ -44,7 +45,7 @@ for ((i = 0; i < 120; i++)); do
     [[ -n "\$pid" ]] && break
     sleep 0.25
 done
-echo "\$pid"
+echo "\$pid" | tee "\$D/pid"
 REMOTE
 )"
 [[ "$pid" =~ ^[0-9]+$ ]] || { echo "the app did not start on the Mac: '$pid'" >&2; exit 90; }

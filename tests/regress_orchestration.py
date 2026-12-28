@@ -682,7 +682,10 @@ else:
     (configured_source / "scripts/regress/mac/configure.sh").write_text('exec "$REGRESS_CONFIGURE" "$@"\n')
     (configured_source / "scripts/regress/mac/suite").write_text(recorder)
     (configured_source / "scripts/regress/mac-suite.sh").write_text(
-        'python3 "${0%/*}/mac/suite" "$@"\necho "=== scenarios: 3 pass, 0 fail, 1 skip ==="\n[[ "$3" != "${REGRESS_TEST_BAD_SUITE:-}" ]]\n')
+        'python3 "${0%/*}/mac/suite" "$@"\necho "=== scenarios: 3 pass, 0 fail, 1 skip ==="\n'
+        '[[ "$3" == window ]] && name=gui.one || name=engine.one\n'
+        '[[ -z "${REGRESS_TEST_UNSTEADY:-}" ]] || echo "[UNSTEADY] $name: did not pass, then passed on its own: no"\n'
+        '[[ "$3" != "${REGRESS_TEST_BAD_SUITE:-}" ]]\n')
     fake_app.write_text(recorder + "print('[PASS] fixture (1 ms)')\n")
     fake_app.chmod(0o755)
     shutil.copy(fake_app, fake_app.with_name("dusk-studio-plugin-host"))
@@ -1237,15 +1240,18 @@ esac
     result, calls, states = reported({"REGRESS_TEST_BAD_SUITE": "window"})
     assert result.returncode != 0 and [state for state, _ in states] == ["pending", "failure"], (result.stdout, states)
     assert states[1][1] == "Did not pass on the Mac: scenarios-gui" and not passed.exists(), states
-    result, calls, states = reported({})
+    retried = ", engine.one only on its second try, gui.one only on its second try"
+    result, calls, states = reported({"REGRESS_TEST_UNSTEADY": "1"})
     assert result.returncode == 0 and [state for state, _ in states] == ["pending", "success"], (result.stdout, result.stderr, states)
-    assert "window cases: 3 pass, 0 fail, 1 skip" in states[1][1], states
+    assert re.fullmatch(rf"Passed on the Mac in \d+ min{retried}; window cases: 3 pass, 0 fail, 1 skip", states[1][1]), states
+    assert any(call["args"] == ["rev-parse", "1" * 40 + "^{tree}"] for call in calls), calls
     assert not re.search(r"^SKIP ", result.stdout, re.M), result.stdout
     for leg in ("ctest", "selftest", "scenarios", "ipc-selftest", "microphone", "scenarios-gui"):
         assert re.search(rf"^PASS +{leg} ", result.stdout, re.M), (leg, result.stdout)
     # The commit a squash merge makes has the same files, so it needs no run.
     result, calls, states = reported({})
     assert result.returncode == 0 and [state for state, _ in states] == ["success"], (result.stdout, result.stderr, states)
+    assert states[0][1] == f"The same files passed on the Mac as {'1' * 40}{retried}"[:140], states
     assert not any(call["args"][:1] == ["push"] or call["command"] == "cmake" for call in calls), calls
     passed.unlink()
 

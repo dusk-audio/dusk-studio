@@ -87,21 +87,29 @@ function parseFeed(text) {
 // by the latest tries.
 function parseCases(folder) {
     const latest = new Map(), failed = new Set(), dealt = new Set();
-    let current = '';
+    let running = [];
     const files = filesIn(folder);
     const number = (log) => Number(log.match(/(\d+)\.log$/)[1]);
     const logs = files.filter((f) => /\/instance\d+\.log$/.test(f)).sort((a, b) => number(a) - number(b));
+    const casesIn = (spec) => read(spec).trim().replace(/^gui:/, '').split(',');
     for (const spec of files.filter((f) => /\/instance\d+\.spec$/.test(f)))
-        for (const name of read(spec).trim().replace(/^gui:/, '').split(',')) dealt.add(name);
-    for (const log of logs)
+        for (const name of casesIn(spec)) dealt.add(name);
+    for (const log of logs) {
+        const mine = casesIn(log.replace(/log$/, 'spec'));
+        let current = '';
         for (const line of read(log).split('\n')) {
             const m = line.match(/^\[(RUN|PASS|FAIL|SKIP)\] ([^\s:]+)/);
             if (!m) continue;
-            if (m[1] === 'RUN') { current = m[2]; continue; }
+            current = m[1] === 'RUN' ? m[2] : '';
+            if (current) continue;
             latest.set(m[2], m[1]);
             if (m[1] === 'FAIL') failed.add(m[2]);
         }
-    return { done: latest.size, total: dealt.size, failed: [...failed], red: [...latest.values()].includes('FAIL'), current: current };
+        // An instance that died is followed by one with the cases it never reached.
+        running = running.filter((earlier) => !earlier.mine.some((name) => mine.includes(name)));
+        if (current) running.push({ mine: mine, current: current });
+    }
+    return { done: latest.size, total: dealt.size, failed: [...failed], red: [...latest.values()].includes('FAIL'), running: running.map((r) => r.current) };
 }
 
 // A run leaves its mark on this machine until it has let go of it: a source run the
@@ -199,8 +207,8 @@ function run(argv) {
             for (const id of state.plan)
                 if (!state.steps.some((s) => s.name === stepName(id)))
                     paragraph(body, stepName(id), 17, FAINT, { after: 5 });
-        if (cases && cases.current)
-            paragraph(body, '\nNow: ' + cases.current.replace(/^gui\./, ''), 13, FAINT, { after: 4 });
+        if (cases && cases.running.length)
+            paragraph(body, '\nNow: ' + cases.running.map((name) => name.replace(/^gui\./, '')).join(', '), 13, FAINT, { after: 4 });
         if (cases && cases.failed.length) {
             paragraph(body, '\nDid not pass at first:', 14, RED, { after: 3 });
             for (const name of cases.failed.slice(-8)) paragraph(body, name.replace(/^gui\./, ''), 13, RED);

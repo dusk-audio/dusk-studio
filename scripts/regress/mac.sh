@@ -99,7 +99,7 @@ if ((REPORT)); then
     regress_require gh
     [[ -z "$(git status --porcelain)" ]] || regress_die "GitHub gets the result of the commit, and these changes are not in it"
     gh api --silent "repos/${REPO_SLUG}/commits/${HEAD_SHA}" || regress_die "GitHub does not have ${HEAD_SHORT}; push it first"
-    HEAD_TREE="$(git rev-parse 'HEAD^{tree}')"
+    HEAD_TREE="$(git rev-parse "${HEAD_SHA}^{tree}")"
     if tested="$(grep -m1 "^${HEAD_TREE} " "$MAC_PASSED" 2>/dev/null)"; then
         mac_report success "The same files passed on the Mac as ${tested#* }"
         echo "regress mac: ${HEAD_SHORT} has the files of ${tested#* }, which passed; GitHub has the result"
@@ -798,14 +798,19 @@ DUSK_REGRESS_GUI_BUDGET=$2 bash scripts/regress/mac-suite.sh \\
     "\$REGRESS_TEST_BUILD:\$REGRESS_SOURCE/tests/fixtures" $1 "\$REGRESS_RUN/$1-suite"
 REMOTE
 }
+# The cases that passed only on their second try, of both suites: a commit whose
+# result is another run's is told about them too.
+MAC_RETRIED=""
 # mac_suite_leg <leg> <window|engine> <seconds>
 mac_suite_leg() {
     printf '\n--- %s ---\n' "$1"
-    local start=$SECONDS log rc=0 note
+    local start=$SECONDS log rc=0 note retried
     log="$(mktemp "${TMPDIR:-/tmp}/duskstudio-mac-$2-suite.XXXXXX")"
     leg_suite "$2" "$3" 2>&1 | tee "$log" || rc=$?
     note="$(sed -n 's/^=== scenarios: \(.*\) ===$/\1/p' "$log" | tail -1)"
-    note="${note:-no result}$(sed -n 's/^\[UNSTEADY\] \([^:]*\):.*/, \1 only on its second try/p' "$log" | tr -d '\n')"
+    retried="$(sed -n 's/^\[UNSTEADY\] \([^:]*\):.*/, \1 only on its second try/p' "$log" | tr -d '\n')"
+    MAC_RETRIED+="$retried"
+    note="${note:-no result}${retried}"
     if ((rc == 0)); then
         rm -f "$log"
         regress_record "$1" PASS "$((SECONDS - start))" "$note"
@@ -950,10 +955,10 @@ mac_footprint_leg
 
 # A leg that was skipped proved nothing, so it does not count as passed here.
 leg_report() {
-    local i not_passed="" suites=""
+    local i not_passed="" window=""
     for i in "${!REGRESS_LEG_NAME[@]}"; do
         [[ "${REGRESS_LEG_STATUS[$i]}" == PASS ]] || not_passed+="${not_passed:+, }${REGRESS_LEG_NAME[$i]}"
-        [[ "${REGRESS_LEG_NAME[$i]}" != scenarios-gui ]] || suites="window cases: ${REGRESS_LEG_NOTE[$i]}"
+        [[ "${REGRESS_LEG_NAME[$i]}" != scenarios-gui ]] || window="${REGRESS_LEG_NOTE[$i]%%, gui.*}"
     done
     MAC_REPORTED=1
     if [[ -n "$not_passed" ]]; then
@@ -961,8 +966,8 @@ leg_report() {
         return
     fi
     mkdir -p "${MAC_PASSED%/*}"
-    echo "${HEAD_TREE} ${HEAD_SHORT}" >>"$MAC_PASSED"
-    mac_report success "Passed on the Mac in $((SECONDS / 60)) min; ${suites}" \
+    echo "${HEAD_TREE} ${HEAD_SHORT}${MAC_RETRIED}" >>"$MAC_PASSED"
+    mac_report success "Passed on the Mac in $((SECONDS / 60)) min${MAC_RETRIED}; window cases: ${window}" \
         || { echo "error: GitHub did not take the result; run this again, it only sends it" >&2; return 1; }
 }
 if ((REPORT)); then regress_leg "report" leg_report; fi

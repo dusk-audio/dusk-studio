@@ -107,9 +107,10 @@ try {
     feed(run, "1000 commit 0123456789abcdef", "1000 plan scenarios-gui", "1000 --- scenarios-gui ---");
     const suite = name => path.join(cache, run, "window-suite", name);
     write(suite("instance1.spec"), "gui:gui.one,gui.two,gui.three");
-    write(suite("instance1.log"), "[RUN] gui.one", "[PASS] gui.one (5 ms)", "[RUN] gui.two", "[FAIL] gui.two: no");
+    write(suite("instance1.log"), "[RUN] gui.one", "[PASS] gui.one (5 ms)", "[RUN] gui.two", "[FAIL] gui.two: no",
+          "[RUN] gui.three");
     write(path.join(cache, "regress-01234567-9/window-suite/instance1.log"), "[FAIL] gui.other: no");
-    assert.equal(says(run, 1030, ["Window tests", "2 of 3", "Now: two", "Did not pass at first:", "two"], ["other"]), RED);
+    assert.equal(says(run, 1030, ["Window tests", "2 of 3", "Now: three", "Did not pass at first:", "two"], ["other"]), RED);
     write(suite("instance10.log"), "[RUN] gui.two", "[PASS] gui.two (5 ms)");
     write(suite("instance10.spec"), "gui:gui.two");
     write(suite("instance2.log"), "[RUN] gui.two", "[FAIL] gui.two: again");
@@ -122,7 +123,14 @@ try {
     write(engine("instance2.spec"), "device.one,device.two");
     write(engine("instance1.log"), "[RUN] engine.one", "[FAIL] engine.one: no", "[RUN] engine.two");
     write(engine("instance2.log"), "[RUN] device.one", "[PASS] device.one (5 ms)");
-    assert.equal(says(run, 1010, ["Tests without a window", "2 of 4", "engine.one"], ["two of 3"]), RED);
+    assert.equal(says(run, 1010, ["Tests without a window", "2 of 4", "engine.one", "Now: engine.two"], ["device"]), RED);
+    write(engine("instance2.log"), "[RUN] device.one", "[PASS] device.one (5 ms)", "[RUN] device.two");
+    says(run, 1011, ["Now: engine.two, device.two"]);
+    // The first instance died in its case, and a third has the one it never reached.
+    write(engine("instance1.spec"), "engine.one,engine.two,engine.three");
+    write(engine("instance3.spec"), "engine.three");
+    write(engine("instance3.log"), "[RUN] engine.three");
+    says(run, 1012, ["Now: device.two, engine.three"]);
 } finally {
     fs.rmSync(home, {recursive: true});
 }
