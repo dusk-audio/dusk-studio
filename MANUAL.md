@@ -772,7 +772,7 @@ The copy carries everything the session saves for the track, so it sounds and be
 - The regions, the track's takes (with new ids of their own), and the MIDI regions with their take history.
 - The automation mode and every automation lane. The copy's lanes are its own, so editing them leaves the source's alone.
 
-A clone waits for the transport to stop, and a frozen track cannot be cloned or cloned onto. An undo also brings back an insert that was offline, with the settings the session holds for it. If a plug-in on either track cannot provide its current settings, or the session cannot keep the LV2 files needed for the copy or for Undo, the clone stops before changing the destination. See **Can't clone track** in *Messages*. Undo and redo of a clone still work during playback.
+A clone waits for the transport to stop, and a frozen track cannot be cloned or cloned onto. An undo also brings back an insert that was offline, with the settings the session holds for it. If a plug-in on either track cannot provide its current settings, or the session cannot keep the LV2 files needed for the copy or for Undo, the clone stops before changing the destination. See **Can't clone track** in *Messages*. Undo and redo of a clone still work during playback. One that cannot put those LV2 files back does nothing, and you can try it again once the session's folder can be written to.
 
 ## Input block (RECORDING stage)
 

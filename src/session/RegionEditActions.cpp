@@ -341,7 +341,8 @@ struct TransactionPreflight
         if (const auto* edit = dynamic_cast<const DeleteMidiRegionAction*> (&action)) return unlocked (edit->trackIdx);
         if (const auto* edit = dynamic_cast<const CloneTrackAction*> (&action))
             return ! engine.getTransport().isRecording()
-                && unlocked (edit->dstIdx) && (! redo || unlocked (edit->srcIdx));
+                && unlocked (edit->dstIdx) && (! redo || unlocked (edit->srcIdx))
+                && edit->keepFilesForReplay (redo, slots[(std::size_t) edit->dstIdx]);
         if (const auto* edit = dynamic_cast<const MidiMergePassAction*> (&action))
             return std::all_of (edit->diffs.begin(), edit->diffs.end(),
                                 [&unlocked] (const auto& diff) { return unlocked (diff.trackIndex); });
@@ -1618,6 +1619,12 @@ CloneTrackAction::CloneTrackAction (Session& s, AudioEngine& e,
 {}
 
 CloneTrackAction::~CloneTrackAction() = default;
+
+bool CloneTrackAction::keepFilesForReplay (bool redo, int track) const
+{
+    const auto& state = redo ? afterState : beforeState;
+    return state == nullptr || state->keepFiles (engine, track);
+}
 
 CloneTrackAction::Refusal CloneTrackAction::refusalFor (const Session& session, AudioEngine& engine,
                                                         int src, int dst)
