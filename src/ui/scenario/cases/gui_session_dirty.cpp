@@ -456,7 +456,7 @@ std::optional<ScenarioResult> runOpenStartsClean (GuiHost& host, ScenarioContext
         track.nativeClapStateBase64 = encoded;
         lane.nativeClapPath[0] = file.getFullPathName();
         lane.nativeClapPluginId[0] = kParamTouchId;
-        lane.nativeClapStateBase64[0] = encoded.c_str();
+        lane.nativeClapStateBase64[0] = encoded;
         auto& strip = engine.getChannelStrip (kDeferredTrack);
         auto& aux = engine.getAuxLaneStrip (kDeferredLane);
         strip.setPendingNativeClap (*fixture, state);

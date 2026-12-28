@@ -266,7 +266,7 @@ TEST_CASE ("SessionSerializer round-trips an aux native-CLAP slot", "[session][s
     // stored string is checked against the decoder the restore path uses instead
     // of only against itself.
     const std::vector<std::uint8_t> state { 0x00, 0x01, 0xfe, 0xff, 0x7f, 0x80, 0x2b, 0x2f };
-    const auto encoded = juce::Base64::toBase64 (state.data(), state.size());
+    const auto encoded = dusk::base64::encode (state.data(), state.size());
 
     Session a;
     auto& lane = a.auxLane (1);
@@ -282,11 +282,11 @@ TEST_CASE ("SessionSerializer round-trips an aux native-CLAP slot", "[session][s
 
     const auto& stored = b.auxLane (1).nativeClapStateBase64[0];
     REQUIRE (stored == encoded);
-    REQUIRE (dusk::base64::decode (stored.toRawUTF8(), stored.getNumBytesAsUTF8()) == state);
+    REQUIRE (dusk::base64::decode (stored.data(), stored.size()) == state);
 
     // A lane with no native CLAP stays empty (keys omitted on write).
     REQUIRE (b.auxLane (0).nativeClapPath[0].isEmpty());
-    REQUIRE (b.auxLane (0).nativeClapStateBase64[0].isEmpty());
+    REQUIRE (b.auxLane (0).nativeClapStateBase64[0].empty());
 
     dir.deleteRecursively();
 }

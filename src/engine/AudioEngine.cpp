@@ -294,11 +294,6 @@ static DecodedStateBlob decodeBase64Blob (const std::string& s, const char* slot
     return decoded;
 }
 
-static DecodedStateBlob decodeBase64Blob (const juce::String& s, const char* slotKind)
-{
-    return decodeBase64Blob (s.toStdString(), slotKind);
-}
-
 template <typename SlotType>
 static PluginStateToken pluginStateTokenOf (const SlotType& slot) noexcept
 {
@@ -317,25 +312,6 @@ static PluginStateToken pluginStateTokenOf (const PluginSlot& slot) noexcept
 // could not be read. A plugin that hands back nothing leaves an identity-matched
 // stored copy alone; a replacement has already cleared the predecessor's copy in
 // bindNativeStateToLoadedIdentity.
-template <typename SlotType>
-static bool captureNativeState (SlotType& slot, juce::String& stateOut,
-                                const char* slotKind, int index)
-{
-    std::vector<uint8_t> blob;
-    const bool read = slot.saveState (blob);
-    if (read && ! blob.empty())
-    {
-        stateOut = juce::Base64::toBase64 (blob.data(), blob.size());
-        return true;
-    }
-    std::fprintf (stderr, "[Dusk Studio/session] %s %d saved no state; %s\n",
-                  slotKind, index + 1,
-                  stateOut.isEmpty() ? "no matching stored copy retained"
-                                     : "keeping the matching stored copy");
-    std::fflush (stderr);
-    return read;
-}
-
 template <typename SlotType>
 static bool captureNativeState (SlotType& slot, std::string& stateOut,
                                  const char* slotKind, int index)
@@ -406,7 +382,7 @@ static void bindNativeStateToLoadedIdentity (
     const char* format,
     StringType& carriedLocation,
     StringType& carriedPluginId,
-    StringType& carriedState,
+    std::string& carriedState,
     const std::string& liveLocation,
     const std::string& livePluginId)
 {
@@ -422,7 +398,7 @@ template <typename StringType>
 static void bindNativeStateToLoadedIdentity (
     const char* format,
     StringType& carriedLocation,
-    StringType& carriedState,
+    std::string& carriedState,
     const std::string& liveLocation)
 {
     StringType noPluginId;
@@ -450,7 +426,7 @@ static void migrateLegacyAuSlot (
     juce::String& legacyXml,
     juce::String& legacyState,
     juce::String& nativeIdentifier,
-    juce::String& nativeState,
+    std::string& nativeState,
     PluginManager& manager)
 {
     if (nativeIdentifier.isNotEmpty()) return;
@@ -900,7 +876,7 @@ struct AudioEngine::MultisampleLoadState
         std::string resolvedPath;
         std::vector<std::uint8_t> restoredState;
         decltype (Track::nativeMultisamplePath) savedPath;
-        decltype (Track::nativeMultisampleStateBase64) savedState;
+        std::string savedState;
     };
     MultisampleLoader worker;
     std::uint64_t sessionGeneration = 1;
@@ -2322,7 +2298,7 @@ bool AudioEngine::requestManagedSfzRelink (int trackIndex, sfz::ManagedSfzLocato
     if (! original || original->sourceId != replacement.sourceId || original->packId != replacement.packId
         || track.frozen.load (std::memory_order_acquire)
         || (slot.getInstance() && slot.getInstance()->hasLoadedRuntime())) return false;
-    auto saved = decodeStoredStateBase64 (track.nativeMultisampleStateBase64.toStdString());
+    auto saved = decodeStoredStateBase64 (track.nativeMultisampleStateBase64);
     if (saved.unreadable) return false;
     if (saved.bytes.empty()) slot.saveState (saved.bytes);
     return requestNativeMultisampleLoad (trackIndex, {}, std::move (replacement), std::move (onDone), -1,
@@ -4254,7 +4230,7 @@ bool AudioEngine::visitNativePluginOwner (int owner, NativePluginFormat format, 
 void AudioEngine::normalizeAcceptedNativePluginIdentity (int owner, NativePluginFormat format)
 {
     visitNativePluginOwner (owner, format,
-        [&] (auto& slot, auto& location, auto& pluginId, auto& state, bool healthy, bool identifierOnly)
+        [&] (auto& slot, auto& location, auto& pluginId, std::string& state, bool healthy, bool identifierOnly)
         {
             if (! healthy || ! slot.isLoaded()) return false;
             const auto liveLocation = identifierOnly ? slot.getPluginId() : slot.getPath();
@@ -4266,15 +4242,8 @@ void AudioEngine::normalizeAcceptedNativePluginIdentity (int owner, NativePlugin
                     (Session::kNumTracks + Session::kNumAuxLanes * AuxLaneParams::kMaxLanePlugins) * 4);
                 // Repeated replacement beyond a load's slot budget remains conservatively dirty.
                 if (pluginNormalizations.size() < maxReceipts)
-                {
-                    std::string previousState;
-                    if constexpr (std::is_same_v<std::decay_t<decltype (state)>, std::string>)
-                        previousState = state;
-                    else
-                        previousState = state.toStdString();
                     pluginNormalizations.push_back ({ owner, format, slot.generation(), previousLocation,
-                        previousId, liveLocation, livePluginId, std::move (previousState) });
-                }
+                        previousId, liveLocation, livePluginId, state });
                 location = liveLocation.c_str();
                 pluginId = livePluginId.c_str();
                 return true;
@@ -4310,16 +4279,16 @@ bool AudioEngine::normalizePluginBaseline (PluginNormalizationBaseline& baseline
     {
         const auto& receipt = pluginNormalizations[sequence];
         const bool current = visitNativePluginOwner (receipt.owner, receipt.format,
-            [&] (auto& slot, const auto& location, const auto& pluginId, const auto& state,
+            [&] (auto& slot, const auto& location, const auto& pluginId, const std::string& state,
                   bool healthy, bool)
             {
-                if (! healthy || ! slot.isLoaded() || slot.generation() != receipt.generation)
+                if (! healthy || ! slot.isLoaded() || slot.generation() != receipt.generation
+                    || state != receipt.state)
                     return false;
                 if constexpr (std::is_same_v<std::decay_t<decltype (location)>, std::string>)
-                    return location == receipt.location && pluginId == receipt.pluginId && state == receipt.state;
+                    return location == receipt.location && pluginId == receipt.pluginId;
                 else
-                    return location.toStdString() == receipt.location && pluginId.toStdString() == receipt.pluginId
-                        && state.toStdString() == receipt.state;
+                    return location.toStdString() == receipt.location && pluginId.toStdString() == receipt.pluginId;
             });
         if (! current) continue;
         nlohmann::ordered_json* node = nullptr;

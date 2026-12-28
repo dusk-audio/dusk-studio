@@ -4,7 +4,7 @@ src/dsp/AuxLaneStrip.cpp	14
 src/dsp/AuxLaneStrip.h	19
 src/dsp/ChannelStrip.cpp	13
 src/dsp/ChannelStrip.h	17
-src/engine/AudioEngine.cpp	39
+src/engine/AudioEngine.cpp	35
 src/engine/AudioEngine.h	5
 src/engine/AudioPipelineSelfTest.cpp	22
 src/engine/BounceEngine.cpp	8
@@ -42,7 +42,7 @@ src/session/MidiBindings.h	8
 src/session/RegionEditActions.cpp	5
 src/session/RegionEditActions.h	2
 src/session/Session.cpp	6
-src/session/Session.h	41
+src/session/Session.h	36
 src/session/SessionSerializer.cpp	63
 src/session/SessionSerializer.h	12
 src/ui/AuxLaneComponent.cpp	71

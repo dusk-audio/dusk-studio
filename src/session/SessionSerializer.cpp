@@ -1259,12 +1259,12 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     if (t.nativeAuIdentifier.isNotEmpty())
     {
         obj["native_au_identifier"] = toStd (t.nativeAuIdentifier);
-        obj["native_au_state"]      = toStd (t.nativeAuStateBase64);
+        obj["native_au_state"]      = t.nativeAuStateBase64;
     }
     if (t.nativeMultisamplePath.isNotEmpty() || t.nativeMultisampleLocator)
     {
         obj["native_multisample_path"]  = toStd (t.nativeMultisamplePath);
-        obj["native_multisample_state"] = toStd (t.nativeMultisampleStateBase64);
+        obj["native_multisample_state"] = t.nativeMultisampleStateBase64;
         if (t.nativeMultisampleLocator)
             obj["native_multisample_managed"] = sfz::locatorToJson (*t.nativeMultisampleLocator);
     }
@@ -2478,7 +2478,7 @@ juce::String SessionSerializer::serialize (const Session& s)
             {
                 slot["native_clap_path"]   = toStd (lane.nativeClapPath[(size_t) p]);
                 slot["native_clap_plugin"] = toStd (lane.nativeClapPluginId[(size_t) p]);
-                slot["native_clap_state"]  = toStd (lane.nativeClapStateBase64[(size_t) p]);
+                slot["native_clap_state"]  = lane.nativeClapStateBase64[(size_t) p];
             }
             if (! lane.nativeLv2Path[(size_t) p].empty())
                 writeLv2ModelFields (slot, lv2ModelFields (lane, (size_t) p));
@@ -2486,12 +2486,12 @@ juce::String SessionSerializer::serialize (const Session& s)
             {
                 slot["native_vst3_path"]   = toStd (lane.nativeVst3Path[(size_t) p]);
                 slot["native_vst3_plugin"] = toStd (lane.nativeVst3PluginId[(size_t) p]);
-                slot["native_vst3_state"]  = toStd (lane.nativeVst3StateBase64[(size_t) p]);
+                slot["native_vst3_state"]  = lane.nativeVst3StateBase64[(size_t) p];
             }
             if (lane.nativeAuIdentifier[(size_t) p].isNotEmpty())
             {
                 slot["native_au_identifier"] = toStd (lane.nativeAuIdentifier[(size_t) p]);
-                slot["native_au_state"] = toStd (lane.nativeAuStateBase64[(size_t) p]);
+                slot["native_au_state"] = lane.nativeAuStateBase64[(size_t) p];
             }
             if (! lane.builtinUnitId[(size_t) p].empty())
             {

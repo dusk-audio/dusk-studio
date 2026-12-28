@@ -1318,10 +1318,10 @@ struct Track
     std::string nativeVst3PluginId;
     std::string nativeVst3StateBase64;
     juce::String nativeAuIdentifier;
-    juce::String nativeAuStateBase64;
+    std::string  nativeAuStateBase64;
     // Soundfont path (.sfz / .sf2) - the multisample rung has no plugin id.
     juce::String nativeMultisamplePath;
-    juce::String nativeMultisampleStateBase64;
+    std::string  nativeMultisampleStateBase64;
     std::optional<sfz::ManagedSfzLocator> nativeMultisampleLocator;
     // Built-in unit: the registry id is the whole identity, and the state blob
     // carries its parameter values.
@@ -1522,15 +1522,15 @@ struct AuxLane
     // builds without a given host round-trip its fields untouched.
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeClapPath;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeClapPluginId;
-    std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeClapStateBase64;
+    std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeClapStateBase64;
     std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeLv2Path;
     std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeLv2PluginId;
     std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeLv2StateBase64;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeVst3Path;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeVst3PluginId;
-    std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeVst3StateBase64;
+    std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeVst3StateBase64;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeAuIdentifier;
-    std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeAuStateBase64;
+    std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeAuStateBase64;
     std::array<std::string, AuxLaneParams::kMaxLanePlugins> builtinUnitId;
     std::array<std::string, AuxLaneParams::kMaxLanePlugins> builtinStateBase64;
 

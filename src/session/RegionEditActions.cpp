@@ -1196,7 +1196,7 @@ bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Imp
         if (! captureLiveState (engine, auSlot, state)) return false;
         s.auState = ! state.empty() ? CloneState::live (std::move (state))
             : carriedForLive ({ "AU", t.nativeAuIdentifier.toStdString(), {} }, { "AU", auSlot.getPluginId(), {} },
-                              t.nativeAuStateBase64.toStdString());
+                              t.nativeAuStateBase64);
         liveNativeCaptured = true;
     }
 #endif
@@ -1251,7 +1251,7 @@ bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Imp
         if (! carried && t.nativeAuIdentifier.isNotEmpty())
         {
             s.auIdentifier = t.nativeAuIdentifier;
-            s.auState = CloneState::carried (t.nativeAuStateBase64.toStdString());
+            s.auState = CloneState::carried (t.nativeAuStateBase64);
         }
 #endif
     }
@@ -1278,7 +1278,7 @@ bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Imp
     auto& msSlot = engine.getStrip (idx).getNativeMultisampleSlot();
     s.multisampleLocator = t.nativeMultisampleLocator;
     s.multisamplePath = t.nativeMultisamplePath;
-    s.multisampleState = CloneState::carried (t.nativeMultisampleStateBase64.toStdString());
+    s.multisampleState = CloneState::carried (t.nativeMultisampleStateBase64);
     // The editor can clear the soundfont in place, leaving a loaded slot with no
     // file - the live path decides, as in publishPluginStateForSave. applyTrack
     // reads an empty path as "no multisample", so a blob captured beside one

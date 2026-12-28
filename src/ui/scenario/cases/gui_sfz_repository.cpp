@@ -1744,7 +1744,7 @@ std::optional<ScenarioResult> runPortableRestore (GuiHost& host, ScenarioContext
         const auto& pack = *state->installed;
         ctx.expect (host.modalStackEmpty() && SessionSerializer::load (*written, sessionJson)
             && written->track (kStripIndex).nativeMultisamplePath.toStdString() == saved->path
-            && written->track (kStripIndex).nativeMultisampleStateBase64.toStdString() == saved->state
+            && written->track (kStripIndex).nativeMultisampleStateBase64 == saved->state
             && written->track (kStripIndex).nativeMultisampleLocator == pack.locatorFor (pack.instruments.front()),
             "Save replaced the portable reference with this computer's file");
         auto* instance = ctx.engine().getChannelStrip (kStripIndex).getNativeMultisampleSlot().getInstance();
@@ -1911,7 +1911,7 @@ std::optional<ScenarioResult> runRelink (GuiHost& host, ScenarioContext& ctx, bo
         {
             ctx.expect (track.nativeMultisampleLocator == relink->original
                 && track.nativeMultisamplePath.toStdString() == relink->originalPath
-                && track.nativeMultisampleStateBase64.toStdString() == relink->encoded,
+                && track.nativeMultisampleStateBase64 == relink->encoded,
                 "failed native relink changed the saved identity or controls");
             ctx.expect (! instance || ! instance->hasLoadedRuntime(), "failed native relink loaded an instrument");
             std::error_code error;
@@ -1939,7 +1939,7 @@ std::optional<ScenarioResult> runRelink (GuiHost& host, ScenarioContext& ctx, bo
             auto reopened = std::make_unique<Session>();
             ctx.expect (SessionSerializer::load (*reopened, file), "could not reopen the relinked session");
             ctx.expect (reopened->track (kStripIndex).nativeMultisampleLocator == relink->replacement
-                && reopened->track (kStripIndex).nativeMultisampleStateBase64.toStdString() == relink->encoded,
+                && reopened->track (kStripIndex).nativeMultisampleStateBase64 == relink->encoded,
                 "session round trip lost the relinked identity or controls");
         }
         ctx.expect (state->transport->requests.load() == state->requests, "native relink contacted a repository");
