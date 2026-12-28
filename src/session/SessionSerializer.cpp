@@ -3796,6 +3796,22 @@ std::set<std::filesystem::path> backupMediaPaths (const std::filesystem::path& o
 {
     namespace stdfs = std::filesystem;
     std::set<stdfs::path> media;
+// backups/ whole, as every folder of the session's. When it is a link the folder it
+// leads to is the user's, who may keep other things there, and only the session's
+// backups go along: none from another session's folder, or from a drive that is gone.
+bool listBackups (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& oldDir,
+                  const std::filesystem::path& newDir, FolderTree& tree)
+{
+    namespace stdfs = std::filesystem;
+    const auto folder = dusk::fs::nativeIOPath (oldDir / tree.name);
+    std::error_code ec;
+    if (stdfs::is_directory (stdfs::symlink_status (folder, ec))) return listFolderTree (res, oldDir, newDir, tree);
+    if (! stdfs::is_directory (folder, ec)) return true;
+    for (const auto& backup : sessionbackups::own (oldDir, ec))
+        tree.files.push_back (backup.filename());
+    return ! ec || copyFailed (res, oldDir / tree.name, newDir);
+}
+
     auto add = [&] (std::string stored)
     {
         if (stored.empty() || stored.find ('\0') != std::string::npos) return;
@@ -4340,7 +4356,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     const bool carriesMidi = ! midiSource.empty();
     const bool carriesBackups = ownsOldFolder && ! oldPath.empty();
     if ((carriesMidi && ! listFolderTree (res, midiSource, newPath, midiTree))
-        || (carriesBackups && ! listFolderTree (res, oldPath, newPath, backupsTree)))
+        || (carriesBackups && ! listBackups (res, oldPath, newPath, backupsTree)))
     {
         res.ok = false;
         return res;

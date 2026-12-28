@@ -91,6 +91,9 @@ std::vector<std::string> namesToRemove (std::vector<std::string> names,
 // not be read to its end, so some may be missing from the list.
 std::vector<std::filesystem::path> all (const std::filesystem::path& sessionDir, std::error_code& error);
 
+// The same, but none when a link makes the folder another session's backups.
+std::vector<std::filesystem::path> own (const std::filesystem::path& sessionDir, std::error_code& error);
+
 // Everything the session can be opened from that is there: its backups, its session.json
 // and its autosave, readable or not. An error means what it does for all.
 std::vector<std::filesystem::path> savedCopies (const std::filesystem::path& sessionDir, std::error_code& error);
