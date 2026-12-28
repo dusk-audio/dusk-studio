@@ -3272,7 +3272,7 @@ Two variants:
 - **When**: What you picked for a channel insert or an aux slot could not be loaded. The title says what it was: "Couldn't load CLAP plugin", "Couldn't load LV2 plugin", "Couldn't load VST3 plugin", "Couldn't load Audio Unit", "Couldn't load built-in unit" or "Couldn't load soundfont".
 - **Text**: "[name]: [reason]", or the reason alone for a soundfont.
 - **Buttons**: OK.
-- **Action**: Fix what the reason names, or pick something else. If the channel strip or aux lane is not prepared yet, it keeps the previous settings. A soundfont that fails to load leaves the old instrument playing. Other failures leave the insert empty.
+- **Action**: Fix what the reason names, or pick something else. If the channel strip or aux lane is not prepared yet, it keeps the previous settings. A soundfont that fails to load leaves the old instrument playing. Other load failures clear the previous plug-in. If hardware was selected, it stays selected.
 
 ### Bank load failed
 

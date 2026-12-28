@@ -1070,7 +1070,12 @@ std::optional<ScenarioResult> runPluginPicker (GuiHost& host, ScenarioContext& c
 
 const ScenarioRegistrar pluginPicker { Scenario {
     "gui.plugin_picker_filter_and_load", { "gui", "plugins" }, Needs::Engine | Needs::Gui,
-    {}, {}, 30000,
+   #if defined (__linux__) && DUSKSTUDIO_HAS_NATIVE_LV2
+    { "multi_bus.clap", "file_state.lv2" },
+   #else
+    { "multi_bus.clap" },
+   #endif
+    {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runPluginPicker (host, ctx); }
 } };
 
@@ -1843,7 +1848,7 @@ std::optional<ScenarioResult> runPickOpensNativeEditor (GuiHost& host, ScenarioC
 
 const ScenarioRegistrar pickOpensNativeEditor { Scenario {
     "gui.pick_opens_native_editor", { "gui", "plugins" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    { "no_window.clap" }, {}, 15000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runPickOpensNativeEditor (host, ctx); }
 } };
 
