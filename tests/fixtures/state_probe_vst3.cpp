@@ -101,6 +101,8 @@ public:
                                  ParameterInfo::kNoFlags, Probe::kNextAnswer, kB);
         parameters.addParameter (STR16 ("Quarters"), nullptr, 1, 0.0,
                                  ParameterInfo::kNoFlags, Probe::kQuarters, kB);
+        parameters.addParameter (STR16 ("Program"), nullptr, 1, 0.0,
+                                 ParameterInfo::kIsProgramChange, Probe::kProgram, kB);
         return kResultOk;
     }
 
@@ -211,10 +213,11 @@ public:
         report (*outChanges, Probe::kMeter, 0, peak);
         report (*outChanges, Probe::kMeter, data.numSamples - 1, peak);
         const float trigger = data.inputs[0].channelBuffers32[0][0];
-        if (trigger == Probe::kReportGain)
+        if (trigger == Probe::kReportGain || trigger == Probe::kReportProgram)
         {
             dspGain = Probe::kReportedGain;
             report (*outChanges, Probe::kGain, 0, dspGain);
+            if (trigger == Probe::kReportProgram) report (*outChanges, Probe::kProgram, 0, 1.0);
         }
         else if (trigger == Probe::kReportUndeclared)
             report (*outChanges, Probe::kUndeclared, 0, 1.0);

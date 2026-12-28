@@ -24,6 +24,7 @@ constexpr std::uint32_t kAnnounce = 16;       // set: process() announces new va
 constexpr std::uint32_t kStubborn = 17;       // set: the editor answers every gain it hears of with a full one
 constexpr std::uint32_t kNextAnswer = 18;     // the kStateAnswer that instances made from now on start with
 constexpr std::uint32_t kQuarters = 19;       // set: the controller has the gain only to the nearest quarter
+constexpr std::uint32_t kProgram = 20;        // reported with the gain of the program the processor changed to
 constexpr std::uint32_t kGroupA1 = 0x10001;
 constexpr std::uint32_t kGroupB1 = 0x10002;
 constexpr std::uint32_t kGroupA2 = 0x10003;
@@ -49,6 +50,7 @@ constexpr float kReportUndeclared = 0.25f;
 constexpr float kReportEmptyQueue = 0.125f;
 constexpr float kReportLatency = 0.03125f;
 constexpr std::uint32_t kNewLatency = 64;
+constexpr float kReportProgram = 0.015625f;   // the gain and the program
 // Or has it reject the block.
 constexpr float kRefuseBlock = 0.0625f;
 

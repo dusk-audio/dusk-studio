@@ -197,12 +197,19 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
         reconciledPreset.store (preset, std::memory_order_release);
     }
 
-    // A program the processor changed itself is announced the same way, after the report
-    // that has its values, and the controller hears those from the host alone. So a report
-    // is dropped only where the controller has moved the control by itself since the host
-    // last knew where it stood.
+    // What the controller holds once it has announced new values is what counts, but for one
+    // case: a synth built with JUCE that changes its program in a block announces that too,
+    // after the report with the program and its values, and its controller hears of those from
+    // the host alone. Then only what the controller has moved by itself is newer.
     void dropReportsFromBefore (std::uint64_t preset)
     {
+        const bool programUnheard = std::any_of (declared.get(), declared.get() + declaredCount, [&] (const DeclaredParam& param)
+        {
+            return param.isProgram && param.unheard.load (std::memory_order_acquire)
+                && param.reportedAt.load (std::memory_order_relaxed) < preset
+                && ! sameValue (param.current.load (std::memory_order_relaxed),
+                                controller->getParamNormalized ((Vst::ParamID) param.id));
+        });
         for (std::size_t i = 0; i < declaredCount; ++i)
         {
             auto& param = declared[i];
@@ -214,7 +221,8 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
             const bool moved = ! sameValue (before, param.shown) && ! (edited && sameValue (edited->value, param.shown));
             double reported = param.reported.load (std::memory_order_relaxed);
             const bool unheard = param.unheard.exchange (false, std::memory_order_acquire);
-            const bool superseded = moved && param.reportedAt.load (std::memory_order_relaxed) < preset;
+            const bool superseded = (moved || (unheard && ! programUnheard))
+                                 && param.reportedAt.load (std::memory_order_relaxed) < preset;
             // From here on the processor moving it back is a change. A block may be
             // reporting right now, and that one stands.
             if (superseded) param.reported.compare_exchange_strong (reported, param.shown, std::memory_order_relaxed);
@@ -259,6 +267,7 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
     {
         uint32_t id = 0;
         bool writable = false;
+        bool isProgram = false;
         // The value the processor last reported or the controller held, so process()
         // can tell a change of state apart from a meter or a repeated value.
         std::atomic<double> reported { 0.0 };
@@ -291,15 +300,22 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
 
     void rebuildDeclared()
     {
-        std::map<uint32_t, bool> writable;
+        struct Kind { bool writable = false, isProgram = false; };
+        std::map<uint32_t, Kind> kinds;
         for (const auto& p : params)
-            writable[p.id] = writable[p.id] || ! p.isReadOnly;
-        declared = std::make_unique<DeclaredParam[]> (writable.size());
-        declaredCount = 0;
-        for (const auto& [id, isWritable] : writable)
         {
-            declared[declaredCount].id = id;
-            declared[declaredCount++].writable = isWritable;
+            auto& kind = kinds[p.id];
+            kind.writable = kind.writable || ! p.isReadOnly;
+            kind.isProgram = kind.isProgram || p.isProgram;
+        }
+        declared = std::make_unique<DeclaredParam[]> (kinds.size());
+        declaredCount = 0;
+        for (const auto& [id, kind] : kinds)
+        {
+            auto& param = declared[declaredCount++];
+            param.id = id;
+            param.writable = kind.writable;
+            param.isProgram = kind.isProgram;
         }
         syncReportedValues();
     }
@@ -471,6 +487,7 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
             p.stepCount    = (int) pi.stepCount;
             p.canAutomate  = (pi.flags & Vst::ParameterInfo::kCanAutomate) != 0;
             p.isReadOnly   = (pi.flags & Vst::ParameterInfo::kIsReadOnly)  != 0;
+            p.isProgram    = (pi.flags & Vst::ParameterInfo::kIsProgramChange) != 0;
             current.push_back (std::move (p));
         }
         const std::lock_guard<std::mutex> lock (queueLock);

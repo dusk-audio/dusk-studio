@@ -721,8 +721,9 @@ TEST_CASE ("A VST3's edit controller gets what its processor reports",
     SECTION ("but not over a preset picked since")
     {
         // Between the block and the timer, with and without an edit of the host's before it.
+        // Two of the presets have a gain the controller held already.
         const bool edited = GENERATE (false, true);
-        const double preset = GENERATE (0.2, 0.9);
+        const double preset = GENERATE (0.2, 0.3, Probe::kDefaultGain, 0.9);
         CAPTURE (edited, preset);
         if (edited) probe.instance.setParamValue (Probe::kGain, 0.3);
         probe.process (Probe::kReportGain);
@@ -743,6 +744,21 @@ TEST_CASE ("A VST3's edit controller gets what its processor reports",
         blockAndTimer (Probe::kReportGain);
         CHECK_THAT (gain(), WithinAbs (Probe::kReportedGain, 1e-12));
         CHECK (probe.instance.stateRevision() > before);
+    }
+
+    SECTION ("nor over one picked after a program the processor changed")
+    {
+        double preset = 0.2;
+        SECTION ("with another gain") {}
+        SECTION ("with the gain it had, once the controller knows the program")
+        {
+            controller.setParamNormalized (Probe::kProgram, 1.0);
+            preset = Probe::kDefaultGain;
+        }
+        probe.process (Probe::kReportProgram);
+        controller.setParamNormalized (Probe::kPreset, preset);
+        probe.instance.moveWaitingChanges();
+        CHECK_THAT (gain(), WithinAbs (preset, 1e-12));
     }
 
     // A preset from a thread of the plug-in's own waits for the timer, and a block may
@@ -769,10 +785,11 @@ TEST_CASE ("A VST3's edit controller gets what its processor reports",
             probe.instance.setParamValue (Probe::kGain, 0.52);
             REQUIRE_THAT (gain(), WithinAbs (Probe::kDefaultGain, 1e-12));
         }
-        probe.process (Probe::kReportGain);
+        probe.process (Probe::kReportProgram);
         probe.handler().restartComponent (Steinberg::Vst::kParamValuesChanged);
         probe.instance.moveWaitingChanges();
         CHECK_THAT (gain(), WithinAbs (Probe::kReportedGain, 1e-12));
+        CHECK_THAT (probe.value (Probe::kProgram), WithinAbs (1.0, 1e-12));
     }
 
     // The controller has these. One that picks a preset by a parameter would pick it once
