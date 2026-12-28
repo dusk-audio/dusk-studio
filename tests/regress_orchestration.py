@@ -1108,16 +1108,28 @@ if [[ ${{@: -1}} == unlock ]]; then echo unlock >>'{screen}'; else echo allowed 
 
     held_trace = root / "held-trace.jsonl"
 
-    def held_run(hold):
+    def held_run(hold, *arguments):
         held_trace.write_text("")
-        process = subprocess.Popen(["/bin/bash", str(runners / "mac.sh")],
+        process = subprocess.Popen(["/bin/bash", str(runners / "mac.sh"), *arguments],
                                    env=dict(environment, REGRESS_TEST_HOLD=str(hold),
                                             REGRESS_TEST_TRACE=str(held_trace)),
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         return process, f"regress-{'1' * 8}-{process.pid}"
 
-    def building(run):
-        return '"command": "cmake"' in held_trace.read_text() and "--- build-app ---" in fed(run)
+    def wait_for_build(process, board=None):
+        # The interrupt tests need a live build after preflight and both
+        # configures. Give startup the same budget as configured_run.
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise AssertionError(("runner exited before the held build", process.returncode,
+                                      process.communicate(timeout=5)))
+            if '"command": "cmake", "args": ["--build"' in held_trace.read_text():
+                if board is None or "--- build-app ---" in fed(board):
+                    return
+            time.sleep(0.05)
+        raise AssertionError(("held build did not start", held_trace.read_text()[-1500:],
+                              fed(board) if board else []))
 
     def end_held_run(process, hold):
         hold.touch()
@@ -1201,7 +1213,7 @@ if [[ ${{@: -1}} == unlock ]]; then echo unlock >>'{screen}'; else echo allowed 
     hold = root / "board-hold"
     process, held = held_run(hold)
     try:
-        wait_for(lambda: building(held), "the board never heard of the build")
+        wait_for_build(process, held)
         output = f"pipe:[{os.fstat(process.stdout.fileno()).st_ino}]"
         feed_groups = set()
         for entry in Path("/proc").glob("[0-9]*"):
@@ -1255,7 +1267,7 @@ if [[ ${{@: -1}} == unlock ]]; then echo unlock >>'{screen}'; else echo allowed 
 
     process, held = held_run(hold)
     try:
-        wait_for(lambda: building(held), "the board never heard of the build")
+        wait_for_build(process, held)
         os.killpg(process.pid, signal.SIGINT)
         stdout, stderr = process.communicate(timeout=20)
     finally:
@@ -1381,12 +1393,9 @@ elif os.getenv('REGRESS_TEST_UNPUSHED'):
     assert "mac-preflight" in states[-1][1] and not passed.exists(), states
 
     sent.write_text("")
-    held_trace.write_text("")
-    process = subprocess.Popen(["/bin/bash", str(runners / "mac.sh"), "--report"],
-                               env=dict(environment, REGRESS_TEST_HOLD=str(hold), REGRESS_TEST_TRACE=str(held_trace)),
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    process, _ = held_run(hold, "--report")
     try:
-        wait_for(lambda: '"command": "cmake"' in held_trace.read_text(), "the run never came to the build")
+        wait_for_build(process)
         os.killpg(process.pid, signal.SIGINT)
         stdout, stderr = process.communicate(timeout=20)
     finally:
