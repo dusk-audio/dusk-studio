@@ -35,7 +35,7 @@ bool nearestGateIncludes (const std::string& source, const char* marker,
     const auto markerPos = source.find (marker);
     if (markerPos == std::string::npos) return false;
     const auto gatePos = source.rfind ("#if", markerPos);
-    if (gatePos == std::string::npos) return false;
+    if (gatePos == std::string::npos || source.find ("#endif", gatePos) < markerPos) return false;
     return source.substr (gatePos, markerPos - gatePos).find (requiredMacro)
         != std::string::npos;
 }
@@ -461,10 +461,9 @@ TEST_CASE ("Linux track clone keeps native CLAP identity and state",
 {
     const auto cloneSource = readSourceFile ("src/session/RegionEditActions.cpp");
     REQUIRE_FALSE (cloneSource.empty());
-    REQUIRE (nearestGateIncludes (cloneSource, "bool liveNativeCaptured",
+    REQUIRE (nearestGateIncludes (cloneSource, "captureNativeSlot (engine, \"CLAP\"",
                                   "DUSKSTUDIO_HAS_NATIVE_CLAP"));
-    REQUIRE (nearestGateIncludes (cloneSource,
-                                  "Replay exactly one native owner",
+    REQUIRE (nearestGateIncludes (cloneSource, "applyNativeSlot (engine, s.clap, \"CLAP\"",
                                   "DUSKSTUDIO_HAS_NATIVE_CLAP"));
     constexpr int kBlock = 64;
     const auto bundle = std::filesystem::u8path (
