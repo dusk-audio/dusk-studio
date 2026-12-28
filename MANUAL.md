@@ -767,7 +767,7 @@ The copy carries everything the session saves for the track, so it sounds and be
 - The mode and colour, and the name with **(copy)** after it.
 - The fader, pan, mute, solo, phase, fader group, bus assigns, and aux sends with their pre/post taps and bypass. The copy joins the source's fader group.
 - The gate, HPF, LPF, EQ and compressor, including the compressor type, **Sidechain** and **SC Listen**, and both sets of them when the track has recording and mixing settings (see *Print mode*). If the sidechain would point to the destination itself or form a loop through other tracks, the copy uses **None**.
-- The insert: the plugin or built-in unit with its settings, the insert bypass, or a hardware insert with its settings. A hardware insert keeps the same interface outputs and inputs, so both tracks feed the same outboard gear and each hears what comes back. Give the copy its own pair in **Edit hardware insert...** if you have one to spare. An LV2 plugin that keeps files with the session, such as a looper's recording, gets copies of its own. A plugin that is offline because its settings could not be read is offline in the copy too, and both keep those settings.
+- The insert: the plugin or built-in unit with its settings, the insert bypass, or a hardware insert with its settings. A hardware insert keeps the same interface outputs and inputs, so both tracks feed the same outboard gear and each hears what comes back. Give the copy its own pair in **Edit hardware insert...** if you have one to spare. An LV2 plugin that keeps files with the session, such as a looper's recording, gets copies of its own. A plugin that is offline, because it is not installed or its settings could not be read, is offline in the copy too, and both keep those settings and files.
 - The inputs, ARM, IN and PRINT, and on a MIDI track the MIDI port, channel and MIDI out.
 - The regions, the track's takes (with new ids of their own), and the MIDI regions with their take history.
 - The automation mode and every automation lane. The copy's lanes are its own, so editing them leaves the source's alone.
@@ -2628,7 +2628,7 @@ The File menu has three bounce commands:
 
   A track stem is that track's post-fader output — its full processed signal, without master-strip processing — so the whole set is mutually sample-aligned and track + bus + aux stems together reconstruct the pre-master mix. A track routed to a bus appears both as its own stem and (processed) inside the bus stem; re-import one or the other, not both. Mute and solo print as heard, so a muted track writes a silent stem.
 
-If a session uses **hardware inserts**, an offline render cannot run the external loop (it is detached from the audio interface), so those inserts would print dry. Bounce and stem flows therefore ask whether to run a **realtime bounce** instead: the session plays once through the interface at normal speed and the capture streams to disk, printing the hardware exactly as you hear it (minus the monitoring click, which never prints). Realtime bounces are always WAV, render at the device sample rate, and need the transport stopped to start. They run from any stage; started from **MASTERING**, one stops the mix that plays there and you hear the session instead. Choosing **Offline** keeps the fast render with the dry-insert warning. Because the transport genuinely rolls, MIDI Clock / MTC keep transmitting during a realtime bounce — chase-synced external gear starts with it, which is exactly what you want when that gear is part of the sound.
+If a session uses **hardware inserts**, an offline render cannot run the external loop (it is detached from the audio interface), so those inserts would print dry. Bounce and stem flows therefore ask whether to run a **realtime bounce** instead: the session plays once through the interface at normal speed and the capture streams to disk, printing the hardware exactly as you hear it (minus the monitoring click, which never prints). Realtime bounces are always WAV, render at the device sample rate, and need the transport stopped to start. They run from any stage; started from **MASTERING**, one stops the mix that plays there and you hear the session instead. If the audio device or its buffer size changes before one ends, it stops with "Audio device changed during the realtime bounce" and leaves the earlier file as it was. Choosing **Offline** keeps the fast render with the dry-insert warning. Because the transport genuinely rolls, MIDI Clock / MTC keep transmitting during a realtime bounce — chase-synced external gear starts with it, which is exactly what you want when that gear is part of the sound.
 
 The metronome never prints in any bounce: it is a monitoring aid, mixed in after the point every render captures.
 
@@ -3088,10 +3088,10 @@ The format for each entry:
 
 ### Session needs a newer Dusk Studio
 
-- **When**: The `session.json` you open was saved by a newer version of Dusk Studio, in a session format this version does not read.
+- **When**: The `session.json` you open was saved by a newer version of Dusk Studio, in a session format this version does not read. Also when you open an autosave or a backup from the folder of such a session, whatever its own format.
 - **Text**: "This session was saved by a newer version of Dusk Studio: [path]. It is in session format [file format], and this version reads formats up to [supported format]. Upgrade Dusk Studio to open it. Nothing was changed."
 - **Buttons**: OK.
-- **Action**: Open the session with the newer Dusk Studio. The alert offers no backup or autosave: opening an older state here would roll the session back, and the next save would replace the newer file. The session you had open stays as it was.
+- **Action**: Open the session with the newer Dusk Studio. The alert offers no backup or autosave: opening an older state here would roll the session back, and the next save would replace the newer file. To go back to an older state on purpose, move the newer `session.json` out of the folder first. The session you had open stays as it was.
 
 ### Save changes before quitting?
 

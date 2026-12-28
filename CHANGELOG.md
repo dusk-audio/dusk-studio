@@ -387,7 +387,8 @@ canonical source.
   offers it again.
 - **Recovery could roll back a session from a newer Dusk Studio.** With an
   autosave beside it, **Recover from autosave?** came before the version was
-  checked, and recovering replaced the newer `session.json`. The session is
+  checked, and recovering replaced the newer `session.json`. So did opening
+  that autosave, or an older backup from the folder, and saving. The session is
   left alone now, and the alert says to upgrade.
 - **An answer could go to the wrong session.** With another session opened from
   the file manager while Dusk Studio asked about a bounce, an export or a failed
@@ -446,15 +447,20 @@ canonical source.
   Dusk Studio stops the clone before it can lose an edit on the destination
   that Undo would need to restore. An LV2 plug-in that keeps files with the
   session, such as a looper, could be offline in the clone, which has copies of
-  its own now. Undoing a clone over an insert that was offline because its
-  settings could not be read brought the plug-in back at its defaults and
-  dropped those settings. It comes back offline with them now.
+  its own now, also when the plug-in is not installed. Undoing a clone over an
+  insert that was offline because its settings could not be read brought the
+  plug-in back at its defaults and dropped those settings. It comes back offline
+  with them now.
 - **Changing sessions could leave an export open on a hidden page.** A
   finished export now closes when another session opens. A browser left
   open in the previous session can no longer load or render the new mix.
 - **An LV2 plug-in could come back with another file.** Two files of one name
   from different folders could change places in it at the second save, and a
   duplicated track could take the wrong one of them.
+- **An LV2 plug-in's own file could drop out of the session.** A file it had
+  written again, such as a new loop, could be missing after the session was
+  reopened and saved a few times. With a file in a folder of the plug-in's own,
+  every save after a reopen failed for that plug-in.
 - **A bounce finished with notes missing when a soundfont lost a sample.** A
   sample that could no longer be read, on an unplugged drive for one, or whose
   file had become shorter, cut its notes short without a word. So did a read
@@ -549,6 +555,9 @@ canonical source.
 - **A realtime mixdown from MASTERING gave no file.** File > Mixdown or Bounce
   in real time, for a session with a hardware insert, captured nothing there and
   ended in an error. The session plays and prints from any stage now.
+- **A realtime stem bounce could crash as the audio device changed.** A larger
+  buffer size taken just as the bounce began overran the memory it records
+  into. The bounce stops with an error now and leaves the earlier files.
 - **A cancelled or failed render deleted the file it was to replace.**
   Cancelling a mixdown, bounce, stem bounce or realtime bounce, quitting
   during one or running out of disk space deleted the earlier file of that
