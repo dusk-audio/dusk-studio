@@ -624,8 +624,10 @@ scripts/regress.sh clean all             # remove what runs left on the Air and 
 ```
 
 The Windows guest and the Linux legs share this box, so they never run together:
-a Linux target stops at once while the `win11` guest is on, and the `release` run
-waits for it to be shut down before its Linux part.
+a Linux target stops at once while the `win11` guest compiles or runs a test, and
+the `release` run waits for that to end before its Linux part. An idle guest may
+stay on. The runner asks it over ssh, so one that is on but does not answer stops
+a Linux target too.
 
 `quick` and `standard` incrementally build both Linux trees.
 With no arguments, `quick` matches changed filenames since the merge base with
