@@ -1288,7 +1288,7 @@ sent = pathlib.Path({str(sent)!r})
 endpoint = next(arg for arg in sys.argv if arg.startswith('repos/'))
 if '/statuses/' in endpoint:
     fields = dict(arg.split('=', 1) for arg in sys.argv if '=' in arg)
-    if fields['state'] == 'success' and 'same files' not in fields['description']:
+    if fields['state'] == 'success':
         claim = pathlib.Path({str(claim_file)!r})
         token, stage = claim.read_text().splitlines()
         assert stage == 'reporting' and not (claim.parent / token).exists()
@@ -2202,6 +2202,14 @@ regress_capture_leg /opt/under-test/DuskStudio
             return subprocess.run(["/bin/bash", str(clean_root / "scripts/regress.sh"), "clean", "mac"],
                                   env=clean_environment, capture_output=True, text=True, timeout=30)
 
+        before = sorted(slots.iterdir())
+        result = clean_mac()
+        assert result.returncode == 0 and "[WARN] clean" in result.stdout, (result.stdout, result.stderr)
+        assert "warn: left alone, the claim lock" in result.stdout, result.stdout
+        assert sorted(slots.iterdir()) == before, result.stdout
+        (slots / "source-claim.lock").unlink()
+        clean_lock.close()
+
         result = clean_mac()
         assert not fixtures_down(), ("a process the clean had to leave alone is gone", fixtures_down())
         # A live process group that is not running the slot's own run (a
@@ -2213,12 +2221,11 @@ regress_capture_leg /opt/under-test/DuskStudio
         assert "removed the source claim" in result.stdout and "source-claim-111" in result.stdout, result.stdout
         assert "warn: left alone, the claim" in result.stdout and "source-claim-222" in result.stdout, result.stdout
         assert "dusk-studio-regress is checked out on regress-deadbeef" in result.stdout, result.stdout
-        assert "warn: left alone, the claim lock" in result.stdout, result.stdout
         for why in ("its caffeinate", "which it started, is alive", "still mounted"):
             assert f"error: left alone, " in result.stdout and why in result.stdout, (why, result.stdout)
         assert sorted(p.name for p in slots.iterdir()) == \
             ["configure-016-selection.sh", "other", "regress-live-333", "regress-orphan-555",
-             "source-claim-222", "source-claim-333", "source-claim.lock"], sorted(p.name for p in slots.iterdir())
+             "source-claim-222", "source-claim-333"], sorted(p.name for p in slots.iterdir())
         assert sorted(p.name for p in pkg.iterdir()) == \
             ["20261116-000001", "20261116-000002", "20261116-000003", "notes"]
         branches = git(checkout, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
@@ -2229,7 +2236,7 @@ regress_capture_leg /opt/under-test/DuskStudio
             os.killpg(fixtures[name].pid, signal.SIGKILL)
             fixtures[name].wait()
         wait_for(lambda: not running(orphan_member), "the orphan fixture's member outlived its group's kill")
-        clean_lock.close()
+        (slots / "source-claim.lock").touch()
         mounts.unlink()
         expired = time.time() - 660
         os.utime(reporting, (expired, expired))

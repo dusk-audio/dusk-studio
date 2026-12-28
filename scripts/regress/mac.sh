@@ -954,6 +954,7 @@ if grep -q '^claimed ' <<<"$preflight_out"; then
     if ((REPORT)); then
         if ((preflight_rc == 0)) && [[ -z "${DUSK_REGRESS_REBUILD:-}" && -f "$MAC_PASSED" ]] &&
                 read -r tested run counts <"$MAC_PASSED" && mac_can_reuse "$tested" "$run" "$counts"; then
+            mac_teardown || regress_die "could not retain the Mac checkout for the cached report"
             MAC_REPORT_ID="$run"
             mac_report success "${counts}; same files as ${tested:0:12}"
             echo "regress mac: ${HEAD_SHORT} has the files of ${tested:0:12}, which passed; GitHub has the result"
