@@ -95,21 +95,34 @@ public:
                                  ParameterInfo::kIsReadOnly, Probe::kGainsHeard, kB);
         parameters.addParameter (STR16 ("Announce"), nullptr, 1, 0.0,
                                  ParameterInfo::kNoFlags, Probe::kAnnounce, kB);
+        parameters.addParameter (STR16 ("Stubborn"), nullptr, 1, 0.0,
+                                 ParameterInfo::kNoFlags, Probe::kStubborn, kB);
+        parameters.addParameter (STR16 ("Next Answer"), nullptr, 3, 0.0,
+                                 ParameterInfo::kNoFlags, Probe::kNextAnswer, kB);
+        parameters.addParameter (STR16 ("Quarters"), nullptr, 1, 0.0,
+                                 ParameterInfo::kNoFlags, Probe::kQuarters, kB);
         return kResultOk;
     }
 
     tresult PLUGIN_API setParamNormalized (ParamID id, ParamValue value) override
     {
         if (id == Probe::kRefuseFlushes) refuseFlushes = value >= 0.5;
-        if (id == Probe::kStateAnswer)
-            stateAnswer = value > 0.9 ? kInternalError
-                        : value > 0.6 ? kResultFalse
-                        : value > 0.3 ? kNotImplemented : kResultOk;
+        if (id == Probe::kStateAnswer || id == Probe::kNextAnswer)
+            (id == Probe::kStateAnswer ? stateAnswer : nextAnswer)
+                = value > 0.9 ? kInternalError
+                : value > 0.6 ? kResultFalse
+                : value > 0.3 ? kNotImplemented : kResultOk;
         if (id == Probe::kGain)
         {
             ++gainsHeard;
             sendMeanwhile();
             if (isBehind()) return kResultOk;
+            if (SingleComponentEffect::getParamNormalized (Probe::kStubborn) >= 0.5)
+            {
+                turnKnob (1.0);
+                return kResultOk;
+            }
+            if (SingleComponentEffect::getParamNormalized (Probe::kQuarters) >= 0.5) value = std::round (value * 4.0) / 4.0;
         }
         if (id == Probe::kLatency && componentHandler != nullptr) componentHandler->restartComponent (kLatencyChanged);
         if (id == Probe::kKnob) turnKnob (value);
@@ -305,7 +318,8 @@ private:
     int32 flushes = 0, queueErrors = 0, activations = 0, gainsHeard = 0;
     uint32 latency = 0;
     bool active = false, refuseFlushes = false;
-    tresult stateAnswer = kResultOk;
+    static inline tresult nextAnswer = kResultOk;
+    tresult stateAnswer = nextAnswer;
 };
 } // namespace
 } // namespace Steinberg::Vst
