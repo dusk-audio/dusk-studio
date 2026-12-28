@@ -57,16 +57,16 @@ for run in "$base"/regress-*; do
     remove "the run folder" "$run"
 done
 
-# A source run's claim on a checkout names its run folder; with the folder gone
-# the claim is a leftover. The lock around claims is held for a moment only, and
-# a run lets go of it with the process that took it, so a lock file no one
-# holds is a leftover too; it goes while this holds it.
+# The checkout can still be claimed for the final GitHub post after the
+# footprint check has verified that the run folder is gone.
 for claim in "$base"/source-claim-*; do
     [[ -f "$claim" ]] || continue
     holder=""
     read -r holder <"$claim" || true
     if [[ -n "$holder" && -d "$base/$holder" ]]; then
         echo "warn: left alone, the claim $claim of $holder, whose run folder is still there"
+    elif grep -qx reporting "$claim" && perl -e 'exit(time - (stat $ARGV[0])[9] > 600 ? 1 : 0)' "$claim"; then
+        echo "warn: left alone, the claim $claim of $holder while it reports to GitHub"
     else
         remove "the source claim" "$claim"
     fi

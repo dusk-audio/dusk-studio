@@ -1276,6 +1276,10 @@ sent = pathlib.Path({str(sent)!r})
 endpoint = next(arg for arg in sys.argv if arg.startswith('repos/'))
 if '/statuses/' in endpoint:
     fields = dict(arg.split('=', 1) for arg in sys.argv if '=' in arg)
+    if fields['state'] == 'success' and 'same files' not in fields['description']:
+        claim = pathlib.Path({str(claim_file)!r})
+        token, stage = claim.read_text().splitlines()
+        assert stage == 'reporting' and not (claim.parent / token).exists()
     if fields['state'] == os.getenv('REGRESS_TEST_REFUSED'):
         sys.exit(1)
     with sent.open('a') as out:
@@ -1338,10 +1342,11 @@ elif os.getenv('REGRESS_TEST_UNPUSHED'):
     assert not any(call["args"][:1] == ["push"] or call["command"] == "cmake" for call in calls), calls
     # A newer failure on the target or on the tested commit rules out the old result.
     for previous, target in (("5", "5"), ("1", "6")):
+        passed.write_text(warnings)
         sent.with_name(previous * 40).write_text(f"{mac_check}\tfailure\tnewer run\n")
         result, calls, states = reported({"REGRESS_TEST_REPORT_SHA": target * 40, "REGRESS_TEST_BAD_SUITE": "window"})
         assert result.returncode != 0 and [state for state, _ in states] == ["pending", "failure"], states
-    passed.unlink()
+        assert not passed.exists()
 
     # Only the final POST failed. Close the pending check, then resend that run.
     result, calls, states = reported({"REGRESS_TEST_REFUSED": "success"})
@@ -1353,7 +1358,27 @@ elif os.getenv('REGRESS_TEST_UNPUSHED'):
     result, calls, states = reported({"DUSK_REGRESS_REBUILD": "1"})
     assert result.returncode == 0 and [s for s, _ in states] == ["pending", "success"], states
     assert any(c["command"] == "cmake" and "--clean-first" in c["args"] for c in calls), calls
-    passed.unlink()
+
+    with (locks / "mac.lock").open("a") as concurrent:
+        fcntl.flock(concurrent, fcntl.LOCK_SH)
+        for overrides in ({}, {"DUSK_REGRESS_REBUILD": "1"}):
+            result, calls, states = reported(overrides)
+            assert result.returncode != 0 and "mac host lock" in result.stderr and not states, (result, states)
+
+    holder.mkdir(parents=True)
+    (holder / "source").write_text(f"{configured_source}\n")
+    claim_file.write_text(holder.name + "\n")
+    for overrides in ({}, {"DUSK_REGRESS_REBUILD": "1"}):
+        result, calls, states = reported(overrides)
+        assert result.returncode != 0 and "another source run holds" in result.stderr and not states, (result, states)
+    shutil.rmtree(holder)
+    claim_file.write_text(holder.name + "\nreporting\n")
+    result, calls, states = reported({})
+    assert result.returncode != 0 and "another source run holds" in result.stderr and not states, (result, states)
+    claim_file.unlink()
+    result, calls, states = reported({"DUSK_REGRESS_REBUILD": "1", "REGRESS_TEST_DAF_DIRTY": "1"})
+    assert result.returncode != 0 and [s for s, _ in states] == ["pending", "failure"], (result, states)
+    assert "mac-preflight" in states[-1][1] and not passed.exists(), states
 
     sent.write_text("")
     held_trace.write_text("")
@@ -1556,6 +1581,7 @@ chmod +x "${@: -1}"
 
     # Only the macOS check comes from a commit status. A matching name in the wrong
     # list never counts, and nothing else on the commit may have failed.
+    (required_tools / "flock").unlink()
     shutil.copyfile(repo / "scripts/regress/github-checks.sh", linux_runners / "github-checks.sh")
     runs, statuses = linux_root / "check-runs", linux_root / "statuses"
     (required_tools / "gh").write_text(f"""#!/bin/sh
@@ -1592,6 +1618,18 @@ esac
             assert "[WARN] steady" in result.stdout, result.stdout
         assert passes or status == "success" or f"not green on GitHub: {mac_check}" in result.stderr, result.stderr
 
+    runs.write_text("\n".join(green) + "\n")
+    for description in ("another writer", cached_description.replace(retried, "0 on second try, 0 restarts"),
+                        cached_description):
+        if description == cached_description:
+            passed.unlink()
+        statuses.write_text(f"{mac_check}\tcompleted\tsuccess\t{description}\n")
+        result = subprocess.run(["bash", str(linux_runners / "github-checks.sh")],
+                                env=dict(child_environment, HOME=str(linux_root), XDG_CACHE_HOME=str(root / "runner-cache"),
+                                         PATH=f"{required_tools}:{os.environ['PATH']}"),
+                                capture_output=True, text=True, timeout=5)
+        assert result.returncode != 0 and "no matching Mac run" in result.stdout + result.stderr, result
+    passed.write_text(warnings)
     for other_app in ("", green[0].replace("github-actions", "another-app")):
         runs.write_text("\n".join(green[1:] + ([other_app] if other_app else [])) + "\n")
         statuses.write_text(f"{mac_check}\tcompleted\tsuccess\t{cached_description}\n"
@@ -2091,6 +2129,8 @@ regress_capture_leg /opt/under-test/DuskStudio
         (slots / "configure-016-selection.sh").write_text("not the runner's\n")
         (slots / "source-claim-111").write_text("regress-gone-1\n")
         (slots / "source-claim-222").write_text("regress-live-333\n")
+        reporting = slots / "source-claim-333"
+        reporting.write_text("regress-finished-1\nreporting\n")
         clean_lock = open(slots / "source-claim.lock", "a")
         fcntl.flock(clean_lock, fcntl.LOCK_EX)
         for name, marked in (("20261021-223044", False), ("20261115-123300", True), ("notes", False),
@@ -2169,7 +2209,7 @@ regress_capture_leg /opt/under-test/DuskStudio
             assert f"error: left alone, " in result.stdout and why in result.stdout, (why, result.stdout)
         assert sorted(p.name for p in slots.iterdir()) == \
             ["configure-016-selection.sh", "other", "regress-live-333", "regress-orphan-555",
-             "source-claim-222", "source-claim.lock"], sorted(p.name for p in slots.iterdir())
+             "source-claim-222", "source-claim-333", "source-claim.lock"], sorted(p.name for p in slots.iterdir())
         assert sorted(p.name for p in pkg.iterdir()) == \
             ["20261116-000001", "20261116-000002", "20261116-000003", "notes"]
         branches = git(checkout, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
@@ -2182,9 +2222,11 @@ regress_capture_leg /opt/under-test/DuskStudio
         wait_for(lambda: not running(orphan_member), "the orphan fixture's member outlived its group's kill")
         clean_lock.close()
         mounts.unlink()
+        expired = time.time() - 660
+        os.utime(reporting, (expired, expired))
         result = clean_mac()
         assert result.returncode == 0 and "[WARN] clean" in result.stdout, (result.stdout, result.stderr)
-        assert "5 removed" in result.stdout and "checked out on regress-a772befe" in result.stdout, result.stdout
+        assert "6 removed" in result.stdout and "checked out on regress-a772befe" in result.stdout, result.stdout
         assert "removed the claim lock" in result.stdout, result.stdout
         assert sorted(p.name for p in slots.iterdir()) == \
             ["configure-016-selection.sh", "other", "regress-live-333", "source-claim-222"]

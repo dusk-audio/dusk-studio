@@ -698,11 +698,13 @@ case may only skip for the reason `tools/gui-case-skips.tsv` lists for the Mac.
   dependency pins from that commit and sends the same commit to the Air.
 - A successful run saves its commit, run ID, retry counts and full warnings under
   `${XDG_CACHE_HOME:-~/.cache}/dusk-regress/mac-passed.d/<tree>`. GitHub shows
-  the counts for both suites combined. The release check prints the details on
-  the machine that ran the tests and warns when those details are unavailable.
+  the counts for both suites combined. Run the release check on that workstation.
+  It checks the run ID and counts against this record for the exact tree and
+  prints any warnings. If the record is missing, run `--report` again.
 - Run `--report` again on `main` after a squash merge. The runner reuses a pass
   only for identical files and checks the current Mac status of both commits
-  first. A newer failure requires another run. If GitHub failed to accept the
+  first. Even a resend needs the Air free for preflight. It takes no desktop
+  time. A newer failure requires another run. If GitHub failed to accept the
   result, repeat `--report` on the tested commit to resend it.
 - The run needs the Air's desktop for about 25 minutes, so nobody can use the Air
   meanwhile. Its own screen shows how far it is.
@@ -860,7 +862,8 @@ process:
 
 - On the Air, the run folders under `~/.cache/dusk-regress/regress-*` whose
   process group is gone, the source claims (`source-claim-*`) whose run folder
-  is gone, the claim lock when no run holds it, the `regress-<sha>` and
+  is gone and whose reporting window has ended, the claim lock when no run
+  holds it, the `regress-<sha>` and
   `regress-pkg-<sha>` branches no
   worktree has checked out, and the package run folders under
   `~/dusk-regress-pkg` (a `.dusk-regress-run` marker or a `<date>-<time>` name).
@@ -1609,7 +1612,9 @@ back, since another run has it. While `mac-restore` has not put the checkout
 back, the run keeps its folder and its claim, so no other run takes the checkout
 from under the retry at exit; if that retry fails too, both stay and the run
 says so. Otherwise the claim goes at the exit, under the same lock, so a run
-that took it over in between keeps it. The lock is a `flock` the node's perl
+that took it over in between keeps it. A reporting run marks its claim before
+the footprint check deletes its folder. The claim then lasts through the final
+GitHub post, expiring after 600 seconds if the runner crashes. The lock is a `flock` the node's perl
 takes on the shell's descriptor (macOS has no `flock(1)`), so it ends with the
 process that holds it and a run that dies inside leaves nothing to break; the
 holder removes the file as it lets go. `clean mac` removes claims whose run

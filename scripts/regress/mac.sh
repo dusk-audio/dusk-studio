@@ -76,7 +76,9 @@ done
 [[ "$FREE_COLD_GB" =~ ^[0-9]+$ && "$FREE_WARM_GB" =~ ^[0-9]+$ ]] \
     || regress_die "DUSK_REGRESS_MAC_FREE_COLD_GB and DUSK_REGRESS_MAC_FREE_WARM_GB are whole numbers of GB"
 regress_require ssh git timeout flock
-regress_host_lock mac shared || regress_die "could not take the mac host lock"
+lock_mode=shared
+if ((REPORT)); then lock_mode=exclusive; fi
+regress_host_lock mac "$lock_mode" || regress_die "could not take the mac host lock"
 cd "$REPO_ROOT"
 
 HEAD_SHA="$(git rev-parse HEAD)"
@@ -93,12 +95,13 @@ for MAC_CHECK in "${REGRESS_REQUIRED_CHECKS[@]}"; do [[ "$MAC_CHECK" != *macOS* 
 MAC_REPORTED=1
 mac_report() {
     local description="Mac ${MAC_REPORT_ID}: $2"
+    [[ ! -f "$MAC_CLAIM_LOST" ]] || return 1
     timeout --foreground -k 5 90 gh api --silent -X POST "repos/${REPO_SLUG}/statuses/${HEAD_SHA}" \
         -f "state=$1" -f "context=${MAC_CHECK}" -f "description=${description:0:140}" || return 1
     [[ "$1" == pending ]] || MAC_REPORTED=1
 }
 mac_latest() {
-    gh api --paginate "repos/${REPO_SLUG}/commits/$1/status?per_page=100" \
+    timeout --foreground -k 5 90 gh api --paginate "repos/${REPO_SLUG}/commits/$1/status?per_page=100" \
         --jq '.statuses[] | [.context, .state, .description // ""] | @tsv' \
         | awk -F'\t' -v name="$MAC_CHECK" '$1 == name { print $2, $3 }'
 }
@@ -123,13 +126,6 @@ if ((REPORT)); then
     gh api --silent "repos/${REPO_SLUG}/commits/${HEAD_SHA}" || regress_die "GitHub does not have ${HEAD_SHORT}; push it first"
     HEAD_TREE="$(git rev-parse "${HEAD_SHA}^{tree}")"
     MAC_PASSED="${XDG_CACHE_HOME:-$HOME/.cache}/dusk-regress/mac-passed.d/$HEAD_TREE"
-    if [[ -z "${DUSK_REGRESS_REBUILD:-}" && -f "$MAC_PASSED" ]] &&
-            read -r tested run counts <"$MAC_PASSED" && mac_can_reuse "$tested" "$run" "$counts"; then
-        MAC_REPORT_ID="$run"
-        mac_report success "${counts}; same files as ${tested:0:12}"
-        echo "regress mac: ${HEAD_SHORT} has the files of ${tested:0:12}, which passed; GitHub has the result"
-        exit 0
-    fi
 fi
 MAC_PREV_BRANCH=""
 MAC_PREV_COMMIT=""
@@ -161,6 +157,12 @@ MAC_CLAIMED=0
 # is no stale lock to break. claim_unlock removes the file while it still holds
 # it, so a run that opened the old file finds it gone and opens the new one.
 MAC_CLAIM_LOCK=$(cat <<'REMOTE'
+claim_path() {
+    local key
+    key="$(printf '%s' "$1" | cksum | awk '{ print $1 }')" || return 1
+    [[ -n "$key" ]] || return 1
+    printf '%s' "$HOME/.cache/dusk-regress/source-claim-$key"
+}
 claim_lock() {
     local lock="$HOME/.cache/dusk-regress/source-claim.lock" rc
     while :; do
@@ -214,7 +216,7 @@ for key in REGRESS_BUILD REGRESS_TEST_BUILD; do
     export "$key"
 done
 umask 077
-REGRESS_CLAIM="$HOME/.cache/dusk-regress/source-claim-$(printf '%s' "$REGRESS_SOURCE" | cksum | awk '{ print $1 }')"
+REGRESS_CLAIM="$(claim_path "$REGRESS_SOURCE")"
 export REGRESS_CLAIM
 claim_locked=0
 if [[ "$REGRESS_CLAIMED" == 1 ]]; then
@@ -397,14 +399,22 @@ MAC_TORN_DOWN=0
 # too, which only the exit does: a restore retried there still needs it. The
 # status board calls the Air free once no claim is left.
 mac_teardown() {
-    local release="${1:-0}" command
+    local release="${1:-0}" command rc=0
     ((!MAC_TORN_DOWN || release)) || return 0
     if [[ -f "$MAC_RUN_BLOCKED" ]]; then
         echo "error: ~/.cache/dusk-regress/${MAC_RUN_TOKEN} stays on the node, and with it the run's claim on the checkout: a call there was never acknowledged" >&2
         return 1
     fi
-    printf -v command 'exec bash -c %q dusk-teardown %q %q' "${MAC_CLAIM_LOCK}"'
+    printf -v command 'exec bash -c %q dusk-teardown %q %q %q' "${MAC_CLAIM_LOCK}"'
 run="$HOME/.cache/dusk-regress/$1"
+if [[ "$2" == 0 && "$3" == 1 ]]; then
+    claim_lock || exit 1
+    trap claim_unlock EXIT
+    source_dir="$(cat "$run/source")" || exit 76
+    claim="$(claim_path "$source_dir")" || exit 76
+    read -r holder <"$claim" && [[ "$holder" == "$1" ]] || exit 76
+    echo reporting >>"$claim" || exit 1
+fi
 if [[ -d "$run" ]]; then
     [[ ! -e "$run/pid" ]] || { echo "error: $run has a pid file, so a call there may still run" >&2; exit 75; }
     rm -rf "$run"
@@ -421,8 +431,10 @@ for claim in "${claims[@]}"; do
     [[ "$holder" != "$1" ]] || rm -f "$claim"
 done
 claim_unlock
-' "$MAC_RUN_TOKEN" "$release"
-    timeout --foreground 120 ssh "${SSH_OPTS[@]}" "$MAC_HOST" "$command" </dev/null || return 1
+' "$MAC_RUN_TOKEN" "$release" "$REPORT"
+    timeout --foreground 120 ssh "${SSH_OPTS[@]}" "$MAC_HOST" "$command" </dev/null || rc=$?
+    if ((rc == 76)); then touch "$MAC_CLAIM_LOST"; fi
+    ((rc == 0)) || return 1
     MAC_TORN_DOWN=1
 }
 # While the checkout is not back, the run keeps its folder and claim, so no
@@ -517,8 +529,13 @@ holder=""
 if [[ -f "$REGRESS_CLAIM" ]]; then read -r holder <"$REGRESS_CLAIM" || true; fi
 if [[ -n "$holder" && "$holder" != "$REGRESS_TOKEN" ]]; then
     holder_age="$(age "$base/$holder" || echo 999999)"
+    # The final GitHub status follows the cleanup check, when the run folder
+    # is gone. Keep the claim until exit, with the same timeout on a crash.
+    if grep -qx reporting "$REGRESS_CLAIM"; then
+        holder_age="$(age "$REGRESS_CLAIM" || echo 999999)"
+    fi
     if pid="$(running_in "$base/$holder")" || ((holder_age <= 600)); then
-        echo "error: another source run holds $REGRESS_SOURCE: $holder (${pid:+process group $pid, }its folder written ${holder_age} s ago); this run leaves the checkout alone" >&2
+        echo "error: another source run holds $REGRESS_SOURCE: $holder (${pid:+process group $pid, }last active ${holder_age} s ago); this run leaves the checkout alone" >&2
         exit 1
     fi
     echo "taking over the claim of $holder, whose run is gone"
@@ -934,6 +951,19 @@ preflight_rc=0
 preflight_out="$(leg_preflight)" || preflight_rc=$?
 # Not for a run that was refused the checkout: the board belongs to the run that has it.
 if grep -q '^claimed ' <<<"$preflight_out"; then
+    if ((REPORT)); then
+        if ((preflight_rc == 0)) && [[ -z "${DUSK_REGRESS_REBUILD:-}" && -f "$MAC_PASSED" ]] &&
+                read -r tested run counts <"$MAC_PASSED" && mac_can_reuse "$tested" "$run" "$counts"; then
+            MAC_REPORT_ID="$run"
+            mac_report success "${counts}; same files as ${tested:0:12}"
+            echo "regress mac: ${HEAD_SHORT} has the files of ${tested:0:12}, which passed; GitHub has the result"
+            MAC_SUMMARISED=1
+            exit 0
+        fi
+        MAC_REPORTED=0
+        rm -f "$MAC_PASSED"
+        mac_report pending "Running on the Mac"
+    fi
     if ((HANDS_ON)); then
         mac_board_start "push-head build-app real-input mac-restore"
     elif ((GUI)); then
@@ -953,13 +983,10 @@ if ((preflight_rc == 0)); then
         || regress_die "preflight did not report the source directory, branch and commit"
     regress_record "mac-preflight" "PASS" "$((SECONDS - preflight_start))" \
         "was on ${MAC_PREV_BRANCH}"
-    if ((REPORT)); then
-        mac_report pending "Running on the Mac"
-        MAC_REPORTED=0
-    fi
 else
     regress_record "mac-preflight" "FAIL" "$((SECONDS - preflight_start))" \
         "exit ${preflight_rc}"
+    ((MAC_REPORTED)) || mac_report failure "Did not pass on the Mac: mac-preflight"
     mac_summary || true
     exit 1
 fi
