@@ -43,8 +43,8 @@ Each line below is a check somebody can run and get a yes or a no.
   `main`.
 - `tools/juce-gate.sh` passes. Counts may fall. They may not rise.
 - `scripts/run-selftest-xvfb.sh` passes on a private display, and CI runs the
-  headless self-test on the Linux, arm64 and macOS build jobs and in the Linux
-  and macOS release jobs. The Windows jobs do not run it. The Windows leg of
+  headless self-test on the Linux and arm64 build jobs and in the Linux
+  and macOS release jobs; the macOS check on the build Mac runs it too. The Windows jobs do not run it. The Windows leg of
   the regression runner runs it against an installed package
   (`phase1-selftest`), with the IPC self-test beside it (`ipc-selftest`).
 - The post-download smoke test passes against the published artifact on each
@@ -111,7 +111,7 @@ post-1.0 under decision 0001; decision 0002 has since resumed that work.
 | - | [Model] Remove framework types from session, serialization, undo | post-1.0 | Framework-removal campaign. |
 | - | [Platform] Replace remaining core utilities and application services | post-1.0 | Framework-removal campaign. |
 | - | [Final gate] Remove the framework from CMake, CI, packaging, tests, docs | post-1.0 | Framework-removal campaign. |
-| - | Route macOS builds to the dusk-mac-air self-hosted runner | post-1.0 | Cost optimisation with no user-visible effect, and the runner is offline. |
+| - | Run the macOS checks on the build Mac | done | `scripts/regress.sh mac --report` runs them there and sends GitHub the required check. No self-hosted runner, because the repository is public. The disk image is still built on a GitHub machine. |
 | 340 | Change Tape Machine to use the Tape Machine 2 plugin | 1.0 | The built-in colour insert (#75) runs this core, and the master bus cannot run a different one from the same donor path. Landed with a tone regression pinning the new voicing. |
 | 341 | Change EQ DSP to 4K-EQ-2 DSP | done | The channel EQ runs the 4K EQ 2 core. Landed with a tone regression pinning the new voicing. The bus EQ has since moved to its own Tone EQ (#705). |
 | - | Change compressors to use Multi-Comp-2 DSP | deferred (1.1) | Moved to 1.1 on 2026-09-15: the Multi-Comp 2 core is not finished in the plugins repo, so 1.0 ships the current compressor core. |
@@ -225,7 +225,7 @@ roughly 110 to 160 hours.
 | Linux arm64 | `raspberry-pi-build.yml` | Build + tests (GCC Release, Ubuntu 22.04, arm64) |
 | Linux TSan | `linux-sanitizer.yml` | Catch2 tests (TSan, Ubuntu 22.04) |
 | Linux ASan + UBSan | `linux-sanitizer.yml` | Catch2 tests (ASan + UBSan, Ubuntu 26.04) |
-| macOS arm64 | `macos-build.yml` | Build + tests (clang Release, macOS arm64) |
+| macOS arm64 | none: `scripts/regress.sh mac --report` | Build + tests (clang Release, macOS arm64) |
 | Windows x64 | `windows-tests.yml` | Catch2 tests (MSVC x64 Release, Windows) |
 | Coupling gate | `linux-build.yml` | De-JUCE ratchet |
 
@@ -251,8 +251,8 @@ How it runs in CI:
 - `linux-sanitizer.yml` runs the same suite twice, once under TSan and once
   under ASan and UBSan, split over two and three machines.
 - `raspberry-pi-build.yml` runs it on `ubuntu-22.04-arm`.
-- `macos-build.yml` runs it, the self-tests, the headless scenarios and the
-  window suite in parts on `macos-26`.
+- `scripts/regress.sh mac --report` runs it, the self-tests, the headless scenarios
+  and the window suite on the build Mac, and sends the result as a commit status.
 - `windows-tests.yml` runs the same on `windows-2022`. Before `ctest` it greps
   the `ctest -N` inventory for four named `ipc-stub` cases and eight named
   `FileImporter` cases, so a build that silently drops those Windows
@@ -359,6 +359,5 @@ release.
   targets.
 - MIDI take folders and Flatten. Both were dropped; audio comping
   shipped in 0.15 as take folders.
-- Self-hosted macOS build routing.
 - Any feature not named in the definition of done above. New feature requests
   arriving during the 1.0 push get `post-1.0` on sight.

@@ -484,7 +484,7 @@ RTSan (Clang's RealtimeSanitizer) checks the audio thread rules at run time. A f
 
 ### CI
 
-`.github/workflows/` builds Release on Linux (amd64 + arm64), macOS, and Windows, and runs the Catch2 suite via ctest. On Linux amd64, macOS and Windows it also runs the self-tests, the headless scenarios and the window suite in parts, and on Linux the desktop legs (Part 9b, "What GitHub runs"). It runs ASan/TSan variants on Linux, and an RTSan build of the app through the self-test and the headless scenarios. If CI is red and local is green, it's almost always a dependency-discovery flag difference (`DUSKSTUDIO_SKIP_FORK_CHECK`, explicit `JUCE_PATH`/`DUSK_PLUGINS_PATH`).
+`.github/workflows/` builds Release on Linux (amd64 + arm64) and Windows, and runs the Catch2 suite via ctest. macOS is checked on the build Mac instead, with `scripts/regress.sh mac --report` (Part 9b). On Linux amd64 and Windows GitHub also runs the self-tests, the headless scenarios and the window suite in parts, and on Linux the desktop legs (Part 9b, "What GitHub runs"). It runs ASan/TSan variants on Linux, and an RTSan build of the app through the self-test and the headless scenarios. If CI is red and local is green, it's almost always a dependency-discovery flag difference (`DUSKSTUDIO_SKIP_FORK_CHECK`, explicit `JUCE_PATH`/`DUSK_PLUGINS_PATH`).
 
 ---
 
@@ -572,11 +572,12 @@ General approach: reproduce in a test if at all possible (the suite runs in mill
 
 ## Part 9b - Regression run across platforms
 
-GitHub does the bulk of the testing. Every push to a pull request is compiled on
-Linux, macOS and Windows, and each system's unit tests and window suite run
-there, split over machines that work side by side, as do the self-tests, the
-headless scenarios and the desktop legs of Linux. What is left
-for the computers here is what GitHub's machines cannot do: the speed checks,
+GitHub tests Linux and Windows. Every push to a pull request is compiled on both,
+and each system's unit tests and window suite run there, split over machines that
+work side by side, as do the self-tests, the headless scenarios and the desktop legs
+of Linux. The M3 Air does all of that for macOS, when `scripts/regress.sh mac --report`
+is started here. What is left for the computers here besides is what GitHub's machines
+cannot do: the speed checks,
 which need this box's processor, the cases that need the ALSA sequencer or
 realtime priority, and those that need a real mouse and keyboard on macOS and
 Windows. `scripts/regress.sh` runs them, and can still run a whole platform by
@@ -588,11 +589,12 @@ prompts, and each one either recreates its inputs or checks them.
 | When | Command | What runs |
 |---|---|---|
 | before a push | `scripts/regress.sh prepush` | the MSVC hazard check and the tests the changes touch, on this box |
-| after a push | none | GitHub: everything in "What GitHub runs" below |
+| after a push | `scripts/regress.sh mac --report` | the macOS check on the Air, about 35 minutes; GitHub does everything in "What GitHub runs" below by itself |
 | before a tag | `scripts/regress.sh release` | GitHub's checks of HEAD have to be green; then the hands-on runs on the Mac, in the Windows guest and on this box, one after another |
 
 ```bash
 scripts/regress.sh prepush               # before a push
+scripts/regress.sh mac --report          # after a push: the macOS check
 scripts/regress.sh hands-on mac          # what GitHub cannot do, one system at a time
 scripts/regress.sh hands-on windows
 scripts/regress.sh hands-on linux
@@ -609,7 +611,7 @@ scripts/regress.sh linux --scenarios-only
 scripts/regress.sh linux --tarball /path/to/dusk-studio-X.Y.Z-Linux-x86_64.tar.xz
 scripts/regress.sh linux --release-run 1234567890
 scripts/regress.sh mac
-scripts/regress.sh mac --gui-scenarios   # plus the window suite, when GitHub has no Mac
+scripts/regress.sh mac --gui-scenarios   # the run of --report, without telling GitHub
 scripts/regress.sh mac --dmg /path/to/dusk-studio-X.Y.Z-macOS-arm64.dmg
 scripts/regress.sh mac --release-run 1234567890
 scripts/regress.sh mac --window-activation-only
@@ -644,27 +646,22 @@ selectors.
 
 ### What GitHub runs
 
-`linux-build.yml`, `macos-build.yml` and `windows-tests.yml` have the same shape.
+`linux-build.yml` and `windows-tests.yml` have the same shape.
 One job builds the app and another builds and runs the Catch2 suite, side by side.
-On Linux and macOS the app goes to the jobs after it through the Actions cache and is
+On Linux the app goes to the jobs after it through the Actions cache and is
 deleted from there when the run has passed; it is never offered as a download, because
-those builds are not free. A failed run keeps it, so that **Re-run failed jobs** finds
+that build is not free. A failed run keeps it, so that **Re-run failed jobs** finds
 it, until GitHub drops it. On Windows it is the artifact `duskstudio-windows-x64`, kept
 for three days, which is where `hands-on windows` gets it.
 
 | Job | What it proves |
 |---|---|
-| Window suite, part *n* of *m* | an even share of the `gui` cases, dealt by the times in `tools/gui-case-times.tsv`, on macOS first by those in `gui-case-times-mac.tsv`. A case that fails, or skips for a reason that is not on the list, runs once more alone; if it passes then, the summary lists it as unsteady, and if not, the check fails. An app that closes badly after its last case fails the part, whatever the second try says. |
-| Self-test + scenarios | the audio and the sandbox self-test and every headless scenario. On macOS these are steps of the window suite's part 1, because the account gets five Macs at once. |
+| Window suite, part *n* of *m* | an even share of the `gui` cases, dealt by the times in `tools/gui-case-times.tsv`. A case that fails, or skips for a reason that is not on the list, runs once more alone; if it passes then, the summary lists it as unsteady, and if not, the check fails. An app that closes badly after its last case fails the part, whatever the second try says. |
+| Self-test + scenarios | the audio and the sandbox self-test and every headless scenario. |
 | Desktop legs (Linux only) | the native-\* legs, `a11y-probe`, the black-box and file-drop legs and `capture-screenshots` of the table under "Linux" below, each in its private session on Ubuntu 26.04. `scripts/regress/native-legs.sh` runs them there, and a leg that would skip fails. |
 | the last job | the name the branch rules ask for. It fails unless every job before it succeeded and `scripts/regress/gui_parts.py check` finds that each case the app lists ran exactly once, and that the skipped ones are those in `tools/gui-case-skips.tsv`, with the reasons given there. |
 
-GitHub cancels a job that no machine picks up within 15 minutes, which at busy
-hours happens to the macOS ones. `macos-retry.yml` then starts such a run again, up
-to three times, and leaves alone one that failed on a machine. GitHub takes that
-workflow from `main`, whatever branch the run is for.
-
-A case GitHub's machines cannot run is a row in `tools/gui-case-skips.tsv`: the
+A case these machines or the Air cannot run is a row in `tools/gui-case-skips.tsv`: the
 system, the case and the reason the app prints. A new skip fails the check until
 it has its row, and so does a row whose case ran. When the parts drift apart, take
 new times from a run's results with `python3 scripts/regress/gui_parts.py times`.
@@ -680,6 +677,34 @@ An unsteady case leaves the check green. Two cases that disturb each other look
 the same, because the second try runs without the first case, so look into one
 that comes back. `scripts/regress.sh release` repeats the unsteady cases of HEAD
 as a `WARN`.
+
+### The macOS check
+
+GitHub's own Macs run no checks. In December 2026 it often had none free: a job that
+no machine picks up within 15 minutes is cancelled, and so a pull request could wait
+for hours without a result. Only `release.yml` still takes one, for the disk image.
+
+```bash
+TMPDIR="$HOME/dusk-scratch/tmp" scripts/regress.sh mac --report
+```
+
+runs the source leg under "macOS" below with everything in it, and sends the result to
+GitHub as a commit status named `Build + tests (clang Release, macOS arm64)`, which is
+the check the branch rules ask for. The status goes yellow when the run starts, red when
+a leg fails or is skipped, or when the run is stopped, and green when every leg passed. A
+case may only skip for the reason `tools/gui-case-skips.tsv` lists for the Mac.
+
+- The commit has to be on GitHub, and the working tree clean. A new push needs a new run,
+  because the status belongs to one commit.
+- The runner keeps the tree of every commit that passed in
+  `~/.cache/dusk-regress/mac-passed`. A squash merge makes a commit with the same files,
+  so `--report` on `main` afterwards sends the result within seconds and runs nothing.
+- The run needs the Air's desktop for about 25 minutes, so nobody can use the Air
+  meanwhile. Its own screen shows how far it is.
+- It runs whatever code the commit has, on a machine of the maintainer's. Read a pull
+  request from anybody else before you start it.
+- There is no self-hosted runner on the Air, and none may be added for pull requests: the
+  repository is public, and anybody could then run code there.
 
 ### Hands-on runs
 
@@ -706,7 +731,7 @@ Sharing without clicking. It keeps the result up for an hour.
 
 The board calls the Mac free once no run holds a checkout there and no disk image
 test is going, which is a few seconds after the result. **Lost contact** means that it
-no longer hears from the run, which may still be going. Only `hands-on mac` and
+no longer hears from the run, which may still be going. Only `hands-on mac`, `--report` and
 `--gui-scenarios` unlock the screen and keep it on. A plain `mac` run leaves a locked
 screen locked and says that the board is hidden. After a change to the board, run
 `node tests/mac_status_board.js` (the runner's contract test runs it too where `node`
@@ -1522,7 +1547,14 @@ Prerequisites: an ssh key on the node, a clean `~/src/dusk-studio` working tree
 Rust release in `RUST_TOOLCHAIN` installed (`rustup toolchain install
 <release> --profile minimal`, no sudo); its host target, `aarch64-apple-darwin`,
 is the only one the build needs. `mac-preflight` fails without that release,
-and both configure legs pass `-DDUSKSTUDIO_WITH_ACCESSKIT=ON`. The donor needs no checkout of its own: configure
+and both configure legs pass `-DDUSKSTUDIO_WITH_ACCESSKIT=ON`. The libraries the disk
+image ships (libsndfile, LAME, lilv, suil and what they need) come from
+`scripts/build-macos-runtime-deps.sh`: the first configure leg builds them into
+`~/tools/dusk-runtime`, in a few minutes, and again after that script changed. It takes its
+build tools from `~/tools/dusk-build-tools/bin`, which needs `pkg-config`, `meson` and a
+`python` (one from pkgconf's source, the others from a Python venv with Meson). The app and
+the tests are refused when a plug-in format is off, when libsodium or libarchive is not the
+static one, or when the node's JUCE is not the one `release.yml` builds with. The donor needs no checkout of its own: configure
 fetches `DONOR_REV` into each build tree's `_deps`.
 
 The commit under test never goes through GitHub: it is pushed straight over ssh
@@ -1537,11 +1569,14 @@ stays in `.git/modules`.
 | `mac-preflight` | node reachable; tracked checkout and submodule worktrees clean; the Rust release in `RUST_TOOLCHAIN` installed through `~/.cargo/bin/rustup`; previous branch and commits recorded; the free space floor met (see "What a run leaves on the hosts"), the `TMPDIR` the tests get named; and the node's checkout claimed for this run (see "One source run per checkout" below). Refused, before anything is pushed or checked out, while another run holds the checkout's claim, or while a run of an older runner (which writes no claim) has a call in flight on the node. The error names that run's folder. |
 | `push-head` / `mac-checkout` | the node builds this exact commit. `WARN` when a submodule cannot be synced to the recorded pin. |
 | `daf-revision` | `~/src/DAF` checked out at `DAF_REV`, the commit CI builds against, fetching it from GitHub when the clone lacks it. A clone that cannot reach that commit fails the leg. DAF is left there, not put back. |
-| `configure-app` / `configure-tests` | both trees configure through `~/mac-configure.sh`. |
+| `configure-app` / `configure-tests` | both trees configure through `scripts/regress/mac/configure.sh`, which adds the libraries the disk image ships to what `~/mac-configure.sh` sets. |
 | `donor-check` | both trees, or the app's alone in a `hands-on` run, build the donor from `DONOR_REV`: no cached `DUSK_PLUGINS_PATH`, and `_deps/dusk-plugins` at that commit. |
-| `build-app` / `build-tests` / `ctest` | the same build and test surface as CI's macOS job. |
+| `build-app` / `build-tests` / `ctest` | the app, its sandbox helper and the Catch2 suite. The app and the helper have to run on macOS 11, and `--version` has to answer. |
 | `selftest` | `DUSKSTUDIO_RUN_SELFTEST=1` against the built `.app`, behind a marker-file deadline. |
-| `scenarios` | `DUSKSTUDIO_RUN_SCENARIOS=all` against the same `.app`, behind the same marker-file deadline, with `DUSKSTUDIO_FIXTURE_DIR` pointed at the node's `build-tests` tree and `tests/fixtures`. Passes only on exit 0, no `[FAIL]` line, and the terminal `=== scenarios: ` summary. Skipped cases go into the leg's note - this node builds no LV2 host, so the LV2 cases skip there and the AU scan case runs only there. |
+| `scenarios` | every headless scenario, through `scripts/regress/mac-suite.sh` and two app instances, each in a private profile. The fixtures come from the node's `build-tests` tree and `tests/fixtures`. A case that skips for a reason that is not listed for `mac-engine` fails the leg. |
+| `ipc-selftest` | the sandbox self-test. Like the two legs after it, only with `--report` or `--gui-scenarios`; a plain `mac` run skips them. |
+| `microphone` | macOS asks once for each build whether it may use the microphone. The leg starts the app and answers **Allow** over Screen Sharing, or finds that it was answered. Without it the cases that record have no input. |
+| `scenarios-gui` | the window suite in the Air's desktop session, one app after another because a case needs the keyboard. The screen is unlocked first and kept on. `scripts/regress/mac/own-app.c` starts the app so that the microphone counts as its own and not as ssh's. |
 | `mac-restore` | the node's checkout back on the branch or commit and submodule commits `mac-preflight` recorded, and the scratch branch deleted. Fails when that cannot be confirmed; the run's exit tries again. |
 | `footprint` | after `mac-restore`: the sizes of both build trees and the node's free space, and the run's folder under `~/.cache/dusk-regress` removed. Fails when that folder stays. |
 
@@ -1571,25 +1606,8 @@ process that holds it and a run that dies inside leaves nothing to break; the
 holder removes the file as it lets go. `clean mac` removes claims whose run
 folder is gone, and a lock file no run holds.
 
-What it cannot prove: **anything with a window**. Launching the GUI from an ssh
-session aborts in the main window constructor on that node, and it does so on
-`main` too, so it is the environment and not the build. That covers both
-`gui-launch` and `scenarios-gui`, the GUI half of the scenario suite. Those legs
-report `SKIP` rather than a false failure. Package mode, below, starts the app
-through `open` into the desktop session and runs the GUI suite there; for a
-source build, run them by hand from a console session on the Air:
-
-```bash
-cd ~/src/dusk-studio
-APP=./build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio
-"$APP"                                                    # gui-launch
-DUSKSTUDIO_RUN_SCENARIOS=gui \
-  DUSKSTUDIO_FIXTURE_DIR="$PWD/build-tests:$PWD/tests/fixtures" \
-  "$APP"                                                  # scenarios-gui
-```
-
-The IPC self-test needs no window. It is left out here because GitHub runs it with
-every push, in part 1 of the macOS window suite.
+The window legs need a user logged in at the Air's desktop, Screen Sharing on, and the
+password and Python of "Package mode" below on this box.
 
 #### Package mode
 
@@ -1623,7 +1641,7 @@ next build is incremental.
 | `dmg-install` | the file name is `dusk-studio-X.Y.Z-macOS-arm64.dmg`, the app inside reports that version, it replaces `/Applications/DuskStudio.app` (quarantine attribute cleared), the installed binary is identical to the image's, and `codesign --verify --deep --strict` passes. The app stays installed afterwards; the next run replaces it. |
 | `fixture-source` | the source commit pushed over ssh to a scratch branch in the node's checkout, checked out detached in the worktree with its submodules, and the scratch branch deleted again whether or not the checkout worked. Only the worktree's own registration is taken over when its directory has gone; the checkout's other worktrees are never pruned. |
 | `configure-fixtures` / `donor-check` / `build-fixtures` | `build-tests/` in the worktree configured through `~/mac-configure.sh` (with its `cd` retargeted at the worktree), building the donor from `DONOR_REV`, and every `dusk-studio-*-fixture` target built at `-j5`. The test binary is not built. |
-| `scenario-fixtures` | as on Linux, against the worktree's fixture table and roots. The node builds no LV2 host, so the LV2 fixtures are unresolved there. |
+| `scenario-fixtures` | as on Linux, against the worktree's fixture table and roots. These fixtures are configured without LV2, so the LV2 ones are unresolved there. |
 | `mic-permission` | every new build is a new ad-hoc identity, so its first launch asks for the microphone, and an app started while that prompt is up comes up with no audio device. One throwaway launch through `open` gets the prompt answered Allow before any suite runs, confirmed from tccd's log. A build already denied fails with the `tccutil reset Microphone audio.dusk.studio` to run. |
 | `scenarios-headless` | `DUSKSTUDIO_RUN_SCENARIOS=all` against the installed binary over ssh, in a private `HOME`, XDG directories, `DUSKSTUDIO_CONFIG_DIR` and `DUSKSTUDIO_MUSIC_DIR`, with `DUSKSTUDIO_FIXTURE_DIR` pointed at the worktree and `DUSKSTUDIO_EXPECT_MP3=1`. Judged as on Linux; a `BAILING` teardown line anywhere in the log adds a failed `scenarios-headless:bailing` row. |
 | `scenarios-gui` | `DUSKSTUDIO_RUN_SCENARIOS=gui` in the desktop session, started with `open -n --env ...`. The private GUI profile starts at 80% UI scale with a 1600 × 1120 window so the full console and MASTERING layouts fit on the Air. `open` returns no app exit status, so check for a missing terminal line or a crash in `crash-reports`. The runner prints `[DIRTY]` lines and fails on `BAILING`. |
@@ -2127,8 +2145,8 @@ not run the gate again, so a platform job that failed can be retried;
    `supporters` job fetches the live list once and every platform build
    compiles it. Without those secrets, stop: the workflow warns and ships the
    committed list.
-3. Run `scripts/regress.sh prepush` and the JUCE gate. GitHub builds the commit
-   on every system once it is pushed.
+3. Run `scripts/regress.sh prepush` and the JUCE gate. GitHub checks the commit on
+   Linux and Windows once it is pushed, and `scripts/regress.sh mac --report` on macOS.
 
    ```bash
    (
@@ -2179,8 +2197,9 @@ not run the gate again, so a platform job that failed can be retried;
    landing method rewrote the commit, identify the exact landed commit,
    re-record `RELEASE_COMMIT`, and repeat the metadata and containment checks.
 
-   Then check out `RELEASE_COMMIT`, wait for GitHub's checks of it, and run the
-   whole-release pass (the first table of Part 9b), half an hour or less with all
+   Then check out `RELEASE_COMMIT`, wait for GitHub's checks of it, run
+   `scripts/regress.sh mac --report` (it only sends the result when the pull request's
+   last commit had the same files), and run the whole-release pass (the first table of Part 9b), half an hour or less with all
    three systems. It stops at the first thing that fails:
 
    ```bash

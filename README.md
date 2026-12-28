@@ -4,7 +4,6 @@
 
 [![Linux build](https://github.com/dusk-audio/dusk-studio/actions/workflows/linux-build.yml/badge.svg)](https://github.com/dusk-audio/dusk-studio/actions/workflows/linux-build.yml)
 [![Linux arm64 build](https://github.com/dusk-audio/dusk-studio/actions/workflows/raspberry-pi-build.yml/badge.svg)](https://github.com/dusk-audio/dusk-studio/actions/workflows/raspberry-pi-build.yml)
-[![macOS build](https://github.com/dusk-audio/dusk-studio/actions/workflows/macos-build.yml/badge.svg)](https://github.com/dusk-audio/dusk-studio/actions/workflows/macos-build.yml)
 [![Windows tests](https://github.com/dusk-audio/dusk-studio/actions/workflows/windows-tests.yml/badge.svg)](https://github.com/dusk-audio/dusk-studio/actions/workflows/windows-tests.yml)
 [![Linux sanitizers](https://github.com/dusk-audio/dusk-studio/actions/workflows/linux-sanitizer.yml/badge.svg)](https://github.com/dusk-audio/dusk-studio/actions/workflows/linux-sanitizer.yml)
 
@@ -72,10 +71,11 @@ before 1.0 is release engineering, low-spec and Raspberry Pi performance, and
 deeper accessibility.
 
 The C++ suite declares 2977 Catch2 test cases across 389 test source files.
-Linux amd64, Linux arm64 and macOS build and run it on every push; Windows runs
+Linux amd64 and Linux arm64 build and run it on every push; Windows runs
 it on every push and PR; ThreadSanitizer and ASan plus UBSan run it on every
-push and PR. All of those, plus the framework-coupling ratchet, are required
-checks on `main`.
+push and PR. The macOS run is started by hand for each change, on the
+maintainer's Mac. All of those, plus the framework-coupling ratchet, are
+required checks on `main`.
 
 ## Bug reports
 
@@ -216,7 +216,7 @@ manifest setup.
 |----------|-----|
 | Linux | [BUILDING-LINUX.md](docs/BUILDING-LINUX.md) |
 | Windows | [BUILDING-WINDOWS.md](docs/BUILDING-WINDOWS.md) |
-| macOS | Upstream JUCE 8.0.4, the pinned donor plugins and DAF at `DAF_REV`. libsndfile, LAME, lilv, suil and their codec and RDF dependencies come from `scripts/build-macos-runtime-deps.sh <prefix>`, which builds pinned sources for macOS 11 into a private prefix on an Apple Silicon Mac (it needs CMake, Ninja, Meson and pkg-config, for example `brew install ninja meson pkgconf`); pass the prefix in `CMAKE_PREFIX_PATH` and its `lib/pkgconfig` and `share/pkgconfig` in `PKG_CONFIG_LIBDIR`. Homebrew copies target a newer macOS and fail packaging. The build also uses static libsodium through `DUSKSTUDIO_SODIUM_ROOT`, the SDK's libcurl, zlib and iconv, static libarchive through `CMAKE_PREFIX_PATH`, and pinned static utf8proc built by CMake. AccessKit needs the Rust release in `RUST_TOOLCHAIN` through rustup. CI builds libarchive 3.8.7 for macOS 11. See [.github/workflows/macos-build.yml](.github/workflows/macos-build.yml). |
+| macOS | Upstream JUCE 8.0.4, the pinned donor plugins and DAF at `DAF_REV`. libsndfile, LAME, lilv, suil and their codec and RDF dependencies come from `scripts/build-macos-runtime-deps.sh <prefix>`, which builds pinned sources for macOS 11 into a private prefix on an Apple Silicon Mac (it needs CMake, Ninja, Meson and pkg-config, for example `brew install ninja meson pkgconf`); pass the prefix in `CMAKE_PREFIX_PATH` and its `lib/pkgconfig` and `share/pkgconfig` in `PKG_CONFIG_LIBDIR`. Homebrew copies target a newer macOS and fail packaging. The build also uses static libsodium through `DUSKSTUDIO_SODIUM_ROOT`, the SDK's libcurl, zlib and iconv, static libarchive through `CMAKE_PREFIX_PATH`, and pinned static utf8proc built by CMake. AccessKit needs the Rust release in `RUST_TOOLCHAIN` through rustup. The release build makes libarchive 3.8.7 for macOS 11. See the `macos` job of [.github/workflows/release.yml](.github/workflows/release.yml). |
 | Linux tarball packaging | [packaging/README.md](packaging/README.md) |
 | End-user manual and troubleshooting | [MANUAL.md](MANUAL.md) |
 
