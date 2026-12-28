@@ -184,7 +184,7 @@ std::optional<std::vector<MidiBinding>> deserializeBindingsPreset (const std::st
         if (v.contains ("button_mode"))
             b.buttonMode = (MidiButtonMode) std::clamp (dusk::json::getInt (v, "button_mode", 0), 0, 1);
         if (! readControllerSource (v, b)) return std::nullopt;
-        if (version >= 2) readVst3BindingParameters (v, b);
+        if (version >= 2) readPluginBindingParameters (v, b);
         if (b.isValid()) out.push_back (b);
     }
     return out;

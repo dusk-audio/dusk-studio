@@ -5,6 +5,7 @@
 #include "ParamEditAction.h"
 #include "../engine/AudioEngine.h"
 #include "../engine/LegacyStateBase64.h"
+#include "../engine/MidiBindingMigration.h"
 #include "../engine/PlaybackEngine.h"
 #include "../engine/Transport.h"
 #include "../engine/builtin/BuiltinRegistry.h"
@@ -235,8 +236,12 @@ TrackMoveRefusal trackMoveRefusalFor (const Session& session, AudioEngine& engin
         if (plan.oldToNew[(size_t) from] != from && anyPassOpen (session.track (from)))
             return { TrackMoveRefusal::Kind::Playing, -1 };
     for (int from = 0; from < Session::kNumTracks; ++from)
-        if (plan.oldToNew[(size_t) from] != from && engine.getStrip (from).getPluginSlot().isAsyncLoadPending())
+    {
+        const int to = plan.oldToNew[(size_t) from];
+        if (to != from && (engine.getStrip (from).getPluginSlot().isAsyncLoadPending()
+                           || trackMoveNeedsBindingMigration (engine, from, from, to)))
             return { TrackMoveRefusal::Kind::Loading, -1 };
+    }
     return {};
 }
 
@@ -376,10 +381,12 @@ bool canReplayTransaction (AudioEngine& engine, const dusk::UndoableAction* cons
             if (! engine.canMoveTracks()) return false;
             for (int from = 0; from < Session::kNumTracks; ++from)
             {
-                if (plan.oldToNew[(std::size_t) from] == from) continue;
+                const int to = plan.oldToNew[(std::size_t) from];
+                if (to == from) continue;
                 const auto original = slots[(std::size_t) from];
                 if (frozenLocked (session, original) || anyPassOpen (session.track (original))
-                    || engine.getStrip (original).getPluginSlot().isAsyncLoadPending())
+                    || engine.getStrip (original).getPluginSlot().isAsyncLoadPending()
+                    || trackMoveNeedsBindingMigration (engine, original, from, to))
                     return false;
             }
             const auto beforeMove = slots;
@@ -1594,11 +1601,13 @@ bool needsBindingMigration (const Session& session, AudioEngine& engine, int src
     for (const auto& binding : session.midiBindings.current())
     {
         const bool direct = binding.target == MidiBindingTarget::TrackPluginParam && binding.targetIndex == dst;
-        bound = bound || direct;
+        const bool banked = binding.target == MidiBindingTarget::TrackPluginParamBank
+                         && binding.targetIndex == dst % Session::kBankSize;
+        bound = bound || direct || banked;
 #if DUSKSTUDIO_HAS_NATIVE_VST3
         if (! engine.getStrip (dst).hasPendingNativeVst3Restore()) continue;
         if (direct && binding.vst3Parameter && ! binding.vst3Parameter->id) return true;
-        if (binding.target == MidiBindingTarget::TrackPluginParamBank && binding.targetIndex == dst % Session::kBankSize)
+        if (banked)
         {
             const auto& parameter = binding.vst3BankParameters[(size_t) (dst / Session::kBankSize)];
             if (parameter && ! parameter->id) return true;

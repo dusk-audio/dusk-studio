@@ -3662,7 +3662,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
                 if (json::has (v, "button_mode"))
                     b.buttonMode = (MidiButtonMode) jlimit (0, 1, json::getInt (v, "button_mode", 0));
                 if (! readControllerSource (v, b)) continue;
-                readVst3BindingParameters (v, b);
+                readPluginBindingParameters (v, b);
                 if (! b.isValid())
                     continue;
 #if DUSKSTUDIO_HAS_NATIVE_VST3

@@ -287,7 +287,7 @@ constexpr int maxTargetIndexFor (MidiBindingTarget t) noexcept
     return SessionLayout::kNumTracks - 1;
 }
 
-// TrackPluginParam only. Wide enough for a plugin with hundreds of
+// Wide enough for a plug-in with hundreds of
 // parameters; narrow enough that a hand-edited file can't hand the host a
 // nonsense parameter id.
 constexpr int kMaxBindingParamIndex = 65535;
@@ -334,8 +334,7 @@ struct MidiBinding
     MidiBindingTrigger trigger = MidiBindingTrigger::CC;
     MidiBindingTarget  target  = MidiBindingTarget::None;
     int targetIndex = 0;
-    // TrackPluginParam only - which parameter slot in the plugin.
-    // Filled at learn-resolve from PluginSlot::getLastTouchedParamIndex.
+    // The learned parameter index, shared by all banks until a migration.
     int paramIndex = 0;
     // Discrete (button) targets only.
     MidiButtonMode buttonMode = MidiButtonMode::Press;
@@ -344,6 +343,15 @@ struct MidiBinding
     std::optional<Vst3BindingParameter> vst3Parameter {};
     std::array<std::optional<Vst3BindingParameter>, SessionLayout::kNumBanks> vst3BankParameters {};
     std::optional<MidiControllerSource> controller {};
+    // A changed plug-in order affects just its own bank. An absent override
+    // inherits paramIndex, while -1 leaves that bank inactive.
+    std::array<std::optional<int>, SessionLayout::kNumBanks> bankParamIndices {};
+
+    int paramIndexForBank (int bank) const noexcept
+    {
+        if (bank < 0 || bank >= SessionLayout::kNumBanks) return -1;
+        return bankParamIndices[(std::size_t) bank].value_or (paramIndex);
+    }
 
     bool isValid() const noexcept
     {
@@ -368,27 +376,43 @@ struct MidiBinding
     }
 };
 
-// For a plug-in whose parameter order changed under the bindings on its slot
-// (`target` / `targetIndex`): a binding to parameter i moves to newIndexOf[i].
-// One with no new index (the old order had no parameter i, or nothing replaced
-// it) is dropped rather than left driving whatever now sits at its index. An
-// empty table leaves every binding as it is.
+// False drops an obsolete direct binding. A banked binding can still drive
+// the same position in the other banks, so disable just the affected bank.
+inline bool remapPluginParamBinding (MidiBinding& b, MidiBindingTarget target,
+                                     int targetIndex, const std::vector<int>& newIndexOf)
+{
+    if (newIndexOf.empty()) return true;
+    const auto mapped = [&newIndexOf] (int index)
+    {
+        return index >= 0 && (std::size_t) index < newIndexOf.size() ? newIndexOf[(std::size_t) index] : -1;
+    };
+    if (b.target == target && b.targetIndex == targetIndex)
+    {
+        if (b.vst3Parameter) return true;
+        b.paramIndex = mapped (b.paramIndex);
+        return b.paramIndex >= 0;
+    }
+    if (target == MidiBindingTarget::TrackPluginParam && b.target == MidiBindingTarget::TrackPluginParamBank
+        && targetIndex >= 0 && targetIndex < SessionLayout::kNumTracks
+        && b.targetIndex == targetIndex % SessionLayout::kBankSize)
+    {
+        const int bank = targetIndex / SessionLayout::kBankSize;
+        if (b.vst3BankParameters[(std::size_t) bank]) return true;
+        const int index = mapped (b.paramIndexForBank (bank));
+        if (index != b.paramIndex) b.bankParamIndices[(std::size_t) bank] = index;
+        else b.bankParamIndices[(std::size_t) bank].reset();
+    }
+    return true;
+}
+
 inline void remapPluginParamBindings (std::vector<MidiBinding>& binds, MidiBindingTarget target,
                                       int targetIndex, const std::vector<int>& newIndexOf)
 {
     if (newIndexOf.empty()) return;
     std::vector<MidiBinding> kept;
     for (auto b : binds)
-    {
-        if (b.target == target && b.targetIndex == targetIndex)
-        {
-            const bool known = b.paramIndex >= 0 && b.paramIndex < (int) newIndexOf.size()
-                            && newIndexOf[(std::size_t) b.paramIndex] >= 0;
-            if (! known) continue;
-            b.paramIndex = newIndexOf[(std::size_t) b.paramIndex];
-        }
-        kept.push_back (b);
-    }
+        if (remapPluginParamBinding (b, target, targetIndex, newIndexOf))
+            kept.push_back (std::move (b));
     binds = std::move (kept);
 }
 

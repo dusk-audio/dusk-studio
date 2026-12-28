@@ -3,6 +3,7 @@
 #include "DuskStudioPlayHead.h"
 #include "GeneratedMidiBudget.h"
 #include "LoopTimeline.h"
+#include "MidiBindingMigration.h"
 #include "MidiPanic.h"
 #include "PdcMath.h"
 #include "PluginStateDiagnostics.h"
@@ -465,6 +466,7 @@ static auto legacyVst3BindingAt (Binding& binding, MidiBindingTarget target, int
         return &binding.vst3Parameter;
     if (target == MidiBindingTarget::TrackPluginParam
         && binding.target == MidiBindingTarget::TrackPluginParamBank
+        && owner >= 0 && owner < Session::kNumTracks
         && binding.targetIndex == owner % Session::kBankSize)
         return &binding.vst3BankParameters[(size_t) (owner / Session::kBankSize)];
     return nullptr;
@@ -4287,19 +4289,27 @@ static void normalizeKnobBindings (nlohmann::ordered_json& root, MidiBindingTarg
     auto& rows = transport["midi_bindings"];
     for (auto it = rows.begin(); it != rows.end();)
     {
-        if (! it->contains ("target") || (*it)["target"] != static_cast<int> (target)
-            || ! it->contains ("target_idx") || (*it)["target_idx"] != targetIndex
+        const bool banked = target == MidiBindingTarget::TrackPluginParam && it->contains ("target")
+            && (*it)["target"] == static_cast<int> (MidiBindingTarget::TrackPluginParamBank);
+        MidiBinding binding;
+        binding.target = banked ? MidiBindingTarget::TrackPluginParamBank : target;
+        binding.targetIndex = banked ? targetIndex % Session::kBankSize : targetIndex;
+        if (! it->contains ("target") || (*it)["target"] != static_cast<int> (binding.target)
+            || ! it->contains ("target_idx") || (*it)["target_idx"] != binding.targetIndex
             || ! it->contains ("param_idx") || ! (*it)["param_idx"].is_number_integer())
         {
             ++it;
             continue;
         }
-        const auto index = (*it)["param_idx"].get<std::size_t>();
-        if (index >= indices.size() || indices[index] < 0)
+        const auto index = (*it)["param_idx"].get<std::uint64_t>();
+        binding.paramIndex = index <= kMaxBindingParamIndex ? static_cast<int> (index) : -1;
+        if (banked || it->contains ("vst3_parameter")) readPluginBindingParameters (*it, binding);
+        if (! remapPluginParamBinding (binding, target, targetIndex, indices))
             it = rows.erase (it);
         else
         {
-            (*it)["param_idx"] = indices[index];
+            if (banked) writeBankParamIndices (*it, binding);
+            else (*it)["param_idx"] = binding.paramIndex;
             ++it;
         }
     }
@@ -4396,10 +4406,22 @@ bool AudioEngine::normalizePluginBaseline (PluginNormalizationBaseline& baseline
             for (size_t i = baseline.bindingSequence; i < midiBindingNormalizations.size(); ++i)
             {
                 const auto& [before, after] = midiBindingNormalizations[i];
-                const auto row = std::find (bindings.begin(), bindings.end(),
-                                            writeMidiBinding<nlohmann::ordered_json> (before));
+                // Another bank's built-in may have moved its knob after the
+                // VST3 receipt was captured. Preserve that independent edit.
+                const bool banked = before.target == MidiBindingTarget::TrackPluginParamBank;
+                auto expected = writeMidiBinding<nlohmann::ordered_json> (before);
+                if (banked) expected.erase ("param_idx_banks");
+                const auto row = std::find_if (bindings.begin(), bindings.end(), [&] (const auto& candidate)
+                {
+                    if (! banked || ! candidate.contains ("param_idx_banks")) return candidate == expected;
+                    auto original = candidate;
+                    original.erase ("param_idx_banks");
+                    return original == expected;
+                });
                 if (row == bindings.end()) continue;
-                *row = writeMidiBinding<nlohmann::ordered_json> (after);
+                auto resolved = writeMidiBinding<nlohmann::ordered_json> (after);
+                if (banked) (*row)["vst3_parameter_banks"] = std::move (resolved["vst3_parameter_banks"]);
+                else *row = std::move (resolved);
                 changed = true;
             }
         }
@@ -4516,6 +4538,70 @@ void AudioEngine::normalizePluginStateBaseline (PluginStateBaseline& baseline) c
 bool AudioEngine::pluginStateChangedSince (const PluginStateBaseline& baseline) const noexcept
 {
     return baseline.differsFrom (livePluginStates());
+}
+
+static bool builtinRemapsBindings (const std::vector<MidiBinding>& bindings, MidiBindingTarget target,
+                                   int owner, const std::vector<int>& indices)
+{
+    if (indices.empty()) return false;
+    for (const auto& binding : bindings)
+    {
+        auto mapped = binding;
+        if (! remapPluginParamBinding (mapped, target, owner, indices)
+            || mapped.paramIndex != binding.paramIndex || mapped.bankParamIndices != binding.bankParamIndices)
+            return true;
+    }
+    return false;
+}
+
+bool trackMoveNeedsBindingMigration (const AudioEngine& engine, int stripIndex, int from, int to)
+{
+    const auto& session = engine.getSession();
+    const auto& bindings = session.midiBindings.current();
+    if (bindings.empty()) return false;
+    const auto& strip = engine.getStrip (stripIndex);
+    static constexpr auto target = MidiBindingTarget::TrackPluginParam;
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+    if (strip.hasPendingNativeVst3Restore())
+        for (const auto& binding : bindings)
+            for (int owner : { from, to })
+            {
+                const auto* parameter = legacyVst3BindingAt (binding, target, owner);
+                if (parameter != nullptr && *parameter && ! (*parameter)->id) return true;
+            }
+#endif
+    if (! strip.hasPendingBuiltinRestore()) return false;
+    const auto& saved = session.track (stripIndex);
+    const auto indices = builtin::knobUnitParamIndices (saved.builtinUnitId,
+                                                       decodeStoredStateBase64 (saved.builtinStateBase64).bytes);
+    return builtinRemapsBindings (bindings, target, from, indices)
+        || builtinRemapsBindings (bindings, target, to, indices);
+}
+
+bool canTransferMidiBindingsPreset (const AudioEngine& engine, const std::vector<MidiBinding>& bindings)
+{
+    if (bindings.empty()) return true;
+    const auto conflicts = [&] (MidiBindingTarget target, int owner, const std::string& id, const std::string& state)
+    {
+        const auto indices = builtin::knobUnitParamIndices (id, decodeStoredStateBase64 (state).bytes);
+        return builtinRemapsBindings (bindings, target, owner, indices);
+    };
+    const auto& session = engine.getSession();
+    for (int track = 0; track < Session::kNumTracks; ++track)
+    {
+        if (! engine.getChannelStrip (track).hasPendingBuiltinRestore()) continue;
+        const auto& saved = session.track (track);
+        if (conflicts (MidiBindingTarget::TrackPluginParam, track, saved.builtinUnitId, saved.builtinStateBase64))
+            return false;
+    }
+    for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
+    {
+        if (! engine.getAuxLaneStrip (lane).hasPendingBuiltinRestore (0)) continue;
+        const auto& saved = session.auxLane (lane);
+        if (conflicts (MidiBindingTarget::AuxPluginParam, lane, saved.builtinUnitId[0], saved.builtinStateBase64[0]))
+            return false;
+    }
+    return true;
 }
 
 // A pending or failed restore keeps the old preset for Save. Its bindings
@@ -7492,6 +7578,11 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                                             *parameter->id, parameter->classReference, frac);
 #endif
                                     break;
+                                }
+                                if (sourceBinding.target == MidiBindingTarget::TrackPluginParamBank)
+                                {
+                                    b.paramIndex = sourceBinding.paramIndexForBank (b.targetIndex / Session::kBankSize);
+                                    if (b.paramIndex < 0) break;
                                 }
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
                                 if (strip.isNativeClapLoaded())

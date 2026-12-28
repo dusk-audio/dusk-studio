@@ -2413,6 +2413,8 @@ A bound EQ or compressor control acts as its knob does. Moving a channel or bus 
 
 **Plugin parameters**: right-click a loaded insert slot and choose **MIDI Learn last-touched parameter**. Move the target knob in the plugin's own editor first, then trigger your controller — the binding targets whichever parameter you touched last. This works for standard-host plugins and for every native host (CLAP and VST3-Native on every OS, LV2-Native on Linux and macOS, and AudioUnit on macOS), including LV2 plugins whose parameters are atom "patch" properties (JUCE-built LV2s, notably).
 
+For **MIDI Learn (follow bank, position 1)...** through **position 8**, the parameter comes from the insert you clicked, even if you change banks before moving the controller. When an older built-in preset opens with a different knob order, the binding follows that knob in its bank. If that knob no longer exists, the binding stays inactive in that bank. The other banks keep their assignments.
+
 When a VST3 insert moves from the standard host to VST3-Native, its learned control follows the original parameter. A binding whose parameter cannot be identified stays inactive and can be learned again.
 
 A binding to an LV2 patch property saved by an earlier build may come back pointing at a different parameter of the same plugin, because the recorded parameter order was not stable between launches. Re-learn it once and it stays put.
@@ -2464,6 +2466,8 @@ At the bottom:
 - **Export...** writes the entire binding set to a JSON file. If that file is already there, it asks before replacing it.
 - **Import...** loads a binding set from JSON (replaces the current set).
 - **Clear all** removes every binding (with confirmation).
+
+When you open a session with older built-in units, start the audio device before transferring their MIDI bindings. If a knob has moved, Dusk Studio waits for the unit to load before it can match that knob to the right control. You can still transfer presets that don't use those controls.
 
 ## Controllers with MIDI banks
 
@@ -3241,6 +3245,7 @@ Two variants:
 
 - **Export**: "Could not write to [path]" — disk full or permission denied.
 - **Import**: "Could not read bindings from [path]. File is missing, malformed, or written by a newer version of Dusk Studio." — bad JSON, a missing file, or a preset whose format version this build does not read.
+- **Import or export** may report "An older built-in is waiting for the audio device to start. Try again after it starts." Start the device, then retry the transfer. The failed attempt leaves your bindings and the file untouched.
 - **Buttons**: OK.
 
 ## Plugins
@@ -3378,7 +3383,7 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 - **When**: You drop a dragged track name, or undo or redo a track move, while the transport is playing or recording, while a frozen track would move or shift, while a plug-in is still loading into a track that would move or shift, or while a render's dialog is open. Undo and redo of a move are also refused while a menu or any other dialog is open.
 - **Text**: "Stop playback, then move the tracks again." (Or "Unfreeze track [N], then move the tracks again. A frozen track can't be moved or shifted." when a frozen track is in the way, "Wait for the plug-in to finish loading, then move the tracks again." while a plug-in loads, or "Close the [render] dialog, then move the tracks again." while the bounce, stem bounce, mixdown, master export or freeze dialog is open, or "Close the open menu or dialog, then undo the move again." for an undo or a redo with a menu or another dialog open. For an undo or a redo, "move the tracks again" reads "undo the move again" or "redo the move again".)
 - **Buttons**: OK.
-- **Action**: Stop the transport, unfreeze the track, wait for the plug-in, or close the dialog or menu, then try again. Nothing moved, and the undo history is as it was.
+- **Action**: Stop the transport, unfreeze the track, wait for the plug-in, or close the dialog or menu, then try again. If an older plug-in needs to match its MIDI bindings to the current controls, start the audio device first. Nothing moved, and the undo history is as it was.
 
 ## Startup
 

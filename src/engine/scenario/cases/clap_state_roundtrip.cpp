@@ -2,11 +2,13 @@
 #include "../ScenarioContext.h"
 #include "OopStubHarness.h"
 #include "../../AudioEngine.h"
+#include "../../MidiBindingMigration.h"
 #include "../../builtin/BuiltinRegistry.h"
 #include "../../../dsp/AuxLaneStrip.h"
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../foundation/Base64.h"
 #include "../../../foundation/Fs.h"
+#include "../../../foundation/MidiBuffer.h"
 #include "../../../session/MidiBindings.h"
 #include "../../../session/RegionEditActions.h"
 #include "../../../session/Session.h"
@@ -399,6 +401,7 @@ ScenarioResult runPendingBuiltinState (ScenarioContext& ctx)
     ctx.keep (aux.insertMode[0]);
     ctx.keep (track.hardwareInsert.enabled);
     ctx.keep (lane.hardwareInserts[0].enabled);
+    ctx.keep (session.activeBank);
     ctx.cleanup ([&engine, &strip, &aux, &track, &lane,
                   trackId = track.builtinUnitId, trackPreset = track.builtinStateBase64,
                   auxId = lane.builtinUnitId[0], auxPreset = lane.builtinStateBase64[0]]
@@ -487,9 +490,16 @@ ScenarioResult runPendingBuiltinState (ScenarioContext& ctx)
     auto obsolete = trackBinding;
     obsolete.dataNumber = 76;
     obsolete.paramIndex = 99;
+    auto banked = trackBinding;
+    banked.dataNumber = 77;
+    banked.target = MidiBindingTarget::TrackPluginParamBank;
+    banked.vst3BankParameters[2] = Vst3BindingParameter { "other-bank", {}, 42 };
+    auto bankedObsolete = banked;
+    bankedObsolete.dataNumber = 78;
+    bankedObsolete.paramIndex = 16; // Auto Comp is outside the legacy knob list.
     session.midiBindings.mutate ([&] (std::vector<MidiBinding>& binds)
     {
-        binds = { trackBinding, auxBinding, obsolete };
+        binds = { trackBinding, auxBinding, obsolete, banked, bankedObsolete };
     });
     const auto boundIndex = [&session] (int cc)
     {
@@ -514,6 +524,49 @@ ScenarioResult runPendingBuiltinState (ScenarioContext& ctx)
     }
     ctx.expect (strip.hasPendingBuiltinRestore() && track.builtinStateBase64 == preset && boundIndex (74) == kOutput,
                 "the refused clone changed the pending preset or its binding");
+    const auto allBindings = session.midiBindings.current();
+    session.midiBindings.mutate ([&] (std::vector<MidiBinding>& binds) { binds = { banked }; });
+    CloneTrackAction bankClone (session, engine, 1, 0);
+    if (bankClone.perform())
+    {
+        ctx.expect (false, "Clone displaced a preset with a pending banked binding");
+        bankClone.undo();
+    }
+    const auto move = planBlockMove ({ 0 }, 2);
+    const auto blocked = [&] (const TrackMovePlan& plan)
+    {
+        return trackMoveRefusalFor (session, engine, plan).kind == TrackMoveRefusal::Kind::Loading;
+    };
+    ctx.expect (blocked (move), "Move left the old banked Output without its preset");
+    const auto bindOnly = [&] (const MidiBinding& binding)
+    {
+        session.midiBindings.mutate ([&] (std::vector<MidiBinding>& binds) { binds = { binding }; });
+    };
+    auto nextTrack = trackBinding;
+    nextTrack.targetIndex = 1;
+    nextTrack.paramIndex = 16;
+    bindOnly (nextTrack);
+    ctx.expect (blocked (move), "Move would drop the next track's Auto Comp binding");
+    auto nextBank = bankedObsolete;
+    nextBank.targetIndex = 1;
+    bindOnly (nextBank);
+    ctx.expect (blocked (planBlockMove ({ 3 }, 0)), "a shift would disable the next banked Auto Comp binding");
+    bindOnly (auxBinding);
+    if (ctx.expect (commitTrackMove (engine, move), "an aux binding blocked an unrelated track move"))
+    {
+        bindOnly (trackBinding);
+        ctx.expect (! undoTransaction (engine) && &engine.getStrip (1) == &strip,
+                    "Undo moved the old preset onto a new binding");
+        bindOnly (auxBinding);
+        if (&engine.getStrip (1) == &strip) ctx.expect (undoTransaction (engine), "could not undo a safe move");
+        bindOnly (nextBank);
+        ctx.expect (! engine.getUndoManager().redo() && &engine.getStrip (0) == &strip,
+                    "Redo moved the old preset onto a new banked binding");
+        bindOnly (auxBinding);
+        if (&engine.getStrip (1) == &strip) ctx.expect (undoTransaction (engine), "could not restore the track order");
+        engine.getUndoManager().clearUndoHistory();
+    }
+    session.midiBindings.mutate ([&] (std::vector<MidiBinding>& binds) { binds = allBindings; });
     if (! ctx.expect (SessionSerializer::save (session, original), "could not capture the pre-device baseline"))
         return ctx.verdict();
     auto baseline = engine.capturePluginNormalizationBaseline();
@@ -555,11 +608,97 @@ ScenarioResult runPendingBuiltinState (ScenarioContext& ctx)
                 && isOutput (strip.getBuiltinSlot(), 74) && isOutput (aux.getBuiltinSlot (0), 75),
                 "Output bindings did not survive the prepared session round-trip");
 
+    const auto restored = deserializeBindingsPreset (serializeBindingsPreset (session.midiBindings.current()));
+    if (! ctx.expect (restored.has_value(), "could not reopen the migrated MIDI preset"))
+        return ctx.verdict();
+    session.midiBindings.mutate ([&] (std::vector<MidiBinding>& binds) { binds = *restored; });
+    for (const auto& binding : *restored)
+        if (binding.dataNumber == 77)
+            ctx.expect (binding.vst3BankParameters[2] && binding.vst3BankParameters[2]->id == 42,
+                        "the third bank lost its VST3 identity");
+    auto& other = engine.getChannelStrip (Session::kBankSize);
+    if (! ctx.expect (other.loadBuiltin ("dusk.builtin.tape", error), "could not load Tape on the second bank"))
+        return ctx.verdict();
+    ctx.cleanup ([&other] { other.unloadBuiltin(); });
+    for (int bank : { 0, 1 })
+    {
+        session.activeBank.store (bank, std::memory_order_relaxed);
+        auto& slot = engine.getChannelStrip (bank * Session::kBankSize).getBuiltinSlot();
+        const int output = boundIndex (74);
+        slot.setParamValue (output, 0.0f);
+        slot.setParamValue (kOutput, 0.0f);
+        slot.setParamValue (16, 0.0f);
+        dusk::MidiBuffer events;
+        const std::uint8_t cc[] { 0xb0, 77, 127 }, missing[] { 0xb0, 78, 127 };
+        events.addEvent (cc, 3, 0);
+        events.addEvent (missing, 3, 0);
+        ctx.pumpWithMidi (0, std::move (events));
+        engine.serviceNativeParamQueues();
+        ctx.expect (std::abs (slot.getParamValue (output) - (bank == 0 ? 12.0f : 0.0f)) < 1.0e-6f,
+                    "banked Output drove the wrong parameter on bank " + std::to_string (bank + 1));
+        ctx.expect (std::abs (slot.getParamValue (kOutput) - (float) bank) < 1.0e-6f
+                    && std::abs (slot.getParamValue (16) - (float) bank) < 1.0e-6f,
+                    "banked Auto Cal or Auto Comp moved on the wrong bank " + std::to_string (bank + 1));
+    }
+    other.unloadBuiltin();
+
     if (! ctx.expect (SessionSerializer::load (session, original), "could not reopen the old knob presets"))
         return ctx.verdict();
     engine.consumePluginStateAfterLoad();
     ctx.expect (SessionSerializer::save (session, saved) && dusk::fs::loadFileAsString (saved) == migrated,
                 "immediate knob migration left a stale preset in the saved baseline");
+
+    const auto readyPreset = serializeBindingsPreset (session.midiBindings.current());
+    strip.unloadBuiltin();
+    aux.unloadBuiltin (0);
+    strip.resetPreparationForScenario();
+    aux.resetPreparationForScenario();
+    if (! ctx.expect (SessionSerializer::load (session, original), "could not queue the old knob presets"))
+        return ctx.verdict();
+    engine.consumePluginStateAfterLoad();
+    ctx.expect (serializeBindingsPreset (session.midiBindings.current()) != readyPreset
+                && ! canTransferMidiBindingsPreset (engine, session.midiBindings.current()),
+                "Export allowed legacy knob indices in a current binding preset");
+
+    // Tape Machine 2's Auto Comp is outside the old knob unit's parameter list.
+    trackBinding.paramIndex = auxBinding.paramIndex = banked.paramIndex = 16;
+    auto typed = trackBinding;
+    typed.dataNumber = 79;
+    typed.vst3Parameter = Vst3BindingParameter { "other-insert", {}, 42 };
+    const auto incoming = deserializeBindingsPreset (
+        serializeBindingsPreset ({ trackBinding, auxBinding, banked, typed }));
+    if (! ctx.expect (incoming && incoming->size() == 4, "the current binding preset did not parse"))
+        return ctx.verdict();
+    ctx.expect (! canTransferMidiBindingsPreset (engine, *incoming)
+                && ! canTransferMidiBindingsPreset (engine, { trackBinding })
+                && ! canTransferMidiBindingsPreset (engine, { auxBinding })
+                && ! canTransferMidiBindingsPreset (engine, { banked }),
+                "Import allowed a pending track, aux or banked migration to reinterpret Auto Comp");
+    auto otherTrack = trackBinding;
+    otherTrack.targetIndex = 1;
+    auto unchanged = auxBinding;
+    unchanged.paramIndex = 0;
+    auto typedBank = banked;
+    typedBank.vst3BankParameters[0] = typed.vst3Parameter;
+    const std::vector<MidiBinding> unaffected { otherTrack, unchanged, typedBank, incoming->back() };
+    if (! ctx.expect (canTransferMidiBindingsPreset (engine, {})
+                      && canTransferMidiBindingsPreset (engine, unaffected),
+                      "pending knobs prevented a clear or an unrelated preset transfer"))
+        return ctx.verdict();
+    session.midiBindings.mutate ([&] (std::vector<MidiBinding>& binds) { binds = unaffected; });
+    if (! ctx.expect (SessionSerializer::save (session, original), "could not save the imported bindings"))
+        return ctx.verdict();
+    baseline = engine.capturePluginNormalizationBaseline();
+    baselineJson = dusk::fs::loadFileAsString (original);
+    engine.prepareForSelfTest (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
+    ctx.expect (canTransferMidiBindingsPreset (engine, *incoming),
+                "current bindings stayed blocked after the first prepare");
+    ctx.expect (boundIndex (79) == 16 && serializeBindingsPreset (session.midiBindings.current())
+                == serializeBindingsPreset (unaffected), "the old knobs changed an unrelated or typed VST3 binding");
+    ctx.expect (engine.publishPluginStateForSave (false) && SessionSerializer::save (session, saved)
+                && engine.normalizePluginBaseline (baseline, baselineJson)
+                && baselineJson == dusk::fs::loadFileAsString (saved),
+                "deferred knob migration made the saved binding preset appear edited");
     return ctx.verdict();
 }
 

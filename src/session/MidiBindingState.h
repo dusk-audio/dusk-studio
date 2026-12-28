@@ -39,6 +39,21 @@ inline Vst3BindingParameter readVst3Parameter (const dusk::json::Json& target)
 } // namespace detail
 
 template <typename Json>
+void writeBankParamIndices (Json& entry, const MidiBinding& binding)
+{
+    if (binding.target != MidiBindingTarget::TrackPluginParamBank) return;
+    const auto& indices = binding.bankParamIndices;
+    if (std::none_of (indices.begin(), indices.end(), [] (const auto& index) { return index.has_value(); }))
+    {
+        entry.erase ("param_idx_banks");
+        return;
+    }
+    auto entries = Json::array();
+    for (const auto& index : indices) entries.push_back (index ? Json (*index) : Json (nullptr));
+    entry["param_idx_banks"] = std::move (entries);
+}
+
+template <typename Json>
 Json writeMidiBinding (const MidiBinding& binding)
 {
     Json entry;
@@ -70,13 +85,30 @@ Json writeMidiBinding (const MidiBinding& binding)
         for (const auto& value : banks) entries.push_back (detail::writeVst3Parameter<Json> (value));
         entry["vst3_parameter_banks"] = std::move (entries);
     }
+    writeBankParamIndices (entry, binding);
     return entry;
 }
 
 bool readControllerSource (const dusk::json::Json& entry, MidiBinding& binding);
 
-inline void readVst3BindingParameters (const dusk::json::Json& entry, MidiBinding& binding)
+inline void readPluginBindingParameters (const dusk::json::Json& entry, MidiBinding& binding)
 {
+    if (binding.target == MidiBindingTarget::TrackPluginParamBank && entry.contains ("param_idx_banks"))
+    {
+        const auto& values = dusk::json::array (entry, "param_idx_banks");
+        auto& indices = binding.bankParamIndices;
+        indices.fill (-1);
+        if (values.size() == indices.size())
+            for (std::size_t i = 0; i < indices.size(); ++i)
+            {
+                if (values[i].is_null()) indices[i].reset();
+                else if (values[i].is_number_integer())
+                {
+                    const auto index = values[i].get<std::uint64_t>();
+                    if (index <= kMaxBindingParamIndex) indices[i] = static_cast<int> (index);
+                }
+            }
+    }
     if (dusk::json::has (entry, "vst3_parameter"))
         binding.vst3Parameter = detail::readVst3Parameter (dusk::json::child (entry, "vst3_parameter"));
     if (! dusk::json::has (entry, "vst3_parameter_banks")) return;
