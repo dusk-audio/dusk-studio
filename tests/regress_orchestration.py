@@ -617,6 +617,8 @@ if 'REGRESS_TEST_STEAL_CLAIM' in os.environ and pathlib.Path(sys.argv[0]).name =
     for claim in pathlib.Path(os.environ['HOME'], '.cache/dusk-regress').glob('source-claim-*'):
         claim.write_text(os.environ['REGRESS_TEST_STEAL_CLAIM'])
 if pathlib.Path(sys.argv[0]).name == 'cmake' and sys.argv[1:2] == ['--build']:
+    if 'dusk-studio-tests' in sys.argv:
+        (pathlib.Path(sys.argv[2]) / 'dusk-studio-multi-bus-clap-fixture.clap').touch()
     lines = int(os.environ.get('REGRESS_TEST_BUILD_LINES', 0))
     for line in range(lines): print(f'[{line + 1}/{lines}] Building CXX object')
 if os.environ.get('REGRESS_TEST_HOLD') and pathlib.Path(sys.argv[0]).name == 'cmake':
@@ -697,12 +699,10 @@ else:
         '[[ -z "${REGRESS_TEST_UNSTEADY:-}" ]] || echo "[UNSTEADY] $name: did not pass, then passed on its own: no"\n'
         '[[ -z "${REGRESS_TEST_UNSTEADY:-}" ]] || echo "[RESTARTED] instance1 (status 141) ran no case and was started again"\n'
         '[[ "$3" != "${REGRESS_TEST_BAD_SUITE:-}" ]]\n')
-    clap_fixture = test_build / "dusk-studio-multi-bus-clap-fixture.clap"
-    clap_fixture.touch()
-    fake_app.write_text(recorder + f"""
+    fake_app.write_text(recorder + """
 print('[PASS] fixture (1 ms)')
 if os.environ.get('DUSKSTUDIO_RUN_SELFTEST'):
-    fixture = pathlib.Path({str(clap_fixture)!r})
+    fixture = pathlib.Path(os.environ['REGRESS_TEST_BUILD']) / 'dusk-studio-multi-bus-clap-fixture.clap'
     if os.environ.get('DUSKSTUDIO_CLAP_STATE_FIXTURE') == str(fixture) and fixture.is_file():
         print('[OK] Clone track native insert: CLAP identity and state clone and undo')
     else:
