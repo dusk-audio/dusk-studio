@@ -56,7 +56,7 @@ TEST_CASE ("A render destination knows the file it was chosen over", "[bounce]")
         const auto now = RenderDestination::existingAt (file);
         REQUIRE (now);
         CHECK (now->size == chosen.replaces->size);
-        CHECK (now->modified == chosen.replaces->modified);
+        CHECK ((now->modified == chosen.replaces->modified));   // libc++ cannot print a file time
         CHECK (now != chosen.replaces);
     }
 
@@ -69,7 +69,7 @@ TEST_CASE ("A render destination knows the file it was chosen over", "[bounce]")
             std::filesystem::last_write_time (file, chosen.replaces->modified);
             const auto now = RenderDestination::existingAt (file);
             REQUIRE (now);
-            CHECK (now->modified == chosen.replaces->modified);
+            CHECK ((now->modified == chosen.replaces->modified));
             CHECK (now != chosen.replaces);
         }
     }

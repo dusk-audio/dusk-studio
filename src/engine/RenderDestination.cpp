@@ -23,12 +23,12 @@ namespace duskstudio
 class RenderDestination::Existing::Identity
 {
 public:
-    static std::shared_ptr<const Identity> of (const std::filesystem::path& file)
+    static std::shared_ptr<const Identity> of (const std::filesystem::path& path)
     {
         auto identity = std::make_shared<Identity>();
         // A drive that has another number for it a moment later has none to compare.
         const auto again = std::make_shared<Identity>();
-        if (! identity->read (file) || ! again->read (file) || ! identity->same (*again)) return {};
+        if (! identity->read (path) || ! again->read (path) || ! identity->same (*again)) return {};
         return identity;
     }
 
@@ -40,9 +40,9 @@ public:
 
    #if defined(_WIN32)
 private:
-    bool read (const std::filesystem::path& file)
+    bool read (const std::filesystem::path& path)
     {
-        const auto handle = CreateFileW (file.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        const auto handle = CreateFileW (path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (handle == INVALID_HANDLE_VALUE) return false;
         FILE_ID_INFO info {};
@@ -58,14 +58,14 @@ private:
     ~Identity() { if (held >= 0) ::close (held); }
 
 private:
-    bool read (const std::filesystem::path& file)
+    bool read (const std::filesystem::path& path)
     {
        #if defined(__linux__)
-        held = ::open (file.c_str(), O_PATH | O_CLOEXEC);
+        held = ::open (path.c_str(), O_PATH | O_CLOEXEC);
        #elif defined(__APPLE__)
-        held = ::open (file.c_str(), O_EVTONLY | O_NONBLOCK | O_CLOEXEC);
+        held = ::open (path.c_str(), O_EVTONLY | O_NONBLOCK | O_CLOEXEC);
        #else
-        held = ::open (file.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        held = ::open (path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
        #endif
         struct stat info {};
         if (held < 0 || ::fstat (held, &info) != 0) return false;
