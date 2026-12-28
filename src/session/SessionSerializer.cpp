@@ -3,6 +3,7 @@
 #include "CompMigration.h"
 #include "MidiBindingState.h"
 #include "SessionBackups.h"
+#include "TrackInsertReferences.h"
 #include "../foundation/AtomicFile.h"
 #include "../foundation/Fs.h"
 #include "../foundation/Json.h"
@@ -753,6 +754,26 @@ void migrateAudioTakeHistoryToTrackTakes (nlohmann::json& root)
 }
 } // namespace
 
+std::string trackAudioUnitId (const Track& track)
+{
+    return toStd (track.nativeAuIdentifier);
+}
+
+void setTrackAudioUnitId (Track& track, const std::string& identifier)
+{
+    track.nativeAuIdentifier = identifier;
+}
+
+std::string trackSoundfontPath (const Track& track)
+{
+    return toStd (track.nativeMultisamplePath);
+}
+
+void setTrackSoundfontPath (Track& track, const std::string& path)
+{
+    track.nativeMultisamplePath = path;
+}
+
 // Forward-migrate `root` from a known older version to kFormatVersion
 // by mutating in place. Add cases as the format evolves:
 //   case 1: do_v1_to_v2 (root); ++v; break;
@@ -1256,14 +1277,14 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
         obj["native_vst3_plugin"] = t.nativeVst3PluginId;
         obj["native_vst3_state"]  = t.nativeVst3StateBase64;
     }
-    if (t.nativeAuIdentifier.isNotEmpty())
+    if (const auto identifier = trackAudioUnitId (t); ! identifier.empty())
     {
-        obj["native_au_identifier"] = toStd (t.nativeAuIdentifier);
+        obj["native_au_identifier"] = identifier;
         obj["native_au_state"]      = t.nativeAuStateBase64;
     }
-    if (t.nativeMultisamplePath.isNotEmpty() || t.nativeMultisampleLocator)
+    if (const auto soundfont = trackSoundfontPath (t); ! soundfont.empty() || t.nativeMultisampleLocator)
     {
-        obj["native_multisample_path"]  = toStd (t.nativeMultisamplePath);
+        obj["native_multisample_path"]  = soundfont;
         obj["native_multisample_state"] = t.nativeMultisampleStateBase64;
         if (t.nativeMultisampleLocator)
             obj["native_multisample_managed"] = sfz::locatorToJson (*t.nativeMultisampleLocator);
@@ -1924,9 +1945,9 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     t.nativeVst3Path        = json::getString (v, "native_vst3_path");
     t.nativeVst3PluginId    = json::getString (v, "native_vst3_plugin");
     t.nativeVst3StateBase64 = json::getString (v, "native_vst3_state");
-    t.nativeAuIdentifier    = json::getString (v, "native_au_identifier");
+    setTrackAudioUnitId (t, json::getString (v, "native_au_identifier"));
     t.nativeAuStateBase64   = json::getString (v, "native_au_state");
-    t.nativeMultisamplePath        = json::getString (v, "native_multisample_path");
+    setTrackSoundfontPath (t, json::getString (v, "native_multisample_path"));
     t.nativeMultisampleStateBase64 = json::getString (v, "native_multisample_state");
     t.nativeMultisampleLocator = sfz::locatorFromJson (json::child (v, "native_multisample_managed"));
     t.builtinUnitId      = json::getString (v, "builtin_id");
