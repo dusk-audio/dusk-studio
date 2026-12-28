@@ -1728,6 +1728,15 @@ bool Lv2Instance::copyStateFiles (const std::filesystem::path& slotDir, const st
         || ec == std::errc::state_not_recoverable;
 }
 
+bool Lv2Instance::keepStateFiles (const std::filesystem::path& copyDir, const std::filesystem::path& slotDir)
+{
+    std::error_code ec;
+    const auto generation = copyDir / "cur";
+    if (! statepaths::holdsFiles (generation)) return true;
+    if (slotDir.empty() || ! statepaths::otherSessionHolding (slotDir).empty()) return false;
+    return statepaths::addKeptGeneration (statepaths::normalizeStateDirectory (slotDir), generation, ec);
+}
+
 void Lv2Instance::addEditorReleaseHook (std::weak_ptr<std::function<void()>> hook)
 {
     auto& hooks = impl->editorReleaseHooks;

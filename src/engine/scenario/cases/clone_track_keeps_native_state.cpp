@@ -212,80 +212,143 @@ void runUnreadableState (ScenarioContext& ctx, const char* format, WriteFn&& wri
 
 #if DUSKSTUDIO_HAS_NATIVE_LV2
 // The file-state fixture passes audio only once it has read its file back, and a restore
-// makes another file in the slot's folder. The copy does both, and an Undo gives a track
-// back the plug-in it had with its own file, also when a save came in between.
-void runLv2Files (ScenarioContext& ctx, const std::filesystem::path& fixture)
+// makes another file in the slot's folder.
+struct Lv2Files
 {
     static constexpr const char* kPlugin = "urn:duskstudio:test:file-state";
-    auto& session = ctx.session();
-    auto& engine = ctx.engine();
-    const auto file = ctx.sessionDir() / "session.json";
-    const auto save = [&] (const std::string& when)
+    ScenarioContext& ctx;
+    std::string prefix;
+    Session& session = ctx.session();
+    AudioEngine& engine = ctx.engine();
+    std::filesystem::path file = ctx.sessionDir() / "session.json";
+
+    bool load (int track, const std::filesystem::path& bundle)
+    {
+        std::string error;
+        return ctx.expect (engine.getChannelStrip (track).getNativeLv2Slot().load (
+                               bundle, ScenarioContext::kSampleRate, ScenarioContext::kBlockSize, error, kPlugin),
+                           prefix + "could not load the fixture: " + error);
+    }
+
+    void save (const std::string& when)
     {
         ctx.expect (engine.publishPluginStateForSave (true) && SessionSerializer::save (session, file),
-                    "LV2 files: the save " + when + " failed");
+                    prefix + "the save " + when + " failed");
         savedlv2states::dropUnnamed (ctx.sessionDir());
-    };
-    const auto plays = [&] (int track, const std::string& when)
+    }
+
+    void reopen (const std::string& when, bool installed = true)
+    {
+        ctx.expect (SessionSerializer::load (session, file), prefix + "could not reopen " + when);
+        engine.consumePluginStateAfterLoad();
+        ctx.expect (engine.getLastPluginLoadFailures().empty() == installed,
+                    prefix + (installed ? "a plug-in reported a failure " : "no plug-in reported a failure ") + when);
+    }
+
+    void plays (int track, const std::string& when)
     {
         auto& strip = engine.getChannelStrip (track);
-        if (! ctx.expect (strip.isNativeLv2Loaded(), "LV2 files: track " + std::to_string (track + 1)
-                                                       + " is offline " + when))
-            return;
+        const auto label = prefix + "track " + std::to_string (track + 1);
+        if (! ctx.expect (strip.isNativeLv2Loaded(), label + " is offline " + when)) return;
         std::array<float, ScenarioContext::kBlockSize> left {}, right {};
         left.fill (0.25f);
         right.fill (-0.5f);
         strip.getNativeLv2Slot().processStereo (left.data(), right.data(), left.data(), right.data(),
                                                 ScenarioContext::kBlockSize);
-        ctx.expect (left.front() > 0.2f && right.front() < -0.4f,
-                    "LV2 files: track " + std::to_string (track + 1) + " did not find its file " + when);
-        ctx.expect (strip.getNativeLv2Slot().missingStateFiles().empty(),
-                    "LV2 files: track " + std::to_string (track + 1) + " misses a file " + when);
-    };
-    const auto reopen = [&] (const std::string& when)
-    {
-        ctx.expect (SessionSerializer::load (session, file), "LV2 files: could not reopen " + when);
-        engine.consumePluginStateAfterLoad();
-        ctx.expect (engine.getLastPluginLoadFailures().empty(), "LV2 files: a plug-in reported a failure " + when);
-    };
-
-    for (const int track : { kSourceTrack, kCloneTrack })
-    {
-        std::string error;
-        if (! ctx.expect (engine.getChannelStrip (track).getNativeLv2Slot().load (
-                              fixture, ScenarioContext::kSampleRate, ScenarioContext::kBlockSize, error, kPlugin),
-                          "LV2 files: could not load the fixture: " + error))
-            return;
+        ctx.expect (left.front() > 0.2f && right.front() < -0.4f, label + " did not find its file " + when);
+        ctx.expect (strip.getNativeLv2Slot().missingStateFiles().empty(), label + " misses a file " + when);
     }
-    save ("before the clone");
-    reopen ("before the clone");
-    plays (kSourceTrack, "before the clone");
-    plays (kCloneTrack, "before the clone");
+};
 
-    auto& undo = engine.getUndoManager();
+// The copy finds its file and makes the other, and an Undo gives a track back the plug-in
+// it had with its own file, also when a save came in between.
+void runLv2Files (ScenarioContext& ctx, const std::filesystem::path& fixture)
+{
+    Lv2Files files { ctx, "LV2 files: " };
+    if (! files.load (kSourceTrack, fixture) || ! files.load (kCloneTrack, fixture)) return;
+    files.save ("before the clone");
+    files.reopen ("before the clone");
+    files.plays (kSourceTrack, "before the clone");
+    files.plays (kCloneTrack, "before the clone");
+
+    auto& undo = files.engine.getUndoManager();
     undo.clearUndoHistory();
     undo.beginNewTransaction();
-    if (ctx.expect (undo.perform (new CloneTrackAction (session, engine, kSourceTrack, kCloneTrack)),
+    if (ctx.expect (undo.perform (new CloneTrackAction (files.session, files.engine, kSourceTrack, kCloneTrack)),
                     "LV2 files: the clone action refused to run"))
     {
-        plays (kCloneTrack, "in the clone");
-        plays (kSourceTrack, "after the clone");
+        files.plays (kCloneTrack, "in the clone");
+        files.plays (kSourceTrack, "after the clone");
         // Two saves, so the generation the track had before is neither cur/ nor prev/.
-        save ("after the clone");
-        save ("again after the clone");
-        plays (kCloneTrack, "once the clone is saved");
+        files.save ("after the clone");
+        files.save ("again after the clone");
+        files.plays (kCloneTrack, "once the clone is saved");
 
         ctx.expect (undo.undo(), "LV2 files: undo refused");
-        plays (kCloneTrack, "after the undo");
-        save ("after the undo");
+        files.plays (kCloneTrack, "after the undo");
+        files.save ("after the undo");
         ctx.expect (undo.redo(), "LV2 files: redo refused");
-        plays (kCloneTrack, "after the redo");
-        save ("after the redo");
+        files.plays (kCloneTrack, "after the redo");
+        files.save ("after the redo");
     }
     undo.clearUndoHistory();
-    reopen ("after the redo");
-    plays (kSourceTrack, "reopened after the redo");
-    plays (kCloneTrack, "reopened after the redo");
+    files.reopen ("after the redo");
+    files.plays (kSourceTrack, "reopened after the redo");
+    files.plays (kCloneTrack, "reopened after the redo");
+}
+
+// A copy made while the plug-in is not installed has its file in the session folder too,
+// for when the plug-in is back: the snapshot it was made from goes when the program ends.
+void runLv2FilesWhileOffline (ScenarioContext& ctx, const std::filesystem::path& fixture)
+{
+    Lv2Files files { ctx, "LV2 files, not installed: " };
+    const auto installed = ctx.tempDir() / "plugins" / "file_state.lv2";
+    const auto elsewhere = ctx.tempDir() / "uninstalled";
+    std::error_code ec;
+    std::filesystem::create_directories (installed.parent_path(), ec);
+    std::filesystem::copy (fixture, installed, std::filesystem::copy_options::recursive, ec);
+    if (! ctx.expect (! ec, files.prefix + "could not copy the fixture: " + ec.message())
+        || ! files.load (kSourceTrack, installed))
+        return;
+    files.save ("before the clone");
+
+    auto& undo = files.engine.getUndoManager();
+    const auto clone = [&]
+    {
+        undo.clearUndoHistory();
+        undo.beginNewTransaction();
+        ctx.expect (undo.perform (new CloneTrackAction (files.session, files.engine, kSourceTrack, kCloneTrack)),
+                    files.prefix + "the clone action refused to run");
+        ctx.expect (! files.engine.getChannelStrip (kCloneTrack).isNativeLv2Loaded(),
+                    files.prefix + "the clone loaded what is not there");
+    };
+    const auto putBack = [&] (const std::string& when)
+    {
+        undo.clearUndoHistory();
+        std::filesystem::rename (elsewhere, installed, ec);
+        ctx.expect (! ec, files.prefix + "could not put the plug-in back " + when);
+        files.reopen (when);
+        files.plays (kSourceTrack, when);
+        files.plays (kCloneTrack, when);
+    };
+
+    std::filesystem::rename (installed, elsewhere, ec);
+    files.reopen ("without the plug-in", false);
+    clone();
+    files.save ("after the clone");
+    ctx.expect (undo.undo(), files.prefix + "undo refused");
+    files.save ("after the undo");
+    ctx.expect (undo.redo(), files.prefix + "redo refused");
+    files.save ("after the redo");
+    files.save ("again after the redo");
+    putBack ("with the plug-in back");
+
+    // Removed while the session is open, it still runs on the first track.
+    std::filesystem::rename (installed, elsewhere, ec);
+    clone();
+    for (const char* when : { "after the clone of one that runs", "again after it", "once more after it" })
+        files.save (when);
+    putBack ("with the plug-in back once more");
 }
 #endif
 
@@ -404,6 +467,8 @@ ScenarioResult runClone (ScenarioContext& ctx)
                    [&] (int track) { return engine.getChannelStrip (track).isNativeLv2Loaded(); });
         clearTracks (ctx);
         runLv2Files (ctx, *fixture);
+        clearTracks (ctx);
+        runLv2FilesWhileOffline (ctx, *fixture);
         clearTracks (ctx);
         runUnreadableState (ctx, "LV2",
                             [&] (Track& track, const std::string& state)

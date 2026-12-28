@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -956,6 +957,7 @@ struct CloneTrackAction::Impl
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     CloneNativeSnapshot lv2;
     std::filesystem::path lv2Files;   // the state's own copy of the files it names
+    bool lv2WasOffline = false;
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
     CloneNativeSnapshot vst3;
@@ -1233,6 +1235,7 @@ bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Imp
             if (s.lv2Files.empty()) return false;
             if (! lv2::Lv2Instance::copyStateFiles (engine.lv2TrackStateDirectory (idx), s.lv2.state.bytes, s.lv2Files))
                 return false;
+            s.lv2WasOffline = true;
             s.nativeKind = CloneNativeKind::Lv2;
             carried = true;
         }
@@ -1445,6 +1448,16 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
             t.nativeLv2Path = s.lv2.path;
             t.nativeLv2PluginId = s.lv2.pluginId;
             t.nativeLv2StateBase64 = s.lv2.state.text;
+            // Offline, no save gives the slot its files, and the snapshot's go when the
+            // program ends. The text that finds them is the one they were saved with.
+            if (! strip.isNativeLv2Loaded() && ! s.lv2.state.bytes.empty())
+            {
+                if (lv2::Lv2Instance::keepStateFiles (s.lv2Files, engine.lv2TrackStateDirectory (idx)))
+                    t.nativeLv2StateBase64 = CloneState::live (s.lv2.state.bytes).text;
+                else
+                    std::fprintf (stderr, "[Dusk Studio/session] track LV2 %d is offline, and the files of its state "
+                                          "could not be copied to the session folder\n", idx + 1);
+            }
             nativeSelected = true;
         }
 #endif
@@ -1648,6 +1661,12 @@ bool CloneTrackAction::perform()
         if (! captureTrack (session.track (dstIdx), engine, dstIdx, *before)
             || ! captureTrack (session.track (srcIdx), engine, srcIdx, *after))
             return false;
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+        // Refused while nothing has changed yet: the copy is most likely offline too.
+        if (after->lv2WasOffline
+            && ! lv2::Lv2Instance::keepStateFiles (after->lv2Files, engine.lv2TrackStateDirectory (dstIdx)))
+            return false;
+#endif
         beforeState = std::move (before);
         afterState = std::move (after);
         // Tag the cloned name so the user can tell duplicates apart.

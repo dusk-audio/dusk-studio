@@ -1332,6 +1332,46 @@ inline bool borrowGeneration (const std::filesystem::path& stateDir, std::string
     return false;
 }
 
+// Puts a copy of a generation made elsewhere among the kept ones, for a slot that has
+// nothing loaded to save it. The rest stays as the slot's last save left it. It is made
+// in next/, which without the ready marker is never taken for a complete one.
+inline bool addKeptGeneration (const std::filesystem::path& stateDir, const std::filesystem::path& generation,
+                               std::error_code& ec)
+{
+    const auto next = stateDir / "next";
+    std::vector<std::uint8_t> state;
+    if (readStateFile (generation / kStateFileName, state) != StateFileRead::read)
+    {
+        ec = std::make_error_code (std::errc::io_error);
+        return false;
+    }
+    std::filesystem::create_directories (stateDir, ec);
+    if (ec) return false;
+    const auto present = generationsIn (stateDir, ec);
+    if (ec) return false;
+    const std::string_view text { reinterpret_cast<const char*> (state.data()), state.size() };
+    if (std::any_of (present.begin(), present.end(), [&] (const auto& other)
+                     { return other != next && generationMatches (other, text) && holdsFiles (other); }))
+        return true;
+
+    if (generationIsReady (next)) retireGeneration (stateDir, next, ec);
+    else std::filesystem::remove_all (next, ec);
+    if (ec) return false;
+    if (copyGeneration (generation, next, ec))
+    {
+        syncTreeBestEffort (next);
+        retireGeneration (stateDir, next, ec);
+    }
+    if (ec)
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all (next, ignored);
+        return false;
+    }
+    syncPathBestEffort (stateDir);
+    return true;
+}
+
 // Build a save in <dir>/next while <dir>/cur remains untouched. A restored
 // file-backed plugin can keep absolute paths into cur while lilv copies those
 // files into the fresh generation; rotating cur before asking the plugin for

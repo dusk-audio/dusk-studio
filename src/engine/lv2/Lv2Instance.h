@@ -102,6 +102,10 @@ public:
     // change. False when it has files for it that cannot be copied.
     static bool copyStateFiles (const std::filesystem::path& slotDir, const std::vector<uint8_t>& state,
                                 const std::filesystem::path& copyDir);
+    // Puts what such a folder has in a slot's folder, for a slot whose plug-in is offline
+    // and saves nothing there itself. False when it cannot be written, or is another
+    // session's.
+    static bool keepStateFiles (const std::filesystem::path& copyDir, const std::filesystem::path& slotDir);
 
     // After an accepted loadState: the files its state uses that are not there,
     // by the name or path the user knows them under. The plug-in has its
