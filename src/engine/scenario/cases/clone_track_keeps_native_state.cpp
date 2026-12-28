@@ -5,6 +5,7 @@
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../foundation/Json.h"
 #include "../../../session/AutomationRecorder.h"
+#include "../../../session/ParamEditAction.h"
 #include "../../../session/RegionEditActions.h"
 #include "../../../session/SavedLv2States.h"
 #include "../../../session/Session.h"
@@ -350,6 +351,42 @@ void runLv2FilesWhileOffline (ScenarioContext& ctx, const std::filesystem::path&
         files.save (when);
     putBack ("with the plug-in back once more");
 }
+
+// Only Undo needs the destination's files. A session borrowing them from
+// another session cannot write a snapshot there.
+void runLv2FilesBorrowed (ScenarioContext& ctx, const std::filesystem::path& fixture)
+{
+    Lv2Files files { ctx, "LV2 files in another session: " };
+    if (! files.load (kCloneTrack, fixture)) return;
+    files.save ("before linking");
+    const auto original = ctx.sessionDir();
+    const auto linked = ctx.tempDir() / "linked";
+    std::error_code ec;
+    std::filesystem::create_directory (linked, ec);
+    if (! ec) std::filesystem::copy_file (files.file, linked / "session.json", ec);
+    if (! ec) std::filesystem::create_directory_symlink (original / "state", linked / "state", ec);
+    if (! ctx.expect (! ec, files.prefix + "could not make the link: " + ec.message())) return;
+
+    ctx.setSessionDirectory (linked);
+    files.file = linked / "session.json";
+    files.reopen ("through the link");
+    files.plays (kCloneTrack, "before cloning");
+    auto& undo = files.engine.getUndoManager();
+    undo.clearUndoHistory();
+    auto& mute = files.session.track (kSourceTrack).strip.mute;
+    const bool before = mute.load();
+    undo.beginNewTransaction ("earlier edit");
+    undo.perform (new ParamEditAction ([&mute, before] { mute.store (! before); },
+                                       [&mute, before] { mute.store (before); }));
+    undo.beginNewTransaction();
+    ctx.expect (! undo.perform (new CloneTrackAction (files.session, files.engine, kSourceTrack, kCloneTrack)),
+                files.prefix + "the clone succeeded without a copy for undo");
+    files.plays (kCloneTrack, "after the refused clone");
+    ctx.expect (undo.getUndoDescription() == "earlier edit" && undo.undo() && mute.load() == before,
+                files.prefix + "the refused clone cost the earlier edit");
+    undo.clearUndoHistory();
+    ctx.setSessionDirectory (original);
+}
 #endif
 
 void clearTracks (ScenarioContext& ctx)
@@ -469,6 +506,8 @@ ScenarioResult runClone (ScenarioContext& ctx)
         runLv2Files (ctx, *fixture);
         clearTracks (ctx);
         runLv2FilesWhileOffline (ctx, *fixture);
+        clearTracks (ctx);
+        runLv2FilesBorrowed (ctx, *fixture);
         clearTracks (ctx);
         runUnreadableState (ctx, "LV2",
                             [&] (Track& track, const std::string& state)

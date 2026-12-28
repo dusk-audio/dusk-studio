@@ -90,6 +90,11 @@ public:
         return ec ? std::filesystem::path {} : folder;
     }
 
+    bool isCopyFolder (const std::filesystem::path& folder) const
+    {
+        return ! copies.empty() && folder.parent_path() == copies;
+    }
+
     // The path a plug-in is to keep for a file its state names in a slot's folder,
     // `own` being its own slot's. It saves by that path again, and shows it to the
     // user, while each save gives the names in cur/ to the files it has by then.
@@ -1718,14 +1723,28 @@ std::filesystem::path Lv2Instance::makeStateCopyFolder()
     return stateFolders().makeCopyFolder (ec);
 }
 
-bool Lv2Instance::copyStateFiles (const std::filesystem::path& slotDir, const std::vector<uint8_t>& state,
+bool Lv2Instance::copyStateFiles (const std::filesystem::path& slotDir, std::vector<uint8_t>& state,
                                   const std::filesystem::path& copyDir)
 {
     if (slotDir.empty() || state.empty()) return true;
     std::error_code ec;
-    return statepaths::borrowGeneration (statepaths::normalizeStateDirectory (slotDir),
-                                         { reinterpret_cast<const char*> (state.data()), state.size() }, copyDir, ec)
-        || ec == std::errc::state_not_recoverable;
+    std::string_view text { reinterpret_cast<const char*> (state.data()), state.size() };
+    if (! statepaths::borrowGeneration (statepaths::normalizeStateDirectory (slotDir), text, copyDir, ec))
+        return ec == std::errc::state_not_recoverable;
+
+    const auto generation = copyDir / "cur";
+    if (! statepaths::holdsFiles (generation)) return true;
+    // The snapshot has its own files now. A legacy state has no stamp yet,
+    // and copying a copy must not append one more comment each time.
+    if (statepaths::stampedWithFiles (text)) text.remove_suffix (statepaths::kFilesStampSize);
+    const auto file = generation / statepaths::kStateFileName;
+    std::filesystem::remove (file, ec);
+    if (ec) return false;
+    std::ofstream out (file, std::ios::binary);
+    out << text;
+    out.close();
+    if (! out || ! statepaths::stampFiles (generation, ec, true)) return false;
+    return statepaths::readStateFile (file, state) == statepaths::StateFileRead::read;
 }
 
 bool Lv2Instance::keepStateFiles (const std::filesystem::path& copyDir, const std::filesystem::path& slotDir)
@@ -1832,7 +1851,7 @@ bool Lv2Instance::saveState (std::vector<uint8_t>& out) const
     const auto isState = [] (const auto& file) { return stateFolders().hold (file); };
     if (saveResult != 0
         || ! statepaths::copyFilesOfOtherFolders (impl->stateDir, isState, ec)
-        || ! statepaths::stampFiles (next, ec))
+        || ! statepaths::stampFiles (next, ec, stateFolders().isCopyFolder (impl->stateDir)))
     {
         statepaths::discardNextGeneration (impl->stateDir);
         return false;

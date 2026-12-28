@@ -98,9 +98,9 @@ public:
     // As the state directory of a saveState() it gets copies of them, and it stays
     // until the program ends. Empty when it cannot be made. Message thread.
     static std::filesystem::path makeStateCopyFolder();
-    // Copies there what `state` was saved with in a slot's folder, which does not
-    // change. False when it has files for it that cannot be copied.
-    static bool copyStateFiles (const std::filesystem::path& slotDir, const std::vector<uint8_t>& state,
+    // Copies the files from a slot and updates the snapshot's state to name the
+    // copies. Leaves the slot alone. False when its files cannot be copied.
+    static bool copyStateFiles (const std::filesystem::path& slotDir, std::vector<uint8_t>& state,
                                 const std::filesystem::path& copyDir);
     // Puts what such a folder has in a slot's folder, for a slot whose plug-in is offline
     // and saves nothing there itself. False when it cannot be written, or is another

@@ -460,7 +460,9 @@ canonical source.
   open in the previous session can no longer load or render the new mix.
 - **An LV2 plug-in could come back with another file.** Two files of one name
   from different folders could change places in it at the second save, and a
-  duplicated track could take the wrong one of them.
+  duplicated track could take the wrong one of them. Cloning an offline
+  looper over another could also bring back the destination's old loop when
+  both used the same file name.
 - **An LV2 plug-in's own file could drop out of the session.** A file it had
   written again, such as a new loop, could be missing after the session was
   reopened and saved a few times. With a file in a folder of the plug-in's own,
