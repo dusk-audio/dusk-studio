@@ -456,38 +456,20 @@ void ChannelStripComponent::unloadPluginSlot()
         }
     }
 
-    // A failed load can leave only the preserved session reference, with no
-    // native instance for the format-specific branches above to match.
-    auto& failedStrip = engine.getChannelStrip (trackIndex);
-    if (failedStrip.nativeInsertRestoreFailed())
+    // A restore queued before the first device start has no live instance.
+    auto& inactive = engine.getChannelStrip (trackIndex);
+    if (! inactive.isPrepared() || inactive.nativeInsertRestoreFailed())
     {
-        failedStrip.unloadNativeClap();
-        failedStrip.unloadNativeLv2();
-        failedStrip.unloadNativeVst3();
-        failedStrip.unloadNativeAu();
-        failedStrip.unloadNativeMultisample();
-        failedStrip.unloadBuiltin();
-        track.nativeClapPath = {};
-        track.nativeClapPluginId = {};
-        track.nativeClapStateBase64 = {};
-        track.nativeLv2Path = {};
-        track.nativeLv2PluginId = {};
-        track.nativeLv2StateBase64 = {};
-        track.nativeVst3Path = {};
-        track.nativeVst3PluginId = {};
-        track.nativeVst3StateBase64 = {};
-        track.nativeAuIdentifier = {};
-        track.nativeAuStateBase64 = {};
-        track.nativeMultisamplePath = {};
-        track.nativeMultisampleStateBase64 = {};
-        track.nativeMultisampleLocator.reset();
-        track.builtinUnitId.clear();
-        track.builtinStateBase64.clear();
-        refreshPluginSlotButton();
-        return;
+        inactive.unloadNativeClap();
+        inactive.unloadNativeLv2();
+        inactive.unloadNativeVst3();
+        inactive.unloadNativeAu();
+        inactive.unloadNativeMultisample();
+        inactive.unloadBuiltin();
     }
 
-    pluginSlot.unload();
+    if (pluginSlot.holdsPlugin() || pluginSlot.isAsyncLoadPending()) pluginSlot.unload();
+    clearEvictedInsert (track);
     refreshPluginSlotButton();
 }
 

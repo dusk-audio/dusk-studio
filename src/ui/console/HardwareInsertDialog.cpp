@@ -36,9 +36,15 @@ void HardwareInsertDialog::engage (int track)
     engine.cancelNativeMultisampleLoad (track);
    #endif
     auto& strip = engine.getChannelStrip (track);
-    // Otherwise the placeholder's failure flag wins the slot's label and menu, and the
-    // next save brings the plug-in back beside the hardware insert.
-    if (strip.nativeInsertRestoreFailed() && hooks.unloadInsert)
+    // Live inserts can stay behind the hardware. A saved reference alone would
+    // take the routing back on a machine with the missing host.
+    const auto& slot = strip.getPluginSlot();
+    const bool live = strip.isNativeClapLoaded() || strip.isNativeLv2Loaded()
+                   || strip.isNativeVst3Loaded() || strip.isNativeAuLoaded()
+                   || strip.isNativeMultisampleLoaded() || strip.isBuiltinLoaded()
+                   || (slot.holdsPlugin() && ! slot.isOffline());
+    if (hooks.unloadInsert && ! session.track (track).frozen.load (std::memory_order_relaxed)
+        && (! live || strip.nativeInsertRestoreFailed()))
         hooks.unloadInsert (track);
     strip.insertMode.store (ChannelStrip::kInsertHardware, std::memory_order_release);
     session.track (track).engagePickedInsert();

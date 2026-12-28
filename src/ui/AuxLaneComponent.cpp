@@ -926,16 +926,17 @@ void AuxLaneComponent::openHardwareInsertEditor (int slotIdx)
 {
     if (slotIdx < 0 || slotIdx >= AuxLaneParams::kMaxLanePlugins) return;
 
-    // Hardware replaces an offline native placeholder. Remove the preserved
-    // native reference here so session save cannot revive it behind the new
-    // routing and so the failure flag no longer masks the HW controls.
-    if (strip.nativeInsertRestoreFailed (slotIdx))
+    // Keep live inserts behind the hardware. A deferred or unsupported restore
+    // has no failure flag, but would still take the routing back on reload.
+    auto& slot = strip.getPluginSlot (slotIdx);
+    const bool hadLiveNative = strip.isNativeClapLoaded (slotIdx)
+                            || strip.isNativeLv2Loaded (slotIdx)
+                            || strip.isNativeVst3Loaded (slotIdx)
+                            || strip.isNativeAuLoaded (slotIdx)
+                            || strip.isBuiltinLoaded (slotIdx);
+    if (strip.nativeInsertRestoreFailed (slotIdx)
+        || (! hadLiveNative && (! slot.holdsPlugin() || slot.isOffline())))
     {
-        const bool hadLiveNative = strip.isNativeClapLoaded (slotIdx)
-                                || strip.isNativeLv2Loaded (slotIdx)
-                                || strip.isNativeVst3Loaded (slotIdx)
-                                || strip.isNativeAuLoaded (slotIdx)
-                                || strip.isBuiltinLoaded (slotIdx);
         if (hadLiveNative) engine.suspendProcessing();
         detachClapEditorForSlot (slotIdx);
         detachLv2EditorForSlot (slotIdx);
@@ -947,19 +948,8 @@ void AuxLaneComponent::openHardwareInsertEditor (int slotIdx)
         strip.unloadNativeAu (slotIdx);
         strip.unloadBuiltin (slotIdx);
         if (hadLiveNative) engine.resumeProcessing();
-        lane.nativeClapPath[(size_t) slotIdx].clear();
-        lane.nativeClapPluginId[(size_t) slotIdx].clear();
-        lane.nativeClapStateBase64[(size_t) slotIdx].clear();
-        lane.nativeLv2Path[(size_t) slotIdx].clear();
-        lane.nativeLv2PluginId[(size_t) slotIdx].clear();
-        lane.nativeLv2StateBase64[(size_t) slotIdx].clear();
-        lane.nativeVst3Path[(size_t) slotIdx].clear();
-        lane.nativeVst3PluginId[(size_t) slotIdx].clear();
-        lane.nativeVst3StateBase64[(size_t) slotIdx].clear();
-        lane.nativeAuIdentifier[(size_t) slotIdx].clear();
-        lane.nativeAuStateBase64[(size_t) slotIdx].clear();
-        lane.builtinUnitId[(size_t) slotIdx].clear();
-        lane.builtinStateBase64[(size_t) slotIdx].clear();
+        if (slot.isOffline() || slot.isAsyncLoadPending()) slot.unload();
+        clearAuxPluginReferences (lane, (std::size_t) slotIdx);
     }
 
     // Flip the lane's slot to Hardware mode immediately so the audio

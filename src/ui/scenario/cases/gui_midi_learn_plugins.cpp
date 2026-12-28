@@ -1060,6 +1060,103 @@ const ScenarioRegistrar pluginPicker { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runPluginPicker (host, ctx); }
 } };
 
+ScenarioResult runHardwareInsertOverOffline (GuiHost& host, ScenarioContext& ctx)
+{
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    const double rate = engine.getCurrentSampleRate();
+    const int block = engine.getCurrentBlockSize();
+    const auto originalDir = currentSessionDirectory (session);
+    const auto restore = ctx.tempDir() / "restore.json";
+    const auto offline = ctx.tempDir() / "offline.json";
+    const auto saved = ctx.tempDir() / "hardware.json";
+    if (rate <= 0.0 || block <= 0 || ! SessionSerializer::save (session, restore))
+        return ScenarioResult::fail ("could not preserve the original session and audio settings");
+    keepStage (host, ctx);
+    ctx.cleanup ([&host, &engine, &session, originalDir, restore, rate, block]
+    {
+        drainModals (host);
+        reopenSavedSession (host, restore);
+        engine.prepareForSelfTest (rate, block);
+        applySessionDirectory (session, originalDir);
+    });
+
+    auto seed = dusk::json::Json::parse (fileBytes (restore));
+    seed["tracks"][0]["builtin_id"] = "dusk.builtin.reverb";
+    seed["aux_lanes"][0]["plugin_slots"][0]["builtin_id"] = "dusk.builtin.reverb";
+   #if ! DUSKSTUDIO_HAS_NATIVE_LV2 || ! DUSKSTUDIO_HAS_NATIVE_AU
+    static constexpr int kPairs = 2;
+    for (auto* slot : { &seed["tracks"][1], &seed["aux_lanes"][1]["plugin_slots"][0] })
+    {
+       #if ! DUSKSTUDIO_HAS_NATIVE_LV2
+        (*slot)["native_lv2_path"] = "/missing/effect.lv2";
+        (*slot)["native_lv2_state"] = "QUJD";
+       #else
+        (*slot)["native_au_identifier"] = "aufx:Test:Dusk";
+        (*slot)["native_au_state"] = "QUJD";
+       #endif
+    }
+   #else
+    static constexpr int kPairs = 1;
+   #endif
+    auto& strip = engine.getChannelStrip (0);
+    auto& lane = engine.getAuxLaneStrip (0);
+    strip.resetPreparationForScenario();
+    lane.resetPreparationForScenario();
+    if (! dusk::fs::writeStringToFile (offline, seed.dump()) || ! host.openSession (offline)
+        || ! strip.hasPendingBuiltinRestore() || ! lane.hasPendingBuiltinRestore (0))
+        return ScenarioResult::fail ("the session did not queue both built-ins before audio started");
+   #if ! DUSKSTUDIO_HAS_NATIVE_LV2
+    ctx.expect (session.track (1).nativeLv2StateBase64 == "QUJD" && session.auxLane (1).nativeLv2StateBase64[0] == "QUJD",
+                "the session did not carry both LV2 settings");
+   #elif ! DUSKSTUDIO_HAS_NATIVE_AU
+    ctx.expect (session.track (1).nativeAuStateBase64 == "QUJD" && session.auxLane (1).nativeAuStateBase64[0] == "QUJD",
+                "the session did not carry both Audio Unit settings");
+   #endif
+
+    host.switchToStage (GuiHost::Stage::Recording);
+    for (int i = 0; i < kPairs; ++i)
+    {
+        auto* component = host.strip (i);
+        if (component == nullptr || ! component->openHardwareInsert())
+            return ScenarioResult::fail ("the hardware insert panel did not open");
+        host.closeTopModal();
+        ctx.expect (engine.getChannelStrip (i).insertMode.load() == ChannelStrip::kInsertHardware,
+                    "the track did not switch to hardware");
+    }
+    host.switchToStage (GuiHost::Stage::Aux);
+    for (int i = 0; i < kPairs; ++i)
+    {
+        auto* component = host.auxLane (i);
+        if (component == nullptr) return ScenarioResult::fail ("aux lane unavailable");
+        component->openHardwareInsert (0);
+        ctx.expect (engine.getAuxLaneStrip (i).insertMode[0].load() == AuxLaneStrip::kInsertHardware,
+                    "the aux slot did not switch to hardware");
+    }
+    ctx.expect (! strip.hasPendingBuiltinRestore(), "hardware kept the pending track built-in");
+    ctx.expect (! lane.hasPendingBuiltinRestore (0), "hardware kept the pending aux built-in");
+    if (! engine.publishPluginStateForSave() || ! SessionSerializer::save (session, saved))
+        return ScenarioResult::fail ("could not save the hardware inserts");
+    const auto result = dusk::json::Json::parse (fileBytes (saved));
+    const auto keptPlugin = [] (const dusk::json::Json& slot)
+    {
+        return slot.contains ("builtin_id") || slot.contains ("native_lv2_path") || slot.contains ("native_au_identifier");
+    };
+    for (int i = 0; i < kPairs; ++i)
+    {
+        ctx.expect (! keptPlugin (result["tracks"][i]), "hardware kept a saved plug-in on track " + std::to_string (i + 1));
+        ctx.expect (! keptPlugin (result["aux_lanes"][i]["plugin_slots"][0]),
+                    "hardware kept a saved plug-in on aux " + std::to_string (i + 1));
+    }
+    return ctx.verdict();
+}
+
+const ScenarioRegistrar hardwareInsertOverOffline { Scenario {
+    "gui.hardware_insert_over_offline", { "gui", "plugins", "hardware", "aux" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runHardwareInsertOverOffline (host, ctx); }
+} };
+
 // ------------------------------------------------ a pick opens the editor
 
 bool firstInsertExposed (GuiHost& host)
