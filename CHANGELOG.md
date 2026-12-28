@@ -262,11 +262,11 @@ canonical source.
   warning off.
 - **Folders that hold a session's files.** Save As and **New** refuse a
   folder that holds a `session.json`, an autosave, notes, a `midi/` or a
-  `backups/` folder, where before only a `session.json` counted, and a new
-  Untitled session passes over a folder with `midi/` or `backups/` as it
-  already did one with a session, an autosave or notes. The first save of a
-  session you had never saved moves its MIDI recovery files out of its
-  `Untitled` folder.
+  `backups/` folder, or LV2 plug-in files in `state/lv2/`, where before only a
+  `session.json` counted, and a new Untitled session passes over a folder with
+  any of the last three as it already did one with a session, an autosave or
+  notes. The first save of a session you had never saved moves its MIDI
+  recovery files out of its `Untitled` folder.
 - **Times in Recover from autosave?** The autosave's and the saved session's
   times are shown in local time to the minute, as in `2026-11-08 14:30`, as
   the **Session won't open** alert shows them.
@@ -375,16 +375,20 @@ canonical source.
   stem to the bounce, over any file of that name. The question now comes back
   with the new file in its list.
 - **A render could replace a file it had not asked about.** One that another
-  program put under a bounce's, stem's or master's name after the question, or
-  changed since, was replaced all the same. So was the mix a master is rendered
-  from, when the name became a link to it, and with two stem names leading to
-  one file the second stem replaced the first. Each stops the render now, and
-  every file stays as it was. So does a bounce or export over a take that a
-  track of the session plays.
+  program put under a bounce's, stem's or master's name after the question, even
+  one of the same length and time, or changed since, was replaced all the same.
+  So was the mix a master is rendered from, when the name became a link to it,
+  and with two stem names leading to one file the second stem replaced the
+  first. Each stops the render now, and every file stays as it was. So does a
+  bounce or export over a take that a track of the session plays.
 - **Don't Save could delete the only copy of recovered work.** With an autosave
   opened that could not be saved as `session.json` yet, quitting or opening
   another session without saving deleted it. It stays now, and the session
   offers it again.
+- **Recovery could roll back a session from a newer Dusk Studio.** With an
+  autosave beside it, **Recover from autosave?** came before the version was
+  checked, and recovering replaced the newer `session.json`. The session is
+  left alone now, and the alert says to upgrade.
 - **An answer could go to the wrong session.** With another session opened from
   the file manager while Dusk Studio asked about a bounce, an export or a failed
   save, the answer acted on that one. It does nothing now.
@@ -440,7 +444,11 @@ canonical source.
   its defaults, and the next save stored those. It is offline now and keeps the
   settings. If a plug-in on either track cannot supply its current settings,
   Dusk Studio stops the clone before it can lose an edit on the destination
-  that Undo would need to restore.
+  that Undo would need to restore. An LV2 plug-in that keeps files with the
+  session, such as a looper, could be offline in the clone, which has copies of
+  its own now. Undoing a clone over an insert that was offline because its
+  settings could not be read brought the plug-in back at its defaults and
+  dropped those settings. It comes back offline with them now.
 - **Changing sessions could leave an export open on a hidden page.** A
   finished export now closes when another session opens. A browser left
   open in the previous session can no longer load or render the new mix.
@@ -538,6 +546,9 @@ canonical source.
 - **The metronome clicked twice at a loop's start.** Every wrap added a click
   ahead of the one on the beat, and moving the playhead while playing added
   one where it landed.
+- **A realtime mixdown from MASTERING gave no file.** File > Mixdown or Bounce
+  in real time, for a session with a hardware insert, captured nothing there and
+  ended in an error. The session plays and prints from any stage now.
 - **A cancelled or failed render deleted the file it was to replace.**
   Cancelling a mixdown, bounce, stem bounce or realtime bounce, quitting
   during one or running out of disk space deleted the earlier file of that
