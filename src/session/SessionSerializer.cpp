@@ -180,7 +180,7 @@ std::optional<Vst3BindingParameter> migrateLegacyVst3Slot (nlohmann::json& slot)
 // Loader rejects sessions with version > kFormatVersion (newer Dusk Studio
 // can read older files via migrateSession; older Dusk Studio refusing
 // newer files is safer than silently dropping fields).
-constexpr int kFormatVersion = 18;
+constexpr int kFormatVersion = 19;
 
 inline bool hasTakeProvenance (const TakeProvenance& provenance) noexcept
 {
@@ -988,6 +988,13 @@ bool migrateSession (nlohmann::json& root, int from)
                 // Earlier readers drop the mark on a take recorded with PRINT.
                 // Older files carry none, so their takes load unmarked.
                 if (root.is_object()) root["version"] = 18;
+                ++v;
+                break;
+
+            case 18:
+                // Earlier readers infer the active insert and apply one
+                // plug-in parameter number to every MIDI bank.
+                if (root.is_object()) root["version"] = 19;
                 ++v;
                 break;
 

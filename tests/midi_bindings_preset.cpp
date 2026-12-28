@@ -3,6 +3,8 @@
 
 #include "session/MidiBindings.h"
 
+#include <nlohmann/json.hpp>
+
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -95,6 +97,7 @@ TEST_CASE ("MIDI bindings preset round-trips every field", "[midi][bindings]")
         binding (MidiBindingTrigger::CC, 1, 24, MidiBindingTarget::TrackPluginParam, 4),
         binding (MidiBindingTrigger::CC, 2, 25, MidiBindingTarget::AuxPluginParam, 2),
         binding (MidiBindingTrigger::CC, 2, 26, MidiBindingTarget::TrackPluginParamBank, 4),
+        binding (MidiBindingTrigger::CC, 2, 27, MidiBindingTarget::TrackPluginParamBank, 0),
     };
     binds[1].buttonMode = MidiButtonMode::Toggle;
     binds[0].paramIndex = 4;
@@ -103,8 +106,13 @@ TEST_CASE ("MIDI bindings preset round-trips every field", "[midi][bindings]")
     binds[5].vst3Parameter = Vst3BindingParameter { "standard-vst3:123:456", "1.0.0", std::nullopt };
     binds[6].vst3BankParameters[0] = Vst3BindingParameter { "AB12", {}, 100001u };
     binds[6].vst3BankParameters[2] = Vst3BindingParameter { "EF56", {}, 100005u };
+    binds[7].paramIndex = 8;
+    binds[7].bankParamIndices[0] = 15;
+    binds[7].bankParamIndices[1] = -1;
 
-    const auto restored = deserializeBindingsPreset (serializeBindingsPreset (binds));
+    const auto preset = serializeBindingsPreset (binds);
+    REQUIRE (nlohmann::json::parse (preset).at ("format_version") == 4);
+    const auto restored = deserializeBindingsPreset (preset);
     REQUIRE (restored.has_value());
     REQUIRE (restored->size() == binds.size());
     for (size_t i = 0; i < binds.size(); ++i)
@@ -115,6 +123,7 @@ TEST_CASE ("MIDI bindings preset round-trips every field", "[midi][bindings]")
         CHECK (restored->at (i).target == binds[i].target);
         CHECK (restored->at (i).targetIndex == binds[i].targetIndex);
         CHECK (restored->at (i).paramIndex == binds[i].paramIndex);
+        CHECK (restored->at (i).bankParamIndices == binds[i].bankParamIndices);
         CHECK (restored->at (i).buttonMode == binds[i].buttonMode);
         const auto& selector = restored->at (i).vst3Parameter;
         CHECK (selector.has_value() == binds[i].vst3Parameter.has_value());
@@ -169,12 +178,25 @@ TEST_CASE ("MIDI bindings import separates a broken preset from an empty one",
         CHECK_FALSE (deserializeBindingsPreset (
             "{\"format_version\":1,\"bindings\":\"nope\"}").has_value());
     }
-    SECTION ("a version this build does not write")
+    SECTION ("earlier formats use the same parameter in every bank")
+    {
+        for (int version : { 1, 2, 3 })
+        {
+            const auto preset = deserializeBindingsPreset (
+                R"({"format_version":)" + std::to_string (version)
+                + R"(,"bindings":[{"target":140,"target_idx":0,"param_idx":8}]})");
+            REQUIRE (preset);
+            REQUIRE (preset->size() == 1);
+            for (int bank = 0; bank < SessionLayout::kNumBanks; ++bank)
+                CHECK (preset->front().paramIndexForBank (bank) == 8);
+        }
+    }
+    SECTION ("a version this build cannot read")
     {
         // Same keys can mean something else in a later format, so a file that
         // does not name this one is refused rather than half-read.
         CHECK_FALSE (deserializeBindingsPreset (
-            R"({"format_version": 4, "bindings": []})").has_value());
+            R"({"format_version": 5, "bindings": []})").has_value());
         CHECK_FALSE (deserializeBindingsPreset (
             R"({"format_version": "1", "bindings": []})").has_value());
         CHECK_FALSE (deserializeBindingsPreset (R"({"bindings": []})").has_value());

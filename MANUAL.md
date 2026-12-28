@@ -1463,7 +1463,7 @@ With **MIDI Merge** off, a MIDI take replaces what it was recorded over. An olde
 
 MIDI tracks keep their own take history. Each MIDI region holds up to **8 previous takes**; see *Take count and MIDI take cycling* under The tape strip. Merging preserves that history while adding to the current performance.
 
-Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions and autosaves use format 18 to protect the mark on takes recorded with PRINT, a track's recording and mixing settings, banked MIDI bindings and Digital compressor settings. The six EQ filters keep their Digital controls. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that reads only format 17 or earlier.
+Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions and autosaves use format 19 to protect the choice of plug-in or hardware on each insert, the mark on takes recorded with PRINT, a track's recording and mixing settings, banked MIDI bindings and Digital compressor settings. The six EQ filters keep their Digital controls. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that reads only format 18 or earlier.
 
 Opening a newer format leaves the current session in place and raises the **Session needs a newer Dusk Studio** alert. The status bar reports **Session format [file version] is newer than supported format [supported version]. Upgrade Dusk Studio to open: [session name]**.
 
@@ -2469,11 +2469,13 @@ At the bottom:
 - **Import...** loads a binding set from JSON (replaces the current set).
 - **Clear all** removes every binding (with confirmation).
 
+Export writes a version 4 preset so each bank keeps its own plug-in parameter mapping, including controls that are inactive in that bank. Import also reads versions 1 through 3. Keep the original preset if you need it in an older build.
+
 When you open a session with older built-in units, start the audio device before transferring their MIDI bindings. If a knob has moved, Dusk Studio waits for the unit to load before it can match that knob to the right control. You can still transfer presets that don't use those controls.
 
 ## Controllers with MIDI banks
 
-A controller can send Bank Select (CC 0) before a knob or fader value. A version 3 bindings preset can assign the same channel and CC to a different target in each bank. These banks belong to the sending MIDI port and are independent of the console page. A banked control waits for its first Bank Select after a preset change or reconnection. Mapped controller messages stay out of the recorded MIDI. Notes, timecode and unrelated controls still pass through. A button mapped in two banks is pressed in each of them on its own, and letting it go releases it in every bank.
+A controller can send Bank Select (CC 0) before a knob or fader value. A bindings preset can assign the same channel and CC to a different target in each bank. These banks belong to the sending MIDI port and are independent of the console page. A banked control waits for its first Bank Select after a preset change or reconnection. Mapped controller messages stay out of the recorded MIDI. Notes, timecode and unrelated controls still pass through. A button mapped in two banks is pressed in each of them on its own, and letting it go releases it in every bank.
 
 For a TASCAM DP-24, connect MIDI OUT to the interface's MIDI IN and enable control change transmission. Leave both MCU ports at **(none)** for the DP-24. Keep the interface as **MIDI Sync Source** if it also carries timecode.
 

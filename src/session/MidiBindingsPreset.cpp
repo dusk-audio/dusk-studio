@@ -12,7 +12,7 @@ namespace duskstudio
 {
 namespace
 {
-constexpr int kPresetFormatVersion = 3;
+constexpr int kPresetFormatVersion = 4;
 }
 
 bool readControllerSource (const dusk::json::Json& entry, MidiBinding& binding)
