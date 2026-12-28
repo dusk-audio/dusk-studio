@@ -171,6 +171,19 @@ TEST_CASE ("LV2 file-backed state survives consecutive save and restore generati
     REQUIRE (std::string (firstBlob.begin(), firstBlob.end())
                  .find (stateDir.u8string()) == std::string::npos);
 
+    // What a clone and its undo restore from. A copy that cannot be made is not
+    // taken for a state without files.
+    using duskstudio::lv2::Lv2Instance;
+    const auto clone = temp.path() / "clone", taken = temp.path() / "taken";
+    fs::create_directories (clone);
+    std::ofstream (taken) << "a file, not a folder";
+    CHECK_FALSE (Lv2Instance::copyStateFiles (stateDir, firstBlob, taken));
+    CHECK (Lv2Instance::copyStateFiles (temp.path() / "none", firstBlob, clone));
+    CHECK (Lv2Instance::copyStateFiles (stateDir, { 'x' }, clone));
+    CHECK_FALSE (fs::exists (clone / "cur"));
+    CHECK (Lv2Instance::copyStateFiles (stateDir, firstBlob, clone));
+    CHECK (readFile (clone / "cur" / "payload.txt") == kPayload);
+
     // Simulate a crash after cur/ moved to prev/ with a complete but
     // uncommitted next/. loadState must select the generation matching the
     // session blob before mapPath resolves any file-backed paths.

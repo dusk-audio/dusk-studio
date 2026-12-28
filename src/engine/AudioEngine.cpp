@@ -2099,6 +2099,13 @@ void AudioEngine::resetXRunCounts() noexcept
     backendXrunBaseline.store (devCount, std::memory_order_relaxed);
 }
 
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+std::filesystem::path AudioEngine::lv2TrackStateDirectory (int track) const
+{
+    return lv2StateDirFor (lv2SessionRoot (session), session.lv2StateTagFor (track));
+}
+#endif
+
 void AudioEngine::setStage (Stage s) noexcept
 {
     const auto current = stage.load (std::memory_order_relaxed);

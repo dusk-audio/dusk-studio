@@ -39,7 +39,7 @@ src/engine/scenario/cases/vst3_standard_session_migration.cpp	1
 src/foundation/MessageThread.cpp	4
 src/session/MidiBindings.cpp	30
 src/session/MidiBindings.h	8
-src/session/RegionEditActions.cpp	7
+src/session/RegionEditActions.cpp	5
 src/session/RegionEditActions.h	2
 src/session/Session.cpp	6
 src/session/Session.h	41

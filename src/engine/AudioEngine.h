@@ -383,6 +383,10 @@ public:
     void setTempoPoints (std::vector<TempoPoint> pts);
     void publishTempoMap();
 
+   #if DUSKSTUDIO_HAS_NATIVE_LV2
+    // Where the session keeps the files of the LV2 plug-in on a track.
+    std::filesystem::path lv2TrackStateDirectory (int track) const;
+   #endif
     Stage getStage() const noexcept { return stage.load (std::memory_order_relaxed); }
     void  setStage (Stage s) noexcept;
 

@@ -1707,6 +1707,22 @@ void Lv2Instance::setStateDirectory (const std::filesystem::path& dir)
     stateFolders().add (impl->stateDir);
 }
 
+std::filesystem::path Lv2Instance::makeStateCopyFolder()
+{
+    std::error_code ec;
+    return stateFolders().makeCopyFolder (ec);
+}
+
+bool Lv2Instance::copyStateFiles (const std::filesystem::path& slotDir, const std::vector<uint8_t>& state,
+                                  const std::filesystem::path& copyDir)
+{
+    if (slotDir.empty() || state.empty()) return true;
+    std::error_code ec;
+    return statepaths::borrowGeneration (statepaths::normalizeStateDirectory (slotDir),
+                                         { reinterpret_cast<const char*> (state.data()), state.size() }, copyDir, ec)
+        || ec == std::errc::state_not_recoverable;
+}
+
 void Lv2Instance::addEditorReleaseHook (std::weak_ptr<std::function<void()>> hook)
 {
     auto& hooks = impl->editorReleaseHooks;
