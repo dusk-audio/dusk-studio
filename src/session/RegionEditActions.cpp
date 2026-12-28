@@ -1601,6 +1601,10 @@ bool CloneTrackAction::perform()
     // perform()s (i.e. redo) just re-apply the captured after-state.
     if (beforeState == nullptr)
     {
+        // An asynchronous pick parks the old instance until the new one is ready.
+        if (engine.getStrip (srcIdx).getPluginSlot().isAsyncLoadPending()
+            || engine.getStrip (dstIdx).getPluginSlot().isAsyncLoadPending())
+            return false;
 #if ! DUSKSTUDIO_HAS_NATIVE_LV2
         // Only the LV2 host can give the clone and Undo their own copies of
         // the files named by a saved state.
