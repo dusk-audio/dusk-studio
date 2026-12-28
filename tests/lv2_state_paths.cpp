@@ -686,6 +686,15 @@ TEST_CASE ("LV2 state copied to a slot with nothing loaded joins the kept genera
     {
         for (const auto* save : { "save 1", "save 2", "save 3" }) saveGeneration (slot, save, save);
     }
+    SECTION ("beside the same state without its files")
+    {
+        saveGeneration (slot, "save 1", "save 1");
+        writeText (slot / "prev" / kStateFileName, "copied");
+    }
+    SECTION ("over the same state without its files")
+    {
+        writeText (slot / "cur" / kStateFileName, "copied");
+    }
     SECTION ("beside a save that was not finished")
     {
         saveGeneration (slot, "save 1", "save 1");
@@ -737,6 +746,8 @@ TEST_CASE ("LV2 file put in the store takes no name that an older save links to"
     stdfs::create_directories (older.parent_path());
     stdfs::create_symlink ("../copy/loop.wav", older);
     std::optional<std::set<stdfs::path>> linked;
+    const auto others = { slot / "cur" / ".dusk-link", slot / "cur" / "loop.wav.dusk-link" };
+    for (const auto& file : others) writeText (file, "the plug-in's");
 
     SECTION ("whose file has gone")
     {
@@ -756,6 +767,7 @@ TEST_CASE ("LV2 file put in the store takes no name that an older save links to"
     }
     CHECK (stdfs::is_symlink (given));
     CHECK (readText (given) == "new");
+    for (const auto& file : others) CHECK (readText (file) == "the plug-in's");
 }
 
 #if defined(__linux__) || defined(__APPLE__)

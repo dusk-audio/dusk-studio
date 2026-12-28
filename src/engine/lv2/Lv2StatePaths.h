@@ -567,6 +567,12 @@ inline bool holdsFiles (const std::filesystem::path& generation)
     return ec && ec != std::errc::no_such_file_or_directory;
 }
 
+// Whether a generation can stand in for another one that has this state and files.
+inline bool matchesWithFiles (const std::filesystem::path& generation, std::string_view serializedState)
+{
+    return generationMatches (generation, serializedState) && holdsFiles (generation);
+}
+
 // Takes a generation out of the rotation. The state folder changes before
 // session.json is written, so the last good session file can name it as well as
 // a backup: with files in it, it stays until dropKeptGenerations is told that
@@ -592,7 +598,7 @@ inline std::uintmax_t retireGeneration (const std::filesystem::path& stateDir,
         const std::string_view text { reinterpret_cast<const char*> (state.data()), state.size() };
         keep = std::none_of (staying.begin(), staying.end(), [&] (const auto& other)
         {
-            return other != generation && generationMatches (other, text);
+            return other != generation && matchesWithFiles (other, text);
         });
     }
     if (! keep) return std::filesystem::remove_all (generation, ec);
@@ -841,11 +847,17 @@ inline std::filesystem::path pathInStore (const std::filesystem::path& stateDir,
         std::filesystem::copy_file (from, to, ec);
         if (! ec) syncPathBestEffort (to);
     }, ec);
-    const auto link = given.parent_path() / ".dusk-link";
-    if (! ec) std::filesystem::remove (link, ec);
-    if (! ec) std::filesystem::create_symlink (stored.lexically_relative (given.parent_path()), link, ec);
-    if (! ec) std::filesystem::rename (link, given, ec);
-    return ec ? given : stored;
+    if (ec) return given;
+    auto link = given;
+    std::error_code unknown;
+    do link += ".dusk-link";
+    while (std::filesystem::exists (std::filesystem::symlink_status (link, unknown)));
+    std::filesystem::create_symlink (stored.lexically_relative (given.parent_path()), link, ec);
+    if (ec) return given;
+    std::filesystem::rename (link, given, ec);
+    if (! ec) return stored;
+    std::filesystem::remove (link, unknown);
+    return given;
 }
 
 // A restored plug-in keeps the paths it was given. After a Save As they lead to
@@ -1106,10 +1118,10 @@ inline bool publishReadyNext (const std::filesystem::path& stateDir,
 }
 
 // The generation a persisted state blob was saved with: the one whose state.ttl
-// holds those exact bytes, however old. Without a blob, or with one from before
-// generations were managed, the latest. Empty when the folder holds none.
-// state_not_recoverable means that none is the blob's; any other error, that the
-// folder could not be read.
+// holds those exact bytes, however old, and one that still has files before one that
+// has none. Without a blob, or with one from before generations were managed, the
+// latest. Empty when the folder holds none. state_not_recoverable means that none is
+// the blob's; any other error, that the folder could not be read.
 inline std::filesystem::path generationFor (const std::filesystem::path& stateDir,
                                             std::string_view serializedState,
                                             std::error_code& ec)
@@ -1133,17 +1145,26 @@ inline std::filesystem::path generationFor (const std::filesystem::path& stateDi
 
     if (! serializedState.empty())
     {
-        if (hasCur && generationMatches (cur, serializedState)) return cur;
-        if (hasPrev && generationMatches (prev, serializedState)) return prev;
-        if (nextIsReady && generationMatches (next, serializedState)) return next;
+        std::filesystem::path withoutFiles;
+        const auto isTheOne = [&] (const std::filesystem::path& generation)
+        {
+            if (! generationMatches (generation, serializedState)) return false;
+            if (holdsFiles (generation)) return true;
+            if (withoutFiles.empty()) withoutFiles = generation;
+            return false;
+        };
+        if (hasCur && isTheOne (cur)) return cur;
+        if (hasPrev && isTheOne (prev)) return prev;
+        if (nextIsReady && isTheOne (next)) return next;
 
         const auto generations = generationsIn (stateDir, ec);
         if (ec) return {};
         const auto match = std::find_if (generations.begin(), generations.end(), [&] (const auto& generation)
         {
-            return generation != next && generationMatches (generation, serializedState);
+            return generation != next && isTheOne (generation);
         });
         if (match != generations.end()) return *match;
+        if (! withoutFiles.empty()) return withoutFiles;
 
         // A pre-generation, blob-only session has no directories and remains
         // compatible with the string parser. Once generations exist, however,
@@ -1351,7 +1372,7 @@ inline bool addKeptGeneration (const std::filesystem::path& stateDir, const std:
     if (ec) return false;
     const std::string_view text { reinterpret_cast<const char*> (state.data()), state.size() };
     if (std::any_of (present.begin(), present.end(), [&] (const auto& other)
-                     { return other != next && generationMatches (other, text) && holdsFiles (other); }))
+                     { return other != next && matchesWithFiles (other, text); }))
         return true;
 
     if (generationIsReady (next)) retireGeneration (stateDir, next, ec);
