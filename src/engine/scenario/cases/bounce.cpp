@@ -176,6 +176,7 @@ struct Render
     OfflineRenderQuality quality = OfflineRenderQuality::High;
     bool realtime = false;             // clocked by the blocks the scenario pumps
     std::int64_t freezeSamples = 0;    // FreezeTrack: how much of track 1 to print
+    std::function<void()> onAccepted {};
     std::optional<std::vector<BounceEngine::StemDestination>> stems {};   // Stems: chosen before now
 };
 
@@ -196,6 +197,7 @@ std::shared_ptr<BounceRun> startRender (ScenarioContext& ctx, const RenderDestin
 {
     auto run = std::make_shared<BounceRun>();
     run->bounce = std::make_unique<BounceEngine> (ctx.engine(), ctx.session(), render.quality);
+    run->bounce->onAccepted = render.onAccepted;
     run->bounce->onStarted = std::move (onWorkerStarted);
     if (onProgress)
         run->bounce->onProgressUpdated = [bounce = run->bounce.get(), update = std::move (onProgress)] (float progress)
@@ -4668,6 +4670,39 @@ std::optional<ScenarioResult> realtimeRenderFromMastering (ScenarioContext& ctx)
     return std::nullopt;
 }
 
+std::optional<ScenarioResult> realtimeRateChangeAtAcceptance (ScenarioContext& ctx)
+{
+    auto& engine = ctx.engine();
+    ctx.cleanup ([&engine] { engine.prepareForSelfTest (kRate, ScenarioContext::kBlockSize); });
+    static constexpr int kLength = 24000;
+    const auto take = ctx.tempDir() / "take.wav";
+    if (! writeMono (take, sine (440.0f, 0.25f, kLength))) return ScenarioResult::fail ("could not write the take");
+    placeRegion (ctx, 0, take, 0, kLength);
+    const auto out = ctx.sessionDir() / "rate.wav";
+    const std::string previous = "the previous mix";
+    if (! writeBytes (out, previous)) return ScenarioResult::fail ("could not write the previous mix");
+
+    Render render;
+    render.realtime = true;
+    render.tailSeconds = 0.1;
+    render.onAccepted = [&engine] { engine.prepareForSelfTest (44100.0, ScenarioContext::kBlockSize); };
+    auto run = startRender (ctx, out, render);
+    if (run == nullptr) return std::nullopt;
+    ctx.waitUntil ([&ctx, run]
+    {
+        ctx.pump (1);
+        return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering();
+    }, kRenderTimeoutMs, [&ctx, &engine, out, previous, run]
+    {
+        ctx.expect (! run->ok && run->error == BounceEngine::kDeviceChangedError,
+                    "a rate change at acceptance ended with '" + run->error + "'");
+        ctx.expect (fileBytes (out) == previous, "the previous mix changed");
+        ctx.expect (engine.getTransport().isStopped(), "the transport started on the new device");
+        ctx.complete (ctx.verdict());
+    }, "the realtime render never finished");
+    return std::nullopt;
+}
+
 // The captures of a realtime bounce are as long as the device's blocks when it begins.
 // A device prepared anew with longer ones ends the bounce, also between the mixer's
 // rest and the arming of the captures, which no block may then write.
@@ -5602,6 +5637,9 @@ const ScenarioRegistrar overwriteRegistrar { Scenario {
 const ScenarioRegistrar realtimeFromMasteringRegistrar { Scenario {
     "bounce.realtime_from_mastering_prints_the_mix", { "bounce", "stems", "mastering" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return realtimeRenderFromMastering (ctx); }, 180000 } };
+const ScenarioRegistrar realtimeRateChangeRegistrar { Scenario {
+    "bounce.realtime_rate_change_at_acceptance", { "bounce", "pipeline" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return realtimeRateChangeAtAcceptance (ctx); }, 120000 } };
 const ScenarioRegistrar realtimeDeviceChangeRegistrar { Scenario {
     "bounce.realtime_stops_when_the_device_changes", { "bounce", "stems", "pipeline" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return realtimeStopsWhenTheDeviceChanges (ctx); }, 120000 } };

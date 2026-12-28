@@ -563,7 +563,9 @@ canonical source.
   ended in an error. The session plays and prints from any stage now.
 - **A realtime stem bounce could crash as the audio device changed.** A larger
   buffer size taken just as the bounce began overran the memory it records
-  into. The bounce stops with an error now and leaves the earlier files.
+  into. A sample rate change at startup could also leave a mix or stems
+  marked with the old rate. The bounce stops with an error now and leaves
+  the earlier files.
 - **A cancelled or failed render deleted the file it was to replace.**
   Cancelling a mixdown, bounce, stem bounce or realtime bounce, quitting
   during one or running out of disk space deleted the earlier file of that
