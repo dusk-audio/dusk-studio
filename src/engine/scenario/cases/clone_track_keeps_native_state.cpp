@@ -910,6 +910,13 @@ void runForeignInserts (ScenarioContext& ctx)
                 && ! engine.hasPendingMultisampleLoad (kCloneTrack),
                 "cloning left the previous soundfont request active");
     engine.cancelNativeMultisampleLoad (kCloneTrack);
+    // A cancelled request can still be decoding. Bounce waits for that
+    // worker even after the slot has discarded the request.
+    ctx.cleanupOnceSettled ([&engine]
+    {
+        engine.serviceMultisampleLoads();
+        return ! engine.hasPendingMultisampleLoads();
+    }, 10000, "the cancelled clone soundfont did not drain");
 #endif
 
     undo.clearUndoHistory();

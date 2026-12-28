@@ -1074,6 +1074,19 @@ const ScenarioRegistrar pluginPicker { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runPluginPicker (host, ctx); }
 } };
 
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+// Register before the cleanup that cancels the request. The slot is free
+// immediately, but a subsequent render also needs the worker to be idle.
+void drainSoundfontsOnCleanup (ScenarioContext& ctx)
+{
+    ctx.cleanupOnceSettled ([&engine = ctx.engine()]
+    {
+        engine.serviceMultisampleLoads();
+        return ! engine.hasPendingMultisampleLoads();
+    }, kSettleBoundMs, "the cancelled soundfont request did not drain");
+}
+#endif
+
 ScenarioResult runHardwareInsertOverOffline (GuiHost& host, ScenarioContext& ctx)
 {
     auto& engine = ctx.engine();
@@ -1087,6 +1100,9 @@ ScenarioResult runHardwareInsertOverOffline (GuiHost& host, ScenarioContext& ctx
     if (rate <= 0.0 || block <= 0 || ! SessionSerializer::save (session, restore))
         return ScenarioResult::fail ("could not preserve the original session and audio settings");
     keepStage (host, ctx);
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    drainSoundfontsOnCleanup (ctx);
+   #endif
     ctx.cleanup ([&host, &engine, &session, originalDir, restore, rate, block]
     {
         drainModals (host);
@@ -1247,6 +1263,9 @@ std::optional<ScenarioResult> runHardwareInsertOverUtility (GuiHost& host, Scena
     if (! SessionSerializer::save (session, restore))
         return ScenarioResult::fail ("could not preserve the original session");
     keepStage (host, ctx);
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    drainSoundfontsOnCleanup (ctx);
+   #endif
     ctx.cleanup ([&host, &session, originalDir, originalLane, restore]
     {
         host.closeBuiltin (0);
@@ -1908,11 +1927,7 @@ std::optional<ScenarioResult> runPluginKindMismatch (GuiHost& host, ScenarioCont
    #if DUSKSTUDIO_HAS_MULTISAMPLE
     const auto pending = ctx.tempDir() / "pending.sfz";
     engine.setAssetRenderActive (true);
-    ctx.cleanupOnceSettled ([&engine]
-    {
-        engine.serviceMultisampleLoads();
-        return ! engine.hasPendingMultisampleLoads();
-    }, kSettleBoundMs, "the cancelled soundfont request did not drain");
+    drainSoundfontsOnCleanup (ctx);
     ctx.cleanup ([&engine]
     {
         engine.cancelNativeMultisampleLoad (0);
