@@ -111,6 +111,102 @@ def faults(*reports, skips=None, count=len(CASES), system="linux"):
     return gui_parts.check(list(reports), system, skips or {}, count)
 
 
+def mac_window(root):
+    """The Mac launcher, with a one-case catalog and stand-ins for AppKit."""
+    node = pathlib.Path(tempfile.mkdtemp(dir=root)).resolve()
+    runner = node / "scripts/regress"
+    (runner / "windows").mkdir(parents=True)
+    (runner / "mac").mkdir()
+    (node / "tools").mkdir()
+    (node / "tools/gui-case-skips.tsv").write_text("")
+    (runner / "windows/lib.ps1").write_text("function Get-RegressWindowsGuiCatalogCount { return 1 }")
+    for name in ("mac-suite.sh", "gui_parts.py", "mac/allow-prompts.js"):
+        (runner / name).write_bytes((SCRIPT.parent / name).read_bytes())
+
+    def stub(path, script):
+        path.write_text("#!/bin/bash\nset -eu\n" + script)
+        path.chmod(0o755)
+
+    for tool in ("open", "pgrep", "lsappinfo"):
+        stub(node / tool, 'touch "$NODE/unowned"\nexit 1\n')
+    stub(node / "mktemp", 'exec /usr/bin/mktemp -d "$NODE/profile.XXXXXX"\n')
+    stub(node / "clang", r'''
+printf '#!/bin/bash\nexec "$@"\n' >"${@: -1}"
+chmod +x "${@: -1}"
+''')
+    stub(node / "osascript", r'''
+if [[ "$3" == -e ]]; then
+    [[ "$4" == *"NSRunningApplication"* && "$4" == *"activateWithOptions"* ]]
+    [[ "$5" == "$(cat "$NODE/child")" && "$6" == "$NODE/DuskStudio.app/Contents/MacOS/DuskStudio" ]]
+    touch "$NODE/active"
+    exit 0
+fi
+[[ "$3" == */allow-prompts.js && "$5" == "$NODE/DuskStudio.app/Contents/MacOS/DuskStudio" ]]
+pid="$(cat "$4")"
+for i in {1..100}; do
+    if [[ "$(cat "$NODE/child" 2>/dev/null)" == "$pid" ]]; then break; fi
+    sleep 0.01
+done
+[[ "$(cat "$NODE/child")" == "$pid" ]]
+if [[ "$MODE" == silent ]]; then exit 0; fi
+echo '{"action":"watching","pid":'"$pid"',"executable":"test"}'
+if [[ "$MODE" == once && ! -f "$NODE/retry" ]]; then
+    touch "$NODE/retry"
+    exit 42
+fi
+echo '{"action":"allow","service":"microphone"}'
+touch "$NODE/seen"
+while kill -0 "$pid" 2>/dev/null; do sleep 0.02; done
+''')
+    app = node / "DuskStudio.app/Contents/MacOS/DuskStudio"
+    app.parent.mkdir(parents=True)
+    stub(app, r'''
+if [[ "$DUSKSTUDIO_RUN_SCENARIOS" == list ]]; then echo "gui.test [gui]"; exit 0; fi
+echo $$ >"$NODE/child"
+if [[ "$MODE" == teardown && ! -f "$NODE/retry" ]]; then
+    until [[ -e "$NODE/seen" ]]; do sleep 0.01; done
+    touch "$NODE/retry"
+    echo "BAILING teardown"
+    exit 1
+fi
+if [[ "$MODE" == short ]]; then until [[ -e "$NODE/seen" ]]; do sleep 0.01; done
+elif [[ "$MODE" == interrupt ]]; then exec sleep 30
+elif [[ "$MODE" != silent ]]; then until [[ -e "$NODE/active" ]]; do sleep 0.02; done; fi
+echo "[RUN] gui.test"
+echo "[PASS] gui.test (1 ms)"
+echo "=== scenarios: 1 pass, 0 fail, 0 skip ==="
+''')
+    env = dict(os.environ, NODE=str(node), PATH=f"{node}:{os.environ['PATH']}", DUSK_REGRESS_GUI_BUDGET="5")
+    env.pop("GITHUB_STEP_SUMMARY", None)
+    script = ["bash", str(runner / "mac-suite.sh")]
+    for mode in ("normal", "short", "silent", "once", "teardown", "interrupt"):
+        for name in ("seen", "child", "active", "retry"):
+            (node / name).unlink(missing_ok=True)
+        env["MODE"] = mode
+        if mode == "interrupt":
+            (node / "spec").write_text("gui:gui.test")
+            process = subprocess.Popen([*script, "--launch", str(node / "spec"), str(node / "case.log"), "10"],
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                       env=dict(env, DUSK_REGRESS_APP=str(app), DUSK_REGRESS_FIXTURE_ROOTS=root))
+            deadline = time.monotonic() + 5
+            while not (node / "seen").exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            process.terminate()
+            output, errors = process.communicate(timeout=6)
+            assert process.returncode != 0 and '[PERMISSION] {"action":"allow"' in output, (output, errors)
+        else:
+            result = subprocess.run([*script, str(app), root, "window", str(node / mode)], env=env,
+                                    capture_output=True, text=True, timeout=20)
+            assert (result.returncode == 0) == (mode in ("normal", "short")), (mode, result)
+            if mode == "normal":
+                assert (node / "active").exists() and '[PERMISSION] {"action":"allow"' in result.stdout
+            if mode in ("once", "teardown"):
+                assert "[RESTARTED]" in result.stdout and "1 pass, 0 fail" in result.stdout, result
+            if mode == "teardown":
+                assert "bailed out during teardown" in result.stderr and "monitoring failed" not in result.stderr, result
+        assert not (node / "unowned").exists() and not list(node.glob("profile.*"))
+
+
 def main():
     cases, timed = gui_parts.read_catalog(LIST)
     assert cases == CASES and timed == {"gui.budget"}, (cases, timed)
@@ -134,10 +230,16 @@ def main():
         == [["gui.long"], ["gui.first", "gui.second"]]
 
     with tempfile.TemporaryDirectory() as root:
+        if sys.platform.startswith("linux"):
+            mac_window(root)
         code, whole, log, runs, state = run(root)
         assert code == 0 and not faults(whole), (code, faults(whole))
         assert runs == [",".join(CASES)] and log.endswith("=== scenarios: 7 pass, 0 fail, 0 skip ===\n"), log
         assert gui_parts.read_times([state / "kept/times"]) == dict.fromkeys(CASES, 7)
+        if os.name == "posix":
+            stale = subprocess.run(["bash", str(REPO / "scripts/regress/mac-suite.sh"), "/usr/bin/true",
+                                    root, "engine", str(state / "out")], capture_output=True, text=True, timeout=5)
+            assert stale.returncode != 0 and "fresh output" in stale.stderr, stale
 
         # Two instances: the frame-rate case runs after both, with nothing beside it.
         code, both, log, runs, _ = run(root, instances=2)

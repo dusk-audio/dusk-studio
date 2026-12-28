@@ -11,32 +11,24 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-app_pids() { pgrep -f "^$DUSK_REGRESS_APP\$" | sort; }
-
-# to_front <pid> <variables...>: a script's child stays behind the Finder, where
-# it gets no keys. "open" brings a running app to the front, but starts a second
-# one while the first has not registered yet or is just ending. The variables
-# keep that one out of the account's own profile, and app_run stops it.
+# A script's child can stay behind the Finder and get no keys. Activate only
+# that child. Opening the bundle can launch another app as the child exits.
 to_front() {
-    local i pid="$1" pair private=()
-    shift
-    for pair in "$@"; do private+=(--env "$pair"); done
-    for ((i = 0; i < 60; i++)); do
-        kill -0 "$pid" 2>/dev/null || return 0
-        [[ "$(lsappinfo info -only pid "$(lsappinfo front)")" != *"=$pid" ]] || return 0
-        [[ -z "$(lsappinfo find pid="$pid")" ]] || open "${private[@]}" "${DUSK_REGRESS_APP%/Contents/MacOS/*}" 2>/dev/null
-        sleep 0.25
-    done
-    echo "warning: the app did not come to the front" >&2
+    perl -e 'alarm 15; exec @ARGV' osascript -l JavaScript -e '
+        function run(argv) {
+            ObjC.import("AppKit");
+            const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(argv[0]));
+            const url = app && app.executableURL;
+            if (!url || ObjC.unwrap(url.path) !== argv[1]
+                || ObjC.unwrap(app.bundleIdentifier) !== "audio.dusk.studio")
+                throw new Error("Expected the validation app");
+            if (!app.isActive && !app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps))
+                throw new Error("Could not activate the validation app");
+        }' "$1" "$DUSK_REGRESS_APP"
 }
 
-# stop_second <pids>: ends an app "open" started, which is one that was not there
-# before the run and has no parent of ours.
-stop_second() {
-    local other
-    for other in $(comm -13 <(echo "$1") <(app_pids)); do
-        [[ "$(ps -o ppid= -p "$other")" -ne 1 ]] || kill -9 "$other"
-    done
+stop_child() {
+    [[ "$(ps -o ppid= -p "$1")" -eq $$ ]] && kill -9 "$1" 2>/dev/null
 }
 
 # app_run <spec> <log> <seconds>: one run of the app in a private profile.
@@ -44,7 +36,8 @@ stop_second() {
 # socket path in it has to fit in a sockaddr_un, and /tmp itself is a link, which
 # the SFZ library refuses.
 app_run() {
-    local spec="$1" log="$2" seconds="$3" d pid rc=0 config before profile
+    local spec="$1" log="$2" seconds="$3" d pid rc=0 config profile watcher="" marker
+    local interrupted=0 unsafe=0 active=0 i
     d="$(mktemp -d /private/tmp/dusk-gui.XXXXXX)" || return 1
     config="$d/home/.config/Dusk Studio"
     mkdir -p "$d/config" "$d/runtime" "$d/music" "$d/tmp" "$config" && chmod 700 "$d/runtime" || return 1
@@ -55,36 +48,79 @@ app_run() {
         XDG_DATA_HOME="$d/home/.local/share" XDG_CACHE_HOME="$d/home/.cache"
         XDG_STATE_HOME="$d/home/.local/state" XDG_RUNTIME_DIR="$d/runtime"
         DUSKSTUDIO_CONFIG_DIR="$config" DUSKSTUDIO_MUSIC_DIR="$d/music")
-    before="$(app_pids)"
+    trap 'interrupted=1' TERM INT HUP
     env "${profile[@]}" DUSKSTUDIO_EXPECT_MP3=1 DUSKSTUDIO_FIXTURE_DIR="$DUSK_REGRESS_FIXTURE_ROOTS" \
         DUSKSTUDIO_RUN_SCENARIOS="$spec" ${DUSK_REGRESS_OWN_APP:+"$DUSK_REGRESS_OWN_APP"} "$DUSK_REGRESS_APP" >"$log" 2>&1 &
     pid=$!
-    trap 'kill -9 "$pid" 2>/dev/null; stop_second "$before"; rm -rf "$d"; exit 143' TERM INT
     SECONDS=0
-    [[ "$spec" != gui:* ]] || to_front "$pid" "${profile[@]}"
-    while kill -0 "$pid" 2>/dev/null && ((SECONDS < seconds)); do sleep 0.5; done
+    if [[ "$spec" == gui:* ]]; then
+        marker="\"action\":\"watching\",\"pid\":$pid,"
+        echo "$pid" >"$d/pid"
+        osascript -l JavaScript "$HERE/mac/allow-prompts.js" "$d/pid" "$DUSK_REGRESS_APP" 3600 >"$d/prompts" 2>&1 &
+        watcher=$!
+    fi
+    while kill -0 "$pid" 2>/dev/null && ((SECONDS < seconds && !interrupted)); do
+        if [[ -n "$watcher" ]]; then
+            if ! kill -0 "$watcher" 2>/dev/null; then
+                if kill -0 "$pid" 2>/dev/null; then unsafe=1; fi
+                break
+            fi
+            if ((!active)); then
+                if ! grep -Fq "$marker" "$d/prompts"; then sleep 0.05; continue; fi
+                if ! to_front "$pid" && kill -0 "$pid" 2>/dev/null; then
+                    unsafe=1
+                    break
+                fi
+                active=1
+            fi
+        fi
+        sleep 0.5
+    done
     if kill -0 "$pid" 2>/dev/null; then
-        kill -9 "$pid" 2>/dev/null
+        stop_child "$pid"
         wait "$pid" 2>/dev/null
         rc=124
     else
         wait "$pid" || rc=$?
     fi
-    [[ "$spec" != gui:* ]] || stop_second "$before"
+    if [[ -n "$watcher" ]]; then
+        rm -f "$d/pid"
+        for ((i = 0; i < 60; i++)); do
+            kill -0 "$watcher" 2>/dev/null || break
+            sleep 0.05
+        done
+        if kill -0 "$watcher" 2>/dev/null; then stop_child "$watcher"; fi
+        wait "$watcher" 2>/dev/null || unsafe=1
+        grep -Fq "$marker" "$d/prompts" || unsafe=1
+        sed 's/^/[PERMISSION] /' "$d/prompts" || unsafe=1
+        if ((unsafe)); then echo "error: window activation or permission monitoring failed for $pid" >&2; fi
+    fi
+    if grep -Fq 'BAILING teardown' "$log"; then
+        echo "error: app bailed out during teardown in $log" >&2
+        unsafe=1
+    fi
+    # gui_parts can restart an instance before its first case and overwrite its log.
+    if ((unsafe)); then touch "$log.unsafe"; rc=90; fi
     rm -rf "$d"
+    trap - TERM INT HUP
+    if ((interrupted)); then return 143; fi
     return "$rc"
 }
 
 if [[ "${1:-}" == --launch ]]; then
+    marker="${3%.log}.exit"
+    rm -f "$marker"
     app_run "$(cat "$2")" "$3" "$4"
-    exit
+    status=$?
+    echo "$status" >"$marker"
+    exit "$status"
 fi
 
 [[ $# -eq 4 && "$3" =~ ^(window|engine)$ ]] || { echo "usage: $0 <app executable> <fixture roots> window|engine <out folder>" >&2; exit 2; }
 [[ -x "$1" ]] || { echo "error: no app at $1" >&2; exit 2; }
 export DUSK_REGRESS_APP="$1" DUSK_REGRESS_FIXTURE_ROOTS="$2"
 suite="$3" out="$4"
-mkdir -p "$out"
+mkdir "$out" || { echo "error: the suite needs a fresh output folder: $out" >&2; exit 1; }
 app_run list "$out/list" 60 || { echo "error: the app listed no scenarios:" >&2; cat "$out/list" >&2; exit 1; }
 # One window at a time: a case needs the keyboard, and the desktop has one.
 selection=(--skips mac --instances 1)
@@ -94,7 +130,12 @@ else
     export DUSK_REGRESS_OWN_APP="$out/own-app"
     clang -O1 "$HERE/mac/own-app.c" -o "$DUSK_REGRESS_OWN_APP" || exit 1
 fi
+rc=0
 python3 "$HERE/gui_parts.py" run --suite "$suite" --list "$out/list" "${selection[@]}" \
-    --budget "${DUSK_REGRESS_GUI_BUDGET:-900}" --rerun-failed --out "$out" -- bash "$HERE/mac-suite.sh" --launch
-[[ ! -f "$out/all.log" ]] || cat "$out/all.log"
-python3 "$HERE/gui_parts.py" check --suite "$suite" --system mac "$out"
+    --budget "${DUSK_REGRESS_GUI_BUDGET:-900}" --rerun-failed --out "$out" -- bash "$HERE/mac-suite.sh" --launch || rc=$?
+cat "$out/all.log" || rc=1
+python3 "$HERE/gui_parts.py" check --suite "$suite" --system mac "$out" || rc=1
+for marker in "$out"/*.unsafe; do
+    if [[ -e "$marker" ]]; then rc=1; fi
+done
+exit "$rc"

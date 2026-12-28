@@ -131,6 +131,9 @@ try {
     write(engine("instance3.spec"), "engine.three");
     write(engine("instance3.log"), "[RUN] engine.three");
     says(run, 1012, ["Now: device.two, engine.three"]);
+    // A crash in the last case leaves no remaining work for a successor.
+    write(engine("instance2.exit"), "139");
+    assert.equal(says(run, 1013, ["Now: engine.three", "device.two"], ["Now: device.two"]), RED);
 } finally {
     fs.rmSync(home, {recursive: true});
 }

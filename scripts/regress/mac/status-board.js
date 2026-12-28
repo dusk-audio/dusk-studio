@@ -105,7 +105,11 @@ function parseCases(folder) {
             latest.set(m[2], m[1]);
             if (m[1] === 'FAIL') failed.add(m[2]);
         }
-        // An instance that died is followed by one with the cases it never reached.
+        if (current && files.includes(log.replace(/log$/, 'exit'))) {
+            latest.set(current, 'FAIL');
+            failed.add(current);
+            current = '';
+        }
         running = running.filter((earlier) => !earlier.mine.some((name) => mine.includes(name)));
         if (current) running.push({ mine: mine, current: current });
     }
