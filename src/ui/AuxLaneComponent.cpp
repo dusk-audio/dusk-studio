@@ -39,6 +39,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -49,6 +50,33 @@ namespace duskstudio
 {
 namespace
 {
+// A prepared slot evicts the previous insert even if the new pick fails.
+// Save cannot infer that eviction for formats unavailable on this system.
+void clearNativeInsertReferences (AuxLane& lane, std::size_t slot)
+{
+    lane.nativeClapPath[slot].clear();
+    lane.nativeClapPluginId[slot].clear();
+    lane.nativeClapStateBase64[slot].clear();
+    lane.nativeLv2Path[slot].clear();
+    lane.nativeLv2PluginId[slot].clear();
+    lane.nativeLv2StateBase64[slot].clear();
+    lane.nativeVst3Path[slot].clear();
+    lane.nativeVst3PluginId[slot].clear();
+    lane.nativeVst3StateBase64[slot].clear();
+    lane.nativeAuIdentifier[slot].clear();
+    lane.nativeAuStateBase64[slot].clear();
+    lane.builtinUnitId[slot].clear();
+    lane.builtinStateBase64[slot].clear();
+}
+
+void clearAuxPluginReferences (AuxLane& lane, std::size_t slot)
+{
+    clearNativeInsertReferences (lane, slot);
+    lane.pluginDescriptor[slot].reset();
+    lane.pluginLegacyDescriptionXml[slot].clear();
+    lane.pluginStateBase64[slot].clear();
+}
+
 // Automatic inline attachment has no user-initiated open to answer. Only an
 // explicit editor request supplies an alert callback.
 template <typename Editor, typename Instance>
@@ -856,10 +884,8 @@ void AuxLaneComponent::openPickerForSlot (int slotIdx)
                                                 || self->strip.isNativeVst3Loaded (slotIdx)
                                                 || self->strip.isNativeAuLoaded (slotIdx)
                                                 || self->strip.isBuiltinLoaded (slotIdx);
-                                            if (self->strip.getPluginSlot (slotIdx).isLoaded()
-                                                && (hadLiveNative
-                                                    || self->strip.nativeInsertRestoreFailed (
-                                                        slotIdx)))
+                                            const bool loaded = self->strip.getPluginSlot (slotIdx).isLoaded();
+                                            if (loaded && (hadLiveNative || self->strip.nativeInsertRestoreFailed (slotIdx)))
                                             {
                                                 self->detachClapEditorForSlot (slotIdx);
                                                 self->detachLv2EditorForSlot (slotIdx);
@@ -872,20 +898,9 @@ void AuxLaneComponent::openPickerForSlot (int slotIdx)
                                                 self->strip.unloadNativeAu (slotIdx);
                                                 self->strip.unloadBuiltin (slotIdx);
                                                 if (hadLiveNative) self->engine.resumeProcessing();
-                                                self->lane.nativeClapPath[(size_t) slotIdx].clear();
-                                                self->lane.nativeClapPluginId[(size_t) slotIdx].clear();
-                                                self->lane.nativeClapStateBase64[(size_t) slotIdx].clear();
-                                                self->lane.nativeLv2Path[(size_t) slotIdx].clear();
-                                                self->lane.nativeLv2PluginId[(size_t) slotIdx].clear();
-                                                self->lane.nativeLv2StateBase64[(size_t) slotIdx].clear();
-                                                self->lane.nativeVst3Path[(size_t) slotIdx].clear();
-                                                self->lane.nativeVst3PluginId[(size_t) slotIdx].clear();
-                                                self->lane.nativeVst3StateBase64[(size_t) slotIdx].clear();
-                                                self->lane.nativeAuIdentifier[(size_t) slotIdx].clear();
-                                                self->lane.nativeAuStateBase64[(size_t) slotIdx].clear();
-                                                self->lane.builtinUnitId[(size_t) slotIdx].clear();
-                                                self->lane.builtinStateBase64[(size_t) slotIdx].clear();
                                             }
+                                            if (loaded)
+                                                clearNativeInsertReferences (self->lane, (std::size_t) slotIdx);
 
                                             self->refreshSlotControls (slotIdx);
                                             self->rebuildSlots();
@@ -1158,43 +1173,27 @@ void AuxLaneComponent::loadNativeClapForSlot (int slotIdx, const juce::File& cla
     // NativeClapSlot::load is NOT RT-safe (it tears down + rebuilds the instance),
     // so fence the audio thread with the engine process gate around the swap.
     std::string err;
-    bool ok = false;
     engine.suspendProcessing();
-    strip.getPluginSlot (slotIdx).unload();   // ensure no JUCE plugin lingers
-    ok = strip.loadNativeClap (slotIdx, clapFile, err, pluginId);
+    const bool prepared = strip.isPrepared();
+    const bool ok = strip.loadNativeClap (slotIdx, clapFile, err, pluginId);
     if (ok)
         strip.insertMode[(size_t) slotIdx].store (AuxLaneStrip::kInsertPlugin,
                                                    std::memory_order_release);
     engine.resumeProcessing();
 
+    if (prepared)
+        clearAuxPluginReferences (lane, (std::size_t) slotIdx);
     if (! ok)
     {
         std::fprintf (stderr, "[aux clap] load failed: %s\n", err.c_str());
         alerts::info ("Couldn't load CLAP plugin",
                       clapFile.getFileNameWithoutExtension().toStdString() + ":\n" + err);
-        // Slot is empty now - drop any persisted refs (incl. a previous plugin's state
-        // blob) so a save doesn't carry a stale path/state for a slot the user sees empty.
-        lane.nativeClapPath[(size_t) slotIdx].clear();
-        lane.nativeClapPluginId[(size_t) slotIdx].clear();
-        lane.nativeClapStateBase64[(size_t) slotIdx].clear();
-        lane.nativeAuIdentifier[(size_t) slotIdx].clear();
-        lane.nativeAuStateBase64[(size_t) slotIdx].clear();
+        refreshSlotControls (slotIdx);
+        rebuildSlots();
         return;
     }
     lane.nativeClapPath[(size_t) slotIdx]     = clapFile.getFullPathName();
     lane.nativeClapPluginId[(size_t) slotIdx] = strip.getNativeClapSlot (slotIdx).getPluginId();
-    // Fresh plugin: don't inherit the previous slot occupant's state blob. The next
-    // save re-captures this plugin's real state.
-    lane.nativeClapStateBase64[(size_t) slotIdx].clear();
-    // The load evicted the other native hosts in this slot - drop their refs too.
-    lane.nativeLv2Path[(size_t) slotIdx].clear();
-    lane.nativeLv2PluginId[(size_t) slotIdx].clear();
-    lane.nativeLv2StateBase64[(size_t) slotIdx].clear();
-    lane.nativeVst3Path[(size_t) slotIdx].clear();
-    lane.nativeVst3PluginId[(size_t) slotIdx].clear();
-    lane.nativeVst3StateBase64[(size_t) slotIdx].clear();
-    lane.nativeAuIdentifier[(size_t) slotIdx].clear();
-    lane.nativeAuStateBase64[(size_t) slotIdx].clear();
     refreshSlotControls (slotIdx);
     rebuildSlots();
 }
@@ -1218,37 +1217,27 @@ void AuxLaneComponent::loadNativeLv2ForSlot (int slotIdx, const juce::File& bund
     // NativeLv2Slot::load is NOT RT-safe; fence the audio thread around the swap.
     // loadNativeLv2 itself evicts the CLAP + JUCE occupants.
     std::string err;
-    bool ok = false;
     engine.suspendProcessing();
-    ok = strip.loadNativeLv2 (slotIdx, bundleDir, err, pluginId);
+    const bool prepared = strip.isPrepared();
+    const bool ok = strip.loadNativeLv2 (slotIdx, bundleDir, err, pluginId);
     if (ok)
         strip.insertMode[(size_t) slotIdx].store (AuxLaneStrip::kInsertPlugin,
                                                    std::memory_order_release);
     engine.resumeProcessing();
 
+    if (prepared)
+        clearAuxPluginReferences (lane, (std::size_t) slotIdx);
     if (! ok)
     {
         std::fprintf (stderr, "[aux lv2] load failed: %s\n", err.c_str());
         alerts::info ("Couldn't load LV2 plugin",
                       bundleDir.getFileNameWithoutExtension().toStdString() + ":\n" + err);
-        lane.nativeLv2Path[(size_t) slotIdx].clear();
-        lane.nativeLv2PluginId[(size_t) slotIdx].clear();
-        lane.nativeLv2StateBase64[(size_t) slotIdx].clear();
-        lane.nativeAuIdentifier[(size_t) slotIdx].clear();
-        lane.nativeAuStateBase64[(size_t) slotIdx].clear();
+        refreshSlotControls (slotIdx);
+        rebuildSlots();
         return;
     }
     lane.nativeLv2Path[(size_t) slotIdx]     = strip.getNativeLv2Slot (slotIdx).getPath();
     lane.nativeLv2PluginId[(size_t) slotIdx] = strip.getNativeLv2Slot (slotIdx).getPluginId();
-    lane.nativeLv2StateBase64[(size_t) slotIdx].clear();
-    lane.nativeClapPath[(size_t) slotIdx].clear();
-    lane.nativeClapPluginId[(size_t) slotIdx].clear();
-    lane.nativeClapStateBase64[(size_t) slotIdx].clear();
-    lane.nativeVst3Path[(size_t) slotIdx].clear();
-    lane.nativeVst3PluginId[(size_t) slotIdx].clear();
-    lane.nativeVst3StateBase64[(size_t) slotIdx].clear();
-    lane.nativeAuIdentifier[(size_t) slotIdx].clear();
-    lane.nativeAuStateBase64[(size_t) slotIdx].clear();
     refreshSlotControls (slotIdx);
     rebuildSlots();
 }
@@ -1272,37 +1261,27 @@ void AuxLaneComponent::loadNativeVst3ForSlot (int slotIdx, const juce::File& vst
     // NativeVst3Slot::load is NOT RT-safe; fence the audio thread around the swap.
     // loadNativeVst3 itself evicts the CLAP + LV2 + JUCE occupants.
     std::string err;
-    bool ok = false;
     engine.suspendProcessing();
-    ok = strip.loadNativeVst3 (slotIdx, vst3File, err, pluginId);
+    const bool prepared = strip.isPrepared();
+    const bool ok = strip.loadNativeVst3 (slotIdx, vst3File, err, pluginId);
     if (ok)
         strip.insertMode[(size_t) slotIdx].store (AuxLaneStrip::kInsertPlugin,
                                                    std::memory_order_release);
     engine.resumeProcessing();
 
+    if (prepared)
+        clearAuxPluginReferences (lane, (std::size_t) slotIdx);
     if (! ok)
     {
         std::fprintf (stderr, "[aux vst3] load failed: %s\n", err.c_str());
         alerts::info ("Couldn't load VST3 plugin",
                       vst3File.getFileNameWithoutExtension().toStdString() + ":\n" + err);
-        lane.nativeVst3Path[(size_t) slotIdx].clear();
-        lane.nativeVst3PluginId[(size_t) slotIdx].clear();
-        lane.nativeVst3StateBase64[(size_t) slotIdx].clear();
-        lane.nativeAuIdentifier[(size_t) slotIdx].clear();
-        lane.nativeAuStateBase64[(size_t) slotIdx].clear();
+        refreshSlotControls (slotIdx);
+        rebuildSlots();
         return;
     }
     lane.nativeVst3Path[(size_t) slotIdx]     = vst3File.getFullPathName();
     lane.nativeVst3PluginId[(size_t) slotIdx] = strip.getNativeVst3Slot (slotIdx).getPluginId();
-    lane.nativeVst3StateBase64[(size_t) slotIdx].clear();
-    lane.nativeClapPath[(size_t) slotIdx].clear();
-    lane.nativeClapPluginId[(size_t) slotIdx].clear();
-    lane.nativeClapStateBase64[(size_t) slotIdx].clear();
-    lane.nativeLv2Path[(size_t) slotIdx].clear();
-    lane.nativeLv2PluginId[(size_t) slotIdx].clear();
-    lane.nativeLv2StateBase64[(size_t) slotIdx].clear();
-    lane.nativeAuIdentifier[(size_t) slotIdx].clear();
-    lane.nativeAuStateBase64[(size_t) slotIdx].clear();
     refreshSlotControls (slotIdx);
     rebuildSlots();
 }
@@ -1322,30 +1301,19 @@ void AuxLaneComponent::loadNativeAuForSlot (int slotIdx, const juce::String& com
 
     std::string err;
     engine.suspendProcessing();
+    const bool prepared = strip.isPrepared();
     const bool ok = strip.loadNativeAu (slotIdx, componentId, err);
     if (ok)
         strip.insertMode[(size_t) slotIdx].store (AuxLaneStrip::kInsertPlugin,
                                                   std::memory_order_release);
     engine.resumeProcessing();
 
+    if (prepared)
+        clearAuxPluginReferences (lane, (std::size_t) slotIdx);
     if (! ok)
     {
         std::fprintf (stderr, "[aux au] load failed: %s\n", err.c_str());
         alerts::info ("Couldn't load Audio Unit", componentId.toStdString() + ":\n" + err);
-        lane.pluginDescriptor[(size_t) slotIdx].reset();
-        lane.pluginLegacyDescriptionXml[(size_t) slotIdx].clear();
-        lane.pluginStateBase64[(size_t) slotIdx].clear();
-        lane.nativeAuIdentifier[(size_t) slotIdx].clear();
-        lane.nativeAuStateBase64[(size_t) slotIdx].clear();
-        lane.nativeClapPath[(size_t) slotIdx].clear();
-        lane.nativeClapPluginId[(size_t) slotIdx].clear();
-        lane.nativeClapStateBase64[(size_t) slotIdx].clear();
-        lane.nativeLv2Path[(size_t) slotIdx].clear();
-        lane.nativeLv2PluginId[(size_t) slotIdx].clear();
-        lane.nativeLv2StateBase64[(size_t) slotIdx].clear();
-        lane.nativeVst3Path[(size_t) slotIdx].clear();
-        lane.nativeVst3PluginId[(size_t) slotIdx].clear();
-        lane.nativeVst3StateBase64[(size_t) slotIdx].clear();
         refreshSlotControls (slotIdx);
         rebuildSlots();
         return;
@@ -1353,19 +1321,6 @@ void AuxLaneComponent::loadNativeAuForSlot (int slotIdx, const juce::String& com
 
     lane.nativeAuIdentifier[(size_t) slotIdx] = juce::String::fromUTF8 (
         strip.getNativeAuSlot (slotIdx).getPluginId().c_str());
-    lane.nativeAuStateBase64[(size_t) slotIdx].clear();
-    lane.nativeClapPath[(size_t) slotIdx].clear();
-    lane.nativeClapPluginId[(size_t) slotIdx].clear();
-    lane.nativeClapStateBase64[(size_t) slotIdx].clear();
-    lane.nativeLv2Path[(size_t) slotIdx].clear();
-    lane.nativeLv2PluginId[(size_t) slotIdx].clear();
-    lane.nativeLv2StateBase64[(size_t) slotIdx].clear();
-    lane.nativeVst3Path[(size_t) slotIdx].clear();
-    lane.nativeVst3PluginId[(size_t) slotIdx].clear();
-    lane.nativeVst3StateBase64[(size_t) slotIdx].clear();
-    lane.pluginDescriptor[(size_t) slotIdx].reset();
-    lane.pluginLegacyDescriptionXml[(size_t) slotIdx].clear();
-    lane.pluginStateBase64[(size_t) slotIdx].clear();
     refreshSlotControls (slotIdx);
     rebuildSlots();
 }
@@ -1384,31 +1339,15 @@ void AuxLaneComponent::loadBuiltinForSlot (int slotIdx, const std::string& unitI
 
     std::string err;
     engine.suspendProcessing();
+    const bool prepared = strip.isPrepared();
     const bool ok = strip.loadBuiltin (slotIdx, unitId, err);
     if (ok)
         strip.insertMode[(size_t) slotIdx].store (AuxLaneStrip::kInsertPlugin,
                                                   std::memory_order_release);
     engine.resumeProcessing();
 
-    // loadBuiltin evicts every other host on the slot before it can fail, so
-    // clear all of them either way (matches loadNativeAuForSlot).
-    lane.pluginDescriptor[(size_t) slotIdx].reset();
-    lane.pluginLegacyDescriptionXml[(size_t) slotIdx].clear();
-    lane.pluginStateBase64[(size_t) slotIdx].clear();
-    lane.nativeClapPath[(size_t) slotIdx].clear();
-    lane.nativeClapPluginId[(size_t) slotIdx].clear();
-    lane.nativeClapStateBase64[(size_t) slotIdx].clear();
-    lane.nativeLv2Path[(size_t) slotIdx].clear();
-    lane.nativeLv2PluginId[(size_t) slotIdx].clear();
-    lane.nativeLv2StateBase64[(size_t) slotIdx].clear();
-    lane.nativeVst3Path[(size_t) slotIdx].clear();
-    lane.nativeVst3PluginId[(size_t) slotIdx].clear();
-    lane.nativeVst3StateBase64[(size_t) slotIdx].clear();
-    lane.nativeAuIdentifier[(size_t) slotIdx].clear();
-    lane.nativeAuStateBase64[(size_t) slotIdx].clear();
-    lane.builtinUnitId[(size_t) slotIdx].clear();
-    lane.builtinStateBase64[(size_t) slotIdx].clear();
-
+    if (prepared)
+        clearAuxPluginReferences (lane, (std::size_t) slotIdx);
     if (! ok)
     {
         std::fprintf (stderr, "[aux builtin] load failed: %s\n", err.c_str());
