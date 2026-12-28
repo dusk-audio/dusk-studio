@@ -294,11 +294,6 @@ static DecodedStateBlob decodeBase64Blob (const std::string& s, const char* slot
     return decoded;
 }
 
-static DecodedStateBlob decodeBase64Blob (const juce::String& s, const char* slotKind)
-{
-    return decodeBase64Blob (s.toStdString(), slotKind);
-}
-
 template <typename SlotType>
 static PluginStateToken pluginStateTokenOf (const SlotType& slot) noexcept
 {
@@ -317,25 +312,6 @@ static PluginStateToken pluginStateTokenOf (const PluginSlot& slot) noexcept
 // could not be read. A plugin that hands back nothing leaves an identity-matched
 // stored copy alone; a replacement has already cleared the predecessor's copy in
 // bindNativeStateToLoadedIdentity.
-template <typename SlotType>
-static bool captureNativeState (SlotType& slot, juce::String& stateOut,
-                                const char* slotKind, int index)
-{
-    std::vector<uint8_t> blob;
-    const bool read = slot.saveState (blob);
-    if (read && ! blob.empty())
-    {
-        stateOut = juce::Base64::toBase64 (blob.data(), blob.size());
-        return true;
-    }
-    std::fprintf (stderr, "[Dusk Studio/session] %s %d saved no state; %s\n",
-                  slotKind, index + 1,
-                  stateOut.isEmpty() ? "no matching stored copy retained"
-                                     : "keeping the matching stored copy");
-    std::fflush (stderr);
-    return read;
-}
-
 template <typename SlotType>
 static bool captureNativeState (SlotType& slot, std::string& stateOut,
                                  const char* slotKind, int index)
@@ -406,7 +382,7 @@ static void bindNativeStateToLoadedIdentity (
     const char* format,
     StringType& carriedLocation,
     StringType& carriedPluginId,
-    StringType& carriedState,
+    std::string& carriedState,
     const std::string& liveLocation,
     const std::string& livePluginId)
 {
@@ -422,7 +398,7 @@ template <typename StringType>
 static void bindNativeStateToLoadedIdentity (
     const char* format,
     StringType& carriedLocation,
-    StringType& carriedState,
+    std::string& carriedState,
     const std::string& liveLocation)
 {
     StringType noPluginId;
@@ -450,7 +426,7 @@ static void migrateLegacyAuSlot (
     juce::String& legacyXml,
     juce::String& legacyState,
     juce::String& nativeIdentifier,
-    juce::String& nativeState,
+    std::string& nativeState,
     PluginManager& manager)
 {
     if (nativeIdentifier.isNotEmpty()) return;
@@ -900,7 +876,7 @@ struct AudioEngine::MultisampleLoadState
         std::string resolvedPath;
         std::vector<std::uint8_t> restoredState;
         decltype (Track::nativeMultisamplePath) savedPath;
-        decltype (Track::nativeMultisampleStateBase64) savedState;
+        std::string savedState;
     };
     MultisampleLoader worker;
     std::uint64_t sessionGeneration = 1;
@@ -2099,6 +2075,13 @@ void AudioEngine::resetXRunCounts() noexcept
     backendXrunBaseline.store (devCount, std::memory_order_relaxed);
 }
 
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+std::filesystem::path AudioEngine::lv2TrackStateDirectory (int track) const
+{
+    return lv2StateDirFor (lv2SessionRoot (session), session.lv2StateTagFor (track));
+}
+#endif
+
 void AudioEngine::setStage (Stage s) noexcept
 {
     const auto current = stage.load (std::memory_order_relaxed);
@@ -2315,7 +2298,7 @@ bool AudioEngine::requestManagedSfzRelink (int trackIndex, sfz::ManagedSfzLocato
     if (! original || original->sourceId != replacement.sourceId || original->packId != replacement.packId
         || track.frozen.load (std::memory_order_acquire)
         || (slot.getInstance() && slot.getInstance()->hasLoadedRuntime())) return false;
-    auto saved = decodeStoredStateBase64 (track.nativeMultisampleStateBase64.toStdString());
+    auto saved = decodeStoredStateBase64 (track.nativeMultisampleStateBase64);
     if (saved.unreadable) return false;
     if (saved.bytes.empty()) slot.saveState (saved.bytes);
     return requestNativeMultisampleLoad (trackIndex, {}, std::move (replacement), std::move (onDone), -1,
@@ -4247,7 +4230,7 @@ bool AudioEngine::visitNativePluginOwner (int owner, NativePluginFormat format, 
 void AudioEngine::normalizeAcceptedNativePluginIdentity (int owner, NativePluginFormat format)
 {
     visitNativePluginOwner (owner, format,
-        [&] (auto& slot, auto& location, auto& pluginId, auto& state, bool healthy, bool identifierOnly)
+        [&] (auto& slot, auto& location, auto& pluginId, std::string& state, bool healthy, bool identifierOnly)
         {
             if (! healthy || ! slot.isLoaded()) return false;
             const auto liveLocation = identifierOnly ? slot.getPluginId() : slot.getPath();
@@ -4259,15 +4242,8 @@ void AudioEngine::normalizeAcceptedNativePluginIdentity (int owner, NativePlugin
                     (Session::kNumTracks + Session::kNumAuxLanes * AuxLaneParams::kMaxLanePlugins) * 4);
                 // Repeated replacement beyond a load's slot budget remains conservatively dirty.
                 if (pluginNormalizations.size() < maxReceipts)
-                {
-                    std::string previousState;
-                    if constexpr (std::is_same_v<std::decay_t<decltype (state)>, std::string>)
-                        previousState = state;
-                    else
-                        previousState = state.toStdString();
                     pluginNormalizations.push_back ({ owner, format, slot.generation(), previousLocation,
-                        previousId, liveLocation, livePluginId, std::move (previousState) });
-                }
+                        previousId, liveLocation, livePluginId, state });
                 location = liveLocation.c_str();
                 pluginId = livePluginId.c_str();
                 return true;
@@ -4303,16 +4279,16 @@ bool AudioEngine::normalizePluginBaseline (PluginNormalizationBaseline& baseline
     {
         const auto& receipt = pluginNormalizations[sequence];
         const bool current = visitNativePluginOwner (receipt.owner, receipt.format,
-            [&] (auto& slot, const auto& location, const auto& pluginId, const auto& state,
+            [&] (auto& slot, const auto& location, const auto& pluginId, const std::string& state,
                   bool healthy, bool)
             {
-                if (! healthy || ! slot.isLoaded() || slot.generation() != receipt.generation)
+                if (! healthy || ! slot.isLoaded() || slot.generation() != receipt.generation
+                    || state != receipt.state)
                     return false;
                 if constexpr (std::is_same_v<std::decay_t<decltype (location)>, std::string>)
-                    return location == receipt.location && pluginId == receipt.pluginId && state == receipt.state;
+                    return location == receipt.location && pluginId == receipt.pluginId;
                 else
-                    return location.toStdString() == receipt.location && pluginId.toStdString() == receipt.pluginId
-                        && state.toStdString() == receipt.state;
+                    return location.toStdString() == receipt.location && pluginId.toStdString() == receipt.pluginId;
             });
         if (! current) continue;
         nlohmann::ordered_json* node = nullptr;
@@ -5602,17 +5578,19 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
     // them from the audio thread (the mixL guard tracks the NEW size and
     // passes). The gate above guarantees no callback is mid-sink-loop; kill
     // the arming here and let the bounce worker fail the render cleanly.
-    if (rtBounceSinkCount.load (std::memory_order_relaxed) > 0)
     {
-        rtBounceSinkCount.store (0, std::memory_order_relaxed);
-        rtBounceAborted.store (true, std::memory_order_release);
-        for (auto& s : stripStorage) s.setStemCapture (nullptr, nullptr);
-        for (int a = 0; a < Session::kNumBuses; ++a)    setBusStemCapture (a, nullptr, nullptr);
-        for (int a = 0; a < Session::kNumAuxLanes; ++a) setAuxStemCapture (a, nullptr, nullptr);
+        const std::lock_guard<std::mutex> lock (rtBounceArming);
+        if (rtBounceHoldsMixer.load (std::memory_order_relaxed))
+        {
+            rtBounceSinkCount.store (0, std::memory_order_relaxed);
+            rtBounceAborted.store (true, std::memory_order_release);
+            for (auto& s : stripStorage) s.setStemCapture (nullptr, nullptr);
+            for (int a = 0; a < Session::kNumBuses; ++a)    setBusStemCapture (a, nullptr, nullptr);
+            for (int a = 0; a < Session::kNumAuxLanes; ++a) setAuxStemCapture (a, nullptr, nullptr);
+        }
+        currentSampleRate.store (sr, std::memory_order_relaxed);
+        currentBlockSize.store  (bs, std::memory_order_relaxed);
     }
-
-    currentSampleRate.store (sr, std::memory_order_relaxed);
-    currentBlockSize.store  (bs, std::memory_order_relaxed);
     seedStoppedHostedTransport();
 
     // Cache the tick->seconds reciprocal once - the xrun watchdog hits this
@@ -7677,8 +7655,10 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     // Mastering stage runs an entirely different signal flow: stereo file ->
     // MasteringChain -> output. No track processing, no aux/master, no
     // recorder. We share `mixL/mixR` as scratch so we don't allocate on
-    // the audio thread.
-    if (stage.load (std::memory_order_acquire) == Stage::Mastering)
+    // the audio thread. A realtime bounce started here prints the mix, so the
+    // mixer runs until it is done.
+    if (stage.load (std::memory_order_acquire) == Stage::Mastering
+        && ! rtBounceHoldsMixer.load (std::memory_order_acquire))
     {
         // The mixer's blocks stop here, and what its compressor stages held
         // must not play when they start again.
@@ -9801,6 +9781,8 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             }
         }
     }
+    if (! (isPlaying || isRecording) && rtBounceHoldsMixer.load (std::memory_order_relaxed))
+        rtBounceRestedSamples.fetch_add (numSamples, std::memory_order_release);
 
     // Metronome - push session BPM + enable into the click generator each
     // block (cheap atomic loads), then mix the click into the post-master

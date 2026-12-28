@@ -86,6 +86,7 @@ public:
     // tell a user cancel from a real failure without a string literal that
     // silently drifts out of sync with run().
     static constexpr const char* kCancelledError = "Cancelled";
+    static constexpr const char* kDeviceChangedError = "Audio device changed during the realtime bounce";
 
     // <dir>/<base>_<NN>_<safe>.wav. Empty / default ("5") track names
     // fall back to "track" so the user doesn't open 24 files called
@@ -488,7 +489,7 @@ private:
 
     // Puts finished renders in place of their targets, all of them or none.
     // Returns what went wrong, empty when they are all in place.
-    static std::string publish (std::vector<StagedRender>& renders);
+    std::string publish (std::vector<StagedRender>& renders);
 
     // Ends a render whose files are closed: publishes them when it succeeded
     // and nobody cancelled, and removes the temporary files either way. Reads
@@ -510,6 +511,7 @@ private:
     std::int64_t leadInFor (StemTarget::Kind kind) const;
 
     bool runStemsMode();
+    bool letMixerRest (double seconds);
     bool runRealtimeMode();
 };
 } // namespace duskstudio

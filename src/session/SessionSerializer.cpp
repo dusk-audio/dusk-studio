@@ -1259,12 +1259,12 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     if (t.nativeAuIdentifier.isNotEmpty())
     {
         obj["native_au_identifier"] = toStd (t.nativeAuIdentifier);
-        obj["native_au_state"]      = toStd (t.nativeAuStateBase64);
+        obj["native_au_state"]      = t.nativeAuStateBase64;
     }
     if (t.nativeMultisamplePath.isNotEmpty() || t.nativeMultisampleLocator)
     {
         obj["native_multisample_path"]  = toStd (t.nativeMultisamplePath);
-        obj["native_multisample_state"] = toStd (t.nativeMultisampleStateBase64);
+        obj["native_multisample_state"] = t.nativeMultisampleStateBase64;
         if (t.nativeMultisampleLocator)
             obj["native_multisample_managed"] = sfz::locatorToJson (*t.nativeMultisampleLocator);
     }
@@ -2478,7 +2478,7 @@ juce::String SessionSerializer::serialize (const Session& s)
             {
                 slot["native_clap_path"]   = toStd (lane.nativeClapPath[(size_t) p]);
                 slot["native_clap_plugin"] = toStd (lane.nativeClapPluginId[(size_t) p]);
-                slot["native_clap_state"]  = toStd (lane.nativeClapStateBase64[(size_t) p]);
+                slot["native_clap_state"]  = lane.nativeClapStateBase64[(size_t) p];
             }
             if (! lane.nativeLv2Path[(size_t) p].empty())
                 writeLv2ModelFields (slot, lv2ModelFields (lane, (size_t) p));
@@ -2486,12 +2486,12 @@ juce::String SessionSerializer::serialize (const Session& s)
             {
                 slot["native_vst3_path"]   = toStd (lane.nativeVst3Path[(size_t) p]);
                 slot["native_vst3_plugin"] = toStd (lane.nativeVst3PluginId[(size_t) p]);
-                slot["native_vst3_state"]  = toStd (lane.nativeVst3StateBase64[(size_t) p]);
+                slot["native_vst3_state"]  = lane.nativeVst3StateBase64[(size_t) p];
             }
             if (lane.nativeAuIdentifier[(size_t) p].isNotEmpty())
             {
                 slot["native_au_identifier"] = toStd (lane.nativeAuIdentifier[(size_t) p]);
-                slot["native_au_state"] = toStd (lane.nativeAuStateBase64[(size_t) p]);
+                slot["native_au_state"] = lane.nativeAuStateBase64[(size_t) p];
             }
             if (! lane.builtinUnitId[(size_t) p].empty())
             {
@@ -3680,6 +3680,12 @@ bool SessionSerializer::load (Session& s, const std::filesystem::path& source, S
     return load (s, fileFromPath (source), error, vst3);
 }
 
+bool SessionSerializer::isFromNewerVersion (const std::filesystem::path& source)
+{
+    const auto root = nlohmann::json::parse (dusk::fs::loadFileAsString (source), nullptr, false);
+    return root.is_object() && json::getInt (root, "version", 1) > kFormatVersion;
+}
+
 namespace
 {
 std::filesystem::path fsPathOf (const String& p) { return std::filesystem::u8path (p.toStdString()); }
@@ -3788,6 +3794,22 @@ bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
     }
     if (ec) return copyFailed (res, oldTree, newDir);
     return true;
+}
+
+// backups/ whole, as every folder of the session's. When it is a link the folder it
+// leads to is the user's, who may keep other things there, and only the session's
+// backups go along: none from another session's folder, or from a drive that is gone.
+bool listBackups (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& oldDir,
+                  const std::filesystem::path& newDir, FolderTree& tree)
+{
+    namespace stdfs = std::filesystem;
+    const auto folder = dusk::fs::nativeIOPath (oldDir / tree.name);
+    std::error_code ec;
+    if (stdfs::is_directory (stdfs::symlink_status (folder, ec))) return listFolderTree (res, oldDir, newDir, tree);
+    if (! stdfs::is_directory (folder, ec)) return true;
+    for (const auto& backup : sessionbackups::own (oldDir, ec))
+        tree.files.push_back (backup.filename());
+    return ! ec || copyFailed (res, oldDir / tree.name, newDir);
 }
 
 std::set<std::filesystem::path> backupMediaPaths (const std::filesystem::path& oldDir,
@@ -4340,7 +4362,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     const bool carriesMidi = ! midiSource.empty();
     const bool carriesBackups = ownsOldFolder && ! oldPath.empty();
     if ((carriesMidi && ! listFolderTree (res, midiSource, newPath, midiTree))
-        || (carriesBackups && ! listFolderTree (res, oldPath, newPath, backupsTree)))
+        || (carriesBackups && ! listBackups (res, oldPath, newPath, backupsTree)))
     {
         res.ok = false;
         return res;

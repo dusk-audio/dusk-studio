@@ -39,6 +39,9 @@ public:
     static bool load (Session& session,       const std::filesystem::path& source, SessionLoadError* error = nullptr,
                       Vst3LoadPolicy vst3 = Vst3LoadPolicy::Preserve);
 
+    // Whether load() would refuse the file as one a newer Dusk Studio saved.
+    static bool isFromNewerVersion (const std::filesystem::path& source);
+
     // Build the JSON snapshot without writing it. Lets the autosave path
     // hash the serialised state to skip redundant writes when nothing has
     // changed since the last manual save / autosave tick.

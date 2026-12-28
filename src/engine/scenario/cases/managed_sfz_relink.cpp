@@ -215,7 +215,7 @@ std::optional<ScenarioResult> managedRelink (ScenarioContext& ctx, RelinkResult 
                     ctx.expect (SessionSerializer::load (*reopened, file), "could not reopen the relinked session");
                     ctx.expect (reopened->track (kTrack).nativeMultisampleLocator == replacement,
                                 "reopening restored the unavailable version");
-                    ctx.expect (reopened->track (kTrack).nativeMultisampleStateBase64.toStdString() == encoded,
+                    ctx.expect (reopened->track (kTrack).nativeMultisampleStateBase64 == encoded,
                                 "reopening lost the saved controls");
                 }
                 else
@@ -223,7 +223,7 @@ std::optional<ScenarioResult> managedRelink (ScenarioContext& ctx, RelinkResult 
                     ctx.expect (! state->success, "an unavailable or cancelled relink succeeded");
                     ctx.expect (current.nativeMultisampleLocator == original, "failed relink replaced the old identity");
                     ctx.expect (current.nativeMultisamplePath.toStdString() == oldPath, "failed relink changed the saved path");
-                    ctx.expect (current.nativeMultisampleStateBase64.toStdString() == encoded, "failed relink changed saved controls");
+                    ctx.expect (current.nativeMultisampleStateBase64 == encoded, "failed relink changed saved controls");
                     if (expected == RelinkResult::CancelledBeforeCommit)
                         ctx.expect (state->beforeCalled, "the cancellation did not reach the commit callback");
                 }

@@ -883,18 +883,25 @@ const ScenarioRegistrar lv2BackupsOpen { Scenario {
 } };
 
 // A session from a newer Dusk Studio says so and offers nothing: a backup or
-// the autosave would roll it back, and the next save would replace it.
-std::optional<ScenarioResult> runNewerSessionAlert (GuiHost& host, ScenarioContext& ctx)
+// the autosave would roll it back, and the next save would replace it. An
+// autosave this version can read does not bring up Recover from autosave? first,
+// and neither that nor a backup opens when picked itself.
+std::optional<ScenarioResult> runNewerSessionAlert (GuiHost& host, ScenarioContext& ctx, bool withAutosave)
 {
     if (auto early = beginBackupCase (host, ctx)) return early;
     auto& session = ctx.session();
     const auto before = currentSessionDirectory (session);
     const auto folder = ctx.tempDir() / "Future";
     const auto sessionJson = folder / "session.json";
+    const auto backupFile = folder / "backups" / "20261101-090000Z_session.json";
+    const auto autosaveFile = folder / "session.json.autosave";
     const auto future = std::string (R"({"version":9999,"tracks":[{"name":"From the future"}]})");
     if (! writeText (sessionJson, future)
-        || ! saveFixture (folder, folder / "backups" / "20261101-090000Z_session.json", -5.0f))
+        || ! saveFixture (folder, backupFile, -5.0f)
+        || (withAutosave && ! saveFixture (folder, autosaveFile, -7.0f)))
         return ScenarioResult::fail ("could not write the session");
+    const auto autosave = fileBytes (autosaveFile);
+    const auto backup = fileBytes (backupFile);
     Session probe;
     SessionLoadError expected;
     SessionSerializer::load (probe, sessionJson, &expected);
@@ -902,25 +909,36 @@ std::optional<ScenarioResult> runNewerSessionAlert (GuiHost& host, ScenarioConte
         return ScenarioResult::fail ("the fixture does not read as a newer format");
     const auto backupsBefore = backupsIn (folder);
 
-    ctx.expect (! host.openSession (sessionJson), "the newer session reported a load");
-    ctx.expect (host.modalText() == alertText (openalert::kNewerVersionTitle,
-                                               openalert::newerVersionMessage (sessionJson.u8string(), 9999,
-                                                                               expected.supportedVersion)),
-                "the alert read '" + host.modalText() + "'");
-    ctx.expect (! host.clickModalButton (openalert::kOpenNewestBackup), "the newer session's alert offered a backup");
+    const auto alert = alertText (openalert::kNewerVersionTitle,
+                                  openalert::newerVersionMessage (sessionJson.u8string(), 9999, expected.supportedVersion));
+    std::vector<fs::path> opened { sessionJson, backupFile };
+    if (withAutosave) opened.push_back (autosaveFile);
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 100, [] {}, [&host] { return host.clickModalButton ("OK"); },
-                        "the alert did not offer OK", {}, kSettleBoundMs });
-    steps->push_back ({ 300, [&host, &ctx, &session, before, folder, sessionJson, future, backupsBefore]
+    for (const auto& file : opened)
     {
-        ctx.expect (host.modalStackEmpty(), "OK left a modal open");
-        ctx.expect (currentSessionDirectory (session) == before, "the newer session switched the session");
-        ctx.expect (fileBytes (sessionJson) == future, "the newer session's session.json changed");
-        ctx.expect (backupsIn (folder) == backupsBefore, "the newer session's backups changed");
-        ctx.expect (host.statusMessage().rfind ("Session format 9999 is newer than supported format", 0) == 0,
-                    "the status read '" + host.statusMessage() + "'");
-    } });
+        const auto label = "opening " + file.filename().u8string() + ": ";
+        steps->push_back ({ 0, [&host, &ctx, label, file, alert]
+        {
+            ctx.expect (! host.openSession (file), label + "it reported a load");
+            ctx.expect (host.modalText() == alert, label + "the alert read '" + host.modalText() + "'");
+            ctx.expect (! host.clickModalButton (openalert::kOpenNewestBackup), label + "the alert offered a backup");
+            ctx.expect (! host.clickModalButton (openalert::kOpenAutosave), label + "the alert offered the autosave");
+        } });
+        steps->push_back ({ 100, [] {}, [&host] { return host.clickModalButton ("OK"); },
+                            label + "the alert did not offer OK", {}, kSettleBoundMs });
+        steps->push_back ({ 300, [&host, &ctx, &session, label, before, folder, sessionJson, future, backupsBefore,
+                                  autosaveFile, autosave, backupFile, backup]
+        {
+            ctx.expect (host.modalStackEmpty(), label + "OK left a modal open");
+            ctx.expect (currentSessionDirectory (session) == before, label + "it switched the session");
+            ctx.expect (fileBytes (sessionJson) == future, label + "session.json changed");
+            ctx.expect (fileBytes (autosaveFile) == autosave, label + "the autosave changed");
+            ctx.expect (fileBytes (backupFile) == backup && backupsIn (folder) == backupsBefore, label + "the backups changed");
+            ctx.expect (host.statusMessage().rfind ("Session format 9999 is newer than supported format", 0) == 0,
+                        label + "the status read '" + host.statusMessage() + "'");
+        } });
+    }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -928,7 +946,12 @@ std::optional<ScenarioResult> runNewerSessionAlert (GuiHost& host, ScenarioConte
 const ScenarioRegistrar newerSessionAlert { Scenario {
     "gui.newer_session_alert", { "gui", "session" }, Needs::Engine | Needs::Gui,
     {}, {}, 10000,
-    [] (GuiHost& host, ScenarioContext& ctx) { return runNewerSessionAlert (host, ctx); }
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNewerSessionAlert (host, ctx, false); }
+} };
+const ScenarioRegistrar newerSessionWithAutosave { Scenario {
+    "gui.newer_session_with_autosave", { "gui", "session" }, Needs::Engine | Needs::Gui,
+    {}, {}, 10000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNewerSessionAlert (host, ctx, true); }
 } };
 
 // A recent session whose session.json has gone offers its newest backup, and

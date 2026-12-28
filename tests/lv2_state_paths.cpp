@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -667,6 +669,105 @@ TEST_CASE ("LV2 kept generations go once nothing names them",
     CHECK (stdfs::exists (dir / "kept-9"));
     std::error_code ec;
     CHECK (generationsIn (dir, ec).size() == 3);
+}
+
+TEST_CASE ("LV2 state copied to a slot with nothing loaded joins the kept generations",
+           "[lv2][state][regression]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto slot = temp.path() / "slot";
+    const auto copy = temp.path() / "copy-of-another" / "cur";
+    writeText (copy / kStateFileName, "copied");
+    writeText (copy / "loop.wav", "its loop");
+    std::error_code ec;
+
+    SECTION ("into a folder that is not there yet") {}
+    SECTION ("beside what the slot saved")
+    {
+        for (const auto* save : { "save 1", "save 2", "save 3" }) saveGeneration (slot, save, save);
+    }
+    SECTION ("beside the same state without its files")
+    {
+        saveGeneration (slot, "save 1", "save 1");
+        writeText (slot / "prev" / kStateFileName, "copied");
+    }
+    SECTION ("over the same state without its files")
+    {
+        writeText (slot / "cur" / kStateFileName, "copied");
+    }
+    SECTION ("beside a save that was not finished")
+    {
+        saveGeneration (slot, "save 1", "save 1");
+        writeText (slot / "next" / kStateFileName, "half");
+        writeText (slot / "next" / "loop.wav", "half");
+    }
+    SECTION ("beside a finished save that is still to be put in place")
+    {
+        saveGeneration (slot, "save 1", "save 1");
+        writeText (slot / "next" / kStateFileName, "save 2");
+        writeText (slot / "next" / "loop.wav", "save 2");
+        writeText (slot / "next" / kReadyMarkerName, "ready\n");
+    }
+    auto expected = stdfs::exists (slot) ? statesIn (slot) : std::vector<std::string> {};
+    expected.erase (std::remove (expected.begin(), expected.end(), "half"), expected.end());
+    const auto current = readText (slot / "cur" / "loop.wav");
+
+    // Twice, as Clone Track and its Redo do it.
+    for (int time = 0; time < 2; ++time) REQUIRE (addKeptGeneration (slot, copy, ec));
+    expected.insert (expected.begin(), "copied");
+    CHECK (statesIn (slot) == expected);
+    CHECK_FALSE (stdfs::exists (slot / "next"));
+    CHECK (readText (slot / "cur" / "loop.wav") == current);
+
+    REQUIRE (recoverGeneration (slot, "copied", ec));
+    CHECK (readText (slot / "cur" / "loop.wav") == "its loop");
+}
+
+TEST_CASE ("LV2 state that cannot be copied to a slot changes nothing there",
+           "[lv2][state][regression]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto slot = temp.path() / "slot";
+    saveGeneration (slot, "save 1", "save 1");
+    std::error_code ec;
+    CHECK_FALSE (addKeptGeneration (slot, temp.path() / "nothing", ec));
+    CHECK (ec);
+    CHECK (statesIn (slot) == std::vector<std::string> { "save 1" });
+}
+
+TEST_CASE ("LV2 file put in the store takes no name that an older save links to",
+           "[lv2][state][regression]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto slot = duskstudio::lv2::statepaths::normalizeStateDirectory (temp.path()) / "slot";
+    const auto given = slot / "cur" / "loop.wav", older = slot / "kept-1" / "loop.wav";
+    writeText (given, "new");
+    stdfs::create_directories (slot / "copy");
+    stdfs::create_directories (older.parent_path());
+    stdfs::create_symlink ("../copy/loop.wav", older);
+    std::optional<std::set<stdfs::path>> linked;
+    const auto others = { slot / "cur" / ".dusk-link", slot / "cur" / "loop.wav.dusk-link" };
+    for (const auto& file : others) writeText (file, "the plug-in's");
+
+    SECTION ("whose file has gone")
+    {
+        CHECK (pathInStore (slot, given, linked) == slot / "copy" / "loop-2.wav");
+        CHECK_FALSE (stdfs::exists (older));
+    }
+    SECTION ("whose file is another one")
+    {
+        writeText (slot / "copy" / "loop.wav", "old");
+        CHECK (pathInStore (slot, given, linked) == slot / "copy" / "loop-2.wav");
+        CHECK (readText (older) == "old");
+    }
+    SECTION ("unless it is the same file")
+    {
+        writeText (slot / "copy" / "loop.wav", "new");
+        CHECK (pathInStore (slot, given, linked) == slot / "copy" / "loop.wav");
+    }
+    CHECK (stdfs::is_symlink (given));
+    CHECK (readText (given) == "new");
+    for (const auto& file : others) CHECK (readText (file) == "the plug-in's");
 }
 
 #if defined(__linux__) || defined(__APPLE__)

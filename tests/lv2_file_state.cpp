@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -170,6 +171,19 @@ TEST_CASE ("LV2 file-backed state survives consecutive save and restore generati
     REQUIRE (readFile (stateDir / "cur" / "payload.txt") == kPayload);
     REQUIRE (std::string (firstBlob.begin(), firstBlob.end())
                  .find (stateDir.u8string()) == std::string::npos);
+
+    // What a clone and its undo restore from. A copy that cannot be made is not
+    // taken for a state without files.
+    using duskstudio::lv2::Lv2Instance;
+    const auto clone = temp.path() / "clone", taken = temp.path() / "taken";
+    fs::create_directories (clone);
+    std::ofstream (taken) << "a file, not a folder";
+    CHECK_FALSE (Lv2Instance::copyStateFiles (stateDir, firstBlob, taken));
+    CHECK (Lv2Instance::copyStateFiles (temp.path() / "none", firstBlob, clone));
+    CHECK (Lv2Instance::copyStateFiles (stateDir, { 'x' }, clone));
+    CHECK_FALSE (fs::exists (clone / "cur"));
+    CHECK (Lv2Instance::copyStateFiles (stateDir, firstBlob, clone));
+    CHECK (readFile (clone / "cur" / "payload.txt") == kPayload);
 
     // Simulate a crash after cur/ moved to prev/ with a complete but
     // uncommitted next/. loadState must select the generation matching the
@@ -620,6 +634,67 @@ TEST_CASE ("LV2 state saved into a new folder needs nothing in the one before",
     }
     moved.deactivate();
     requireRestoresAlone (bundle, own / slot, saved, 0.75);
+}
+
+TEST_CASE ("LV2 state has the file a restored plug-in keeps after any number of saves",
+           "[lv2][state][integration][regression]")
+{
+    TempDirectory temp ("dusk-lv2-file-state-integration-");
+    const auto stateDir = temp.path() / "state" / "lv2" / "track01";
+    duskstudio::lv2::Lv2Bundle bundle;
+    std::string error;
+    REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+    std::vector<uint8_t> state;
+    const auto reopen = [&] (int saves)
+    {
+        duskstudio::lv2::Lv2Instance instance;
+        start (instance, bundle, stateDir);
+        REQUIRE (instance.loadState (state));
+        REQUIRE (instance.missingStateFiles().empty());
+        requireRestoredAudio (instance);
+        for (int save = 0; save < saves; ++save) state = saveWithGain (instance, 0.25);
+    };
+    const auto record = [&]
+    {
+        duskstudio::lv2::Lv2Instance instance;
+        start (instance, bundle, stateDir);
+        state = saveWithGain (instance, 0.25);
+    };
+
+    record();
+    SECTION ("a file it wrote") {}
+    SECTION ("a file it wrote again, beside the one of an earlier save")
+    {
+        reopen (1);
+        // The same size and another time, by which lilv takes it for a new one.
+        fs::last_write_time (stateDir / "copy" / "payload.txt",
+                             fs::file_time_type::clock::now() - std::chrono::hours (1));
+        record();
+    }
+    SECTION ("a file whose name in the store has a number for an extension")
+    {
+        reopen (1);
+        fs::rename (stateDir / "copy" / "payload.txt", stateDir / "copy" / "payload.txt.2");
+        fs::remove (stateDir / "cur" / "payload.txt");
+        fs::create_symlink ("../copy/payload.txt.2", stateDir / "cur" / "payload.txt");
+    }
+    SECTION ("two files of one name from different folders, saved in changing order")
+    {
+        std::ofstream (stateDir / "cur" / "payload.txt", std::ios::binary) << "dusk-lv2-two-samples";
+        for (const auto& [folder, contents] : { std::pair { "A", "bank A" }, std::pair { "B", "bank B" } })
+        {
+            fs::create_directories (stateDir / "cur" / folder);
+            std::ofstream (stateDir / "cur" / folder / "sample.wav", std::ios::binary) << contents;
+        }
+    }
+
+    reopen (4);
+    const auto once = contentsOf (stateDir / "copy");
+    reopen (3);
+    CHECK (contentsOf (stateDir / "copy") == once);
+    for (const auto& file : fs::directory_iterator (stateDir / "copy"))
+        CHECK ((file.is_directory() || file.path().extension() == ".txt" || file.path().extension() == ".wav"));
+    reopen (0);
 }
 
 TEST_CASE ("LV2 state of a duplicated track needs nothing in the first one's folder",

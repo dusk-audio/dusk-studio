@@ -18,6 +18,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
@@ -175,6 +176,7 @@ struct Render
     OfflineRenderQuality quality = OfflineRenderQuality::High;
     bool realtime = false;             // clocked by the blocks the scenario pumps
     std::int64_t freezeSamples = 0;    // FreezeTrack: how much of track 1 to print
+    std::optional<std::vector<BounceEngine::StemDestination>> stems {};   // Stems: chosen before now
 };
 
 // One bounce in flight. The worker hands its device detach and reattach back to
@@ -214,7 +216,8 @@ std::shared_ptr<BounceRun> startRender (ScenarioContext& ctx, const RenderDestin
         : render.mode == BounceEngine::Mode::FreezeTrack
         ? run->bounce->startFreeze (0, out.file, render.freezeSamples, render.sampleRate)
         : run->bounce->start (out, render.sampleRate, 1024, render.tailSeconds,
-                              render.mode, render.format, 320, render.wavBitDepth, render.realtime);
+                              render.mode, render.format, 320, render.wavBitDepth, render.realtime,
+                              render.stems);
     if (! started)
     {
         ctx.complete (ScenarioResult::fail ("the bounce refused to start: "
@@ -1608,6 +1611,22 @@ bool writeBytes (const std::filesystem::path& path, const std::string& bytes)
     return std::fclose (file) == 0 && wrote;
 }
 
+// Renames a file as long and as old as `file` over it, as a copy put back from a
+// backup or a second render of the same second is. Returns what is there now.
+std::optional<std::string> putAnotherInPlaceOf (const std::filesystem::path& file)
+{
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const auto written = fs::last_write_time (file, error);
+    if (error) return std::nullopt;
+    const std::string bytes (static_cast<std::size_t> (fs::file_size (file, error)), '#');
+    const auto other = fs::path (file).concat (".other");
+    if (error || ! writeBytes (other, bytes)) return std::nullopt;
+    fs::last_write_time (other, written, error);
+    if (! error) fs::rename (other, file, error);
+    return error ? std::nullopt : std::optional<std::string> (bytes);
+}
+
 // An existing file in a writable folder that this user cannot open for
 // writing. False when the file modes are not enforced (root), so there is
 // nothing to refuse.
@@ -1838,7 +1857,8 @@ private:
    #endif
 };
 
-enum class Ending { Finished, Cancelled, DiskFull, DiskFullAtTheEnd, StemTaken, TakenAtTheStart, Redirected, Deleted };
+enum class Ending { Finished, Cancelled, DiskFull, DiskFullAtTheEnd, StemTaken, TakenAtTheStart, Redirected,
+                    LinkDeleted, TargetDeleted, Deleted, LinkedAway, Swapped };
 
 struct OverwriteLeg
 {
@@ -1880,14 +1900,22 @@ std::vector<OverwriteLeg> overwriteLegs (std::int64_t length)
         legs.push_back ({ name + ", disk full part way", render, Ending::DiskFull });
         legs.push_back ({ name + ", disk full at the end", render, Ending::DiskFullAtTheEnd });
         if (render.mode == Mode::MasterMix && render.format == Format::Wav && ! render.realtime)
+        {
             legs.push_back ({ name + ", link redirected during render", render, Ending::Redirected });
+            legs.push_back ({ name + ", link and its file deleted meanwhile", render, Ending::LinkDeleted });
+            legs.push_back ({ name + ", the file a link leads to deleted meanwhile", render, Ending::TargetDeleted });
+            legs.push_back ({ name + ", the earlier file made a link to nothing", render, Ending::LinkedAway });
+        }
        #endif
         if (render.mode == Mode::Stems)
             legs.push_back ({ name + ", a stem's name taken meanwhile", render, Ending::StemTaken });
         if (render.mode != Mode::FreezeTrack)
             legs.push_back ({ name + ", a name taken before the worker ran", render, Ending::TakenAtTheStart });
         if (! render.realtime && render.mode != Mode::FreezeTrack)
+        {
             legs.push_back ({ name + ", the earlier file deleted meanwhile", render, Ending::Deleted });
+            legs.push_back ({ name + ", another as long and as old put in its place", render, Ending::Swapped });
+        }
         legs.push_back ({ name + ", finished", render, Ending::Finished });
     }
     return legs;
@@ -1897,8 +1925,10 @@ std::vector<OverwriteLeg> overwriteLegs (std::int64_t length)
 // stem set only when every stem can. Cancelled, out of disk space part way or as
 // the file is finished, or kept from placing one stem, it leaves every earlier
 // file byte for byte and nothing of its own. A file that was not there when it
-// was started, which nobody was asked about, stops it. One deleted while the render ran
-// frees its name. A freeze writes to a new name, so an unfinished one leaves no file.
+// was started, which nobody was asked about, stops it, and so do one as long and as
+// old as the file it was started over and a link in that one's place. One deleted
+// while the render ran frees its name. A freeze writes to a new name, so an
+// unfinished one leaves no file.
 std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ctx)
 {
     static constexpr int kLength = 24000;
@@ -1930,7 +1960,8 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
         std::filesystem::create_directories (folder, folderError);
         const auto out = folder / (mp3 ? "song.mp3" : "song.wav");
         std::vector<std::filesystem::path> outputs { out };
-        if (ending == Ending::Redirected)
+        const bool linked = ending == Ending::Redirected || ending == Ending::LinkDeleted || ending == Ending::TargetDeleted;
+        if (linked)
         {
             outputs.front() = folder / "original.wav";
             std::filesystem::create_symlink (outputs.front(), out, folderError);
@@ -1967,7 +1998,19 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
             if (ending == Ending::Cancelled) bounce.cancel();
             if (ending == Ending::DiskFull || (ending == Ending::DiskFullAtTheEnd && progress >= 1.0f)) disk->fill();
             if (ending == Ending::StemTaken && ! std::filesystem::exists (taken, ignored)) writeBytes (taken, earlier);
-            if (ending == Ending::Deleted && fileBytes (taken) == earlier) std::filesystem::remove (taken, ignored);
+            if ((ending == Ending::Deleted || ending == Ending::TargetDeleted) && fileBytes (taken) == earlier)
+                std::filesystem::remove (taken, ignored);
+            if (ending == Ending::LinkedAway && fileBytes (taken) == earlier)
+            {
+                std::filesystem::remove (taken, ignored);
+                std::filesystem::create_symlink (taken.parent_path() / "nowhere.wav", taken, ignored);
+            }
+            if (ending == Ending::Swapped && fileBytes (taken) == earlier) putAnotherInPlaceOf (taken);
+            if (ending == Ending::LinkDeleted && fileBytes (out) == earlier)
+            {
+                std::filesystem::remove (out, ignored);
+                std::filesystem::remove (taken, ignored);
+            }
             if (ending == Ending::Redirected && std::filesystem::equivalent (out, taken, ignored))
             {
                 const auto other = out.parent_path() / "other.wav";
@@ -1990,7 +2033,8 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
             disk->clear();
             ctx.note (label + ": " + (run->ok ? "finished" : run->error));
 
-            const bool finished = ending == Ending::Finished || ending == Ending::Deleted;
+            const bool finished = ending == Ending::Finished || ending == Ending::Deleted
+                               || ending == Ending::LinkDeleted || ending == Ending::TargetDeleted;
             ctx.expect (run->ok == finished, label + ": reported " + (run->ok ? "success" : "'" + run->error + "'"));
             if (ending == Ending::Cancelled)
                 ctx.expect (run->error == BounceEngine::kCancelledError && run->bounce->getRenderedSamples() > 0,
@@ -1998,25 +2042,29 @@ std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ct
             if (ending == Ending::DiskFull || ending == Ending::DiskFullAtTheEnd)
                 ctx.expect (wasFull && ! run->error.empty() && run->error != BounceEngine::kCancelledError,
                             label + ": did not report the full disk: '" + run->error + "'");
-            if (ending == Ending::StemTaken)
+            if (ending == Ending::StemTaken || ending == Ending::Swapped || ending == Ending::LinkedAway)
                 ctx.expect (run->error.rfind ("Could not replace " + taken.filename().u8string() + ": ", 0) == 0,
-                            label + ": did not name the stem: '" + run->error + "'");
+                            label + ": did not name the file it kept: '" + run->error + "'");
             if (ending == Ending::TakenAtTheStart)
                 ctx.expect (run->error.rfind ("Could not write " + taken.filename().u8string() + ": ", 0) == 0,
                             label + ": did not name the file: '" + run->error + "'");
 
             if (ending == Ending::Redirected)
                 ctx.expect (fileBytes (folder / "song.wav") == "other mix", label + ": the new target changed");
-            const int expectedFiles = ending == Ending::Redirected ? 3 : freeze && ! finished ? 0 : (int) outputs.size();
+            const int expectedFiles = ending == Ending::Redirected ? 3 : ending == Ending::TargetDeleted ? 2
+                                    : freeze && ! finished ? 0 : (int) outputs.size();
             ctx.expect (filesIn (folder) == expectedFiles,
                         label + ": left " + std::to_string (filesIn (folder)) + " files in the folder");
-            for (const auto& output : outputs)
+            for (const auto& written : outputs)
             {
+                // The name that was asked for, with nothing left of where the link led.
+                const auto output = ending == Ending::LinkDeleted ? folder / "song.wav" : written;
                 const auto name = output.filename().u8string();
                 const auto bytes = fileBytes (output);
                 if (! finished)
                 {
-                    ctx.expect (freeze ? ! bytes : bytes == earlier, label + ": did not leave " + name + " as it was");
+                    const auto kept = ending == Ending::Swapped && output == taken ? std::string (earlier.size(), '#') : earlier;
+                    ctx.expect (freeze || ending == Ending::LinkedAway ? ! bytes : bytes == kept, label + ": did not leave " + name + " as it was");
                     continue;
                 }
                 if (mp3)
@@ -2069,6 +2117,7 @@ std::optional<ScenarioResult> replacesOnlyTheFileItWasStartedOver (ScenarioConte
         RenderDestination out;
         std::string refusal;
         std::vector<std::pair<fs::path, std::string>> kept;
+        std::optional<std::vector<BounceEngine::StemDestination>> stems {};   // as they were chosen
     };
     auto legs = std::make_shared<std::vector<Leg>>();
     const auto folderFor = [&ctx, &error] (const char* name)
@@ -2085,6 +2134,22 @@ std::optional<ScenarioResult> replacesOnlyTheFileItWasStartedOver (ScenarioConte
                        "Could not write bounce.wav: the file there has changed since you chose it",
                        { { changed, foreign } } });
     writeBytes (changed, foreign);
+
+    for (const auto mode : { Mode::MasterMix, Mode::MasteringChain, Mode::Stems })
+    {
+        const auto swapped = folderFor (("swapped-" + std::to_string ((int) mode)).c_str()) / "song.wav";
+        const auto stems = mode == Mode::Stems ? BounceEngine::collectStemTargets (ctx.session(), swapped)
+                                               : std::vector<BounceEngine::StemDestination> {};
+        const auto file = stems.empty() ? swapped : stems.back().file;
+        writeBytes (file, earlier);
+        Leg leg { "another file as long and as old as the one chosen, mode " + std::to_string ((int) mode), mode, swapped,
+                  "Could not write " + file.filename().u8string() + ": the file there has changed since you chose it", {} };
+        if (mode == Mode::Stems) leg.stems = BounceEngine::collectStemTargets (ctx.session(), swapped);
+        const auto other = putAnotherInPlaceOf (file);
+        if (! ctx.expect (other && *other != earlier, leg.label + ": could not put it there")) return ctx.verdict();
+        leg.kept = { { file, *other } };
+        legs->push_back (std::move (leg));
+    }
 
     const auto appeared = folderFor ("appeared") / "bounce.wav";
     legs->push_back ({ "a file put there since the name was chosen", Mode::MasterMix, appeared,
@@ -2152,6 +2217,7 @@ std::optional<ScenarioResult> replacesOnlyTheFileItWasStartedOver (ScenarioConte
         Render render;
         render.mode = leg.mode;
         render.tailSeconds = 0.1;
+        render.stems = leg.stems;
         const auto folder = leg.out.file.parent_path();
         const int before = filesIn (folder);
         renderThen (ctx, leg.out, render,
@@ -4493,6 +4559,346 @@ std::optional<ScenarioResult> masteringMonoMonitor (ScenarioContext& ctx)
     return std::nullopt;
 }
 
+// A realtime Mixdown or stem bounce started in the MASTERING stage prints the mix, as
+// one from MIXING does, and leaves the stage and its player ready to play again.
+std::optional<ScenarioResult> realtimeRenderFromMastering (ScenarioContext& ctx)
+{
+    static constexpr int kLength = 24000;
+    using Stage = AudioEngine::Stage;
+    auto& engine = ctx.engine();
+    auto& player = engine.getMasteringPlayer();
+    ctx.cleanup ([&engine, &player, stage = engine.getStage()]
+    {
+        player.stop();
+        player.unloadFile();
+        engine.setStage (stage);
+    });
+    const auto take = ctx.tempDir() / "take.wav";
+    const auto master = ctx.tempDir() / "earlier-mix.wav";
+    if (! writeMono (take, sine (440.0f, 0.25f, kLength)) || ! writeMono (master, sine (997.0f, 0.5f, 10 * kLength)))
+        return ScenarioResult::fail ("could not write the take and the mix");
+    placeRegion (ctx, 0, take, 0, kLength);
+    placeRegion (ctx, 1, take, 0, kLength);
+    if (! player.loadFile (master)) return ScenarioResult::fail ("could not load the mix");
+
+    struct Leg { Stage stage; BounceEngine::Mode mode; std::filesystem::path out; };
+    using Mode = BounceEngine::Mode;
+    const auto legs = std::make_shared<const std::vector<Leg>> (std::vector<Leg> {
+        { Stage::Mixing,    Mode::MasterMix, ctx.sessionDir() / "mixing" / "song.wav" },
+        { Stage::Mastering, Mode::MasterMix, ctx.sessionDir() / "mastering" / "song.wav" },
+        { Stage::Mixing,    Mode::Stems,     ctx.sessionDir() / "mixing" / "song.wav" },
+        { Stage::Mastering, Mode::Stems,     ctx.sessionDir() / "mastering" / "song.wav" },
+    });
+
+    auto next = std::make_shared<std::function<void (std::size_t)>>();
+    std::weak_ptr<std::function<void (std::size_t)>> weakNext = next;
+    ctx.cleanup ([next] {});
+    *next = [&ctx, &engine, &player, legs, weakNext] (std::size_t index)
+    {
+        if (index == legs->size()) { ctx.complete (ctx.verdict()); return; }
+        const auto& leg = (*legs)[index];
+        std::error_code error;
+        std::filesystem::create_directories (leg.out.parent_path(), error);
+        engine.setStage (leg.stage);
+        if (leg.stage == Stage::Mastering) player.play();
+        ctx.pump (4);
+        Render render;
+        render.mode = leg.mode;
+        render.realtime = true;
+        render.tailSeconds = 0.1;
+        auto run = startRender (ctx, leg.out, render);
+        if (run == nullptr) return;
+        ctx.waitUntil ([&ctx, run]
+        {
+            ctx.pump (8);
+            return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering();
+        }, kRenderTimeoutMs,
+        [&ctx, &engine, &player, legs, index, run, self = weakNext.lock()]
+        {
+            const auto& ended = (*legs)[index];
+            const auto label = std::string (ended.stage == Stage::Mastering ? "from MASTERING" : "from MIXING")
+                             + (ended.mode == Mode::Stems ? ", stems" : ", mix");
+            ctx.expect (run->ok, label + ": failed with '" + run->error + "'");
+            ctx.expect (engine.getStage() == ended.stage, label + ": left the stage it was started in");
+            ctx.expect (engine.getTransport().isStopped(), label + ": left the transport running");
+            if (ended.stage == Stage::Mastering && run->ok)
+            {
+                std::vector<std::filesystem::path> files { ended.out };
+                if (ended.mode == Mode::Stems)
+                {
+                    files.clear();
+                    for (const auto& stem : BounceEngine::collectStemTargets (ctx.session(), ended.out))
+                        files.push_back (stem.file);
+                    ctx.expect (files.size() >= 2, label + ": no stems to compare");
+                }
+                for (const auto& file : files)
+                {
+                    const auto name = file.filename().u8string();
+                    const auto printed = readBack (file);
+                    const auto expected = readBack (ended.out.parent_path().parent_path() / "mixing" / file.filename());
+                    if (! ctx.expect (printed && expected && printed->left.size() == expected->left.size(),
+                                      label + ": " + name + " is not as long as the one from MIXING"))
+                        continue;
+                    float difference = 0.0f;
+                    for (std::size_t i = 0; i < expected->left.size(); ++i)
+                        difference = std::max (difference, std::abs (printed->left[i] - expected->left[i]));
+                    ctx.note (label + ": " + name + " peaks at " + std::to_string (printed->peak()) + ", differs by "
+                              + std::to_string (difference));
+                    ctx.expect (printed->peak() > 0.01f, label + ": " + name + " is silent");
+                    ctx.expect (difference < 1.0e-4f, label + ": " + name + " is not the mix");
+                }
+                ctx.expect (! player.isPlaying(), label + ": the player goes on by itself afterwards");
+                player.setPlayhead (0);
+                player.play();
+                float heard = 0.0f;
+                for (int block = 0; block < 24; ++block)
+                {
+                    ctx.expect (player.primeOfflineBlock (ScenarioContext::kBlockSize), label + ": could not prime the player");
+                    ctx.pump (1);
+                    for (size_t i = 0; i < (size_t) ScenarioContext::kBlockSize; ++i)
+                        heard = std::max (heard, std::abs (ctx.lastBlock (0)[i]));
+                }
+                player.stop();
+                ctx.expect (heard > 0.1f, label + ": the player is silent afterwards");
+            }
+            if (self) (*self) (index + 1);
+        }, "the realtime render never finished");
+    };
+    (*next) (0);
+    return std::nullopt;
+}
+
+// The captures of a realtime bounce are as long as the device's blocks when it begins.
+// A device prepared anew with longer ones ends the bounce, also between the mixer's
+// rest and the arming of the captures, which no block may then write.
+std::optional<ScenarioResult> realtimeStopsWhenTheDeviceChanges (ScenarioContext& ctx)
+{
+    static constexpr int kLength = 24000;
+    static constexpr int kLongBlock = 8192;
+    auto& engine = ctx.engine();
+    ctx.cleanup ([&engine]
+    {
+        engine.disarmRealtimeBounce();
+        engine.endRealtimeBounce();
+        engine.getStrip (0).setStemCapture (nullptr, nullptr);
+        engine.prepareForSelfTest (kRate, ScenarioContext::kBlockSize);
+    });
+
+    AudioEngine::RtBounceSink sink;
+    std::vector<float> left ((size_t) ScenarioContext::kBlockSize), right (left.size());
+    int tapped = 0;
+    const auto arm = [&]
+    {
+        return engine.armRealtimeBounce (&sink, 1, [&]
+        {
+            ++tapped;
+            engine.getStrip (0).setStemCapture (left.data(), right.data());
+        });
+    };
+    ctx.expect (engine.beginRealtimeBounce() == ScenarioContext::kBlockSize, "the captures were asked for another block size");
+    ctx.expect (arm() && tapped == 1, "a bounce on an unchanged device was not armed");
+    engine.prepareForSelfTest (kRate, kLongBlock);
+    ctx.expect (engine.wasRealtimeBounceAborted(), "the armed bounce outlived the device change");
+    ctx.expect (! arm() && tapped == 1, "the aborted bounce was armed again");
+    ctx.expect (engine.beginRealtimeBounce() == kLongBlock, "the next bounce was not told of the longer blocks");
+    ctx.expect (arm() && tapped == 2, "the next bounce was not armed");
+    engine.prepareForSelfTest (kRate, ScenarioContext::kBlockSize);
+    engine.disarmRealtimeBounce();
+    engine.endRealtimeBounce();
+
+    const auto take = ctx.tempDir() / "take.wav";
+    if (! writeMono (take, sine (440.0f, 0.25f, kLength))) return ScenarioResult::fail ("could not write the take");
+    placeRegion (ctx, 0, take, 0, kLength);
+    placeRegion (ctx, 1, take, 0, kLength);
+
+    auto next = std::make_shared<std::function<void (bool)>>();
+    std::weak_ptr<std::function<void (bool)>> weakNext = next;
+    ctx.cleanup ([next] {});
+    *next = [&ctx, &engine, weakNext] (bool rolling)
+    {
+        const std::string label = rolling ? "changed while it printed" : "changed before it printed";
+        const auto out = ctx.sessionDir() / (rolling ? "rolling" : "resting") / "song.wav";
+        std::error_code ec;
+        std::filesystem::create_directories (out.parent_path(), ec);
+        Render render;
+        render.mode = BounceEngine::Mode::Stems;
+        render.realtime = true;
+        render.tailSeconds = 0.1;
+        auto run = startRender (ctx, out, render);
+        if (run == nullptr) return;
+        auto changed = std::make_shared<bool> (false);
+        ctx.waitUntil ([&ctx, &engine, run, rolling, changed]
+        {
+            if (! *changed && (rolling ? engine.hasRealtimeBounceRolled() : engine.realtimeBounceRestedSamples() > 0))
+            {
+                engine.prepareForSelfTest (kRate, kLongBlock);
+                *changed = true;
+            }
+            ctx.pump (1);
+            return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering();
+        }, kRenderTimeoutMs, [&ctx, &engine, run, rolling, changed, label, out, self = weakNext.lock()]
+        {
+            ctx.expect (*changed, label + ": the device never changed");
+            ctx.expect (! run->ok && run->error == BounceEngine::kDeviceChangedError, label + ": ended with '" + run->error + "'");
+            std::error_code listing;
+            ctx.expect (std::filesystem::is_empty (out.parent_path(), listing) && ! listing, label + ": left a file behind");
+            ctx.expect (engine.getTransport().isStopped(), label + ": left the transport running");
+            engine.prepareForSelfTest (kRate, ScenarioContext::kBlockSize);
+            if (rolling) ctx.complete (ctx.verdict());
+            else if (self) (*self) (true);
+        }, label + ": the realtime render never finished");
+    };
+    (*next) (false);
+    return std::nullopt;
+}
+
+#if DUSKSTUDIO_HAS_NATIVE_CLAP
+// The mixer does not run on MASTERING, so what changes there, a compressor put in or
+// an audio device prepared anew, has it settle its delays before the bounce prints.
+// One stopped there lets go of the notes it was playing, on gear outside too.
+std::optional<ScenarioResult> realtimeFromMasteringSettlesTheMixer (ScenarioContext& ctx)
+{
+    static constexpr int kLength = 24000;
+    static constexpr int kLookAhead = 512;
+    static constexpr int kKey = 61;
+    using Stage = AudioEngine::Stage;
+    auto& engine = ctx.engine();
+    auto& strip = ctx.session().track (1).strip;
+    auto& lane = engine.getAuxLaneStrip (0);
+    auto& onAux = lane.getNativeClapSlot (0);
+    ctx.keep (strip.compEnabled);
+    ctx.keep (strip.auxSendDb[0]);
+    ctx.cleanup ([&engine, &lane, &onAux, stage = engine.getStage()]
+    {
+        engine.setStage (stage);
+        onAux.unload();
+        lane.insertMode[0].store (AuxLaneStrip::kInsertEmpty);
+    });
+    const auto take = ctx.tempDir() / "take.wav";
+    if (! writeMono (take, impulse (kLength, 4800))) return ScenarioResult::fail ("could not write the take");
+    placeRegion (ctx, 1, take, 0, kLength);
+
+    std::string error;
+    lane.insertMode[0].store (AuxLaneStrip::kInsertPlugin);
+    if (! ctx.expect (onAux.load (*ctx.fixture ("latency.clap"), kRate, ScenarioContext::kBlockSize, error, kLatencyFixtureId),
+                      "the latency fixture did not load: " + error))
+        return ctx.verdict();
+    for (int i = 0; i < onAux.paramCount(); ++i)
+        if (const auto* info = onAux.paramInfo (i); info != nullptr && info->name == "Look-ahead")
+            onAux.setParamValue (info->id, kLookAhead);
+    if (! ctx.expect (onAux.flushPendingWrites() && onAux.reactivate (kRate, ScenarioContext::kBlockSize, error)
+                          && onAux.getLatencySamples() == kLookAhead,
+                      "the latency fixture did not take its look-ahead: " + error))
+        return ctx.verdict();
+    strip.auxSendDb[0].store (0.0f);
+
+    const auto fromMixing = ctx.sessionDir() / "mixing.wav", fromMastering = ctx.sessionDir() / "mastering.wav";
+    Render realtime;
+    realtime.realtime = true;
+    realtime.tailSeconds = 0.1;
+    const auto renderTo = [&ctx, realtime] (const std::filesystem::path& out, std::function<void()> then)
+    {
+        auto run = startRender (ctx, out, realtime);
+        if (run == nullptr) return;
+        auto rested = std::make_shared<std::optional<std::int64_t>>();
+        ctx.waitUntil ([&ctx, run, rested]
+        {
+            auto& engine = ctx.engine();
+            if (! *rested && ! engine.getTransport().isStopped()) *rested = engine.realtimeBounceRestedSamples();
+            // One block at a time, or the mixer rests by chance before the transport rolls.
+            ctx.pump (1);
+            return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering();
+        }, kRenderTimeoutMs, [&ctx, run, rested, out, then]
+        {
+            ctx.expect (rested->value_or (0) >= (std::int64_t) (0.05 * kRate),
+                        out.filename().u8string() + " rolled before the mixer had rested");
+            ctx.expect (run->ok, out.filename().u8string() + " failed with '" + run->error + "'");
+            then();
+        }, "the realtime render never finished");
+    };
+
+    // The two renders are the same, the delays of the aux and the compressor included.
+    const auto compare = [&ctx, fromMixing, fromMastering]
+    {
+        const auto expected = readBack (fromMixing), printed = readBack (fromMastering);
+        if (! ctx.expect (expected && printed && expected->left.size() == printed->left.size() && expected->peak() > 0.01f,
+                          "the renders cannot be compared"))
+            return;
+        float difference = 0.0f;
+        for (std::size_t i = 0; i < expected->left.size(); ++i)
+            difference = std::max (difference, std::abs (printed->left[i] - expected->left[i]));
+        ctx.note ("from MASTERING it differs by " + std::to_string (difference) + ", with the impulse at sample "
+                  + std::to_string (argmaxAbs (printed->left)) + " rather than " + std::to_string (argmaxAbs (expected->left)));
+        ctx.expect (difference < 1.0e-4f, "the bounce started before the mixer had settled");
+    };
+
+    const auto cancelWhileANoteSounds = [&ctx, &engine, realtime]
+    {
+        engine.setStage (Stage::Mixing);
+        auto* const recorder = latencyFixturesIntoRecorders (ctx, 1, 16 * 480, { { kKey, 0 } });
+        if (recorder == nullptr) { ctx.complete (ctx.verdict()); return; }
+        engine.setStage (Stage::Mastering);
+        auto run = startRender (ctx, ctx.sessionDir() / "cancelled.wav", realtime, {}, [] (BounceEngine& bounce, float progress)
+        {
+            if (progress > 0.05f) bounce.cancel();
+        });
+        if (run == nullptr) return;
+        struct Roll
+        {
+            bool started = false;
+            std::optional<std::chrono::steady_clock::time_point> stopped;
+        };
+        auto roll = std::make_shared<Roll>();
+        ctx.waitUntil ([&ctx, &engine, run, roll]
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (! engine.getTransport().isStopped()) roll->started = true;
+            else if (roll->started && ! roll->stopped) roll->stopped = now;
+            // The block behind the stop comes late, as from a device with long ones.
+            if (roll->stopped && now - *roll->stopped < std::chrono::milliseconds (40)) return false;
+            ctx.pump (1);
+            return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering();
+        }, kRenderTimeoutMs, [&ctx, &engine, run, recorder]
+        {
+            ctx.expect (run->error == BounceEngine::kCancelledError, "the render was not cancelled: '" + run->error + "'");
+            ctx.expect (engine.getStage() == Stage::Mastering, "the render left MASTERING");
+            whenRecorderSettles (ctx, recorder, [&ctx] (const std::vector<RecordingMidiBackend::Message>& messages)
+            {
+                bool played = false, sounding = false;
+                for (const auto& m : messages)
+                {
+                    const int kind = m.bytes[0] & 0xF0;
+                    if (m.numBytes != 3 || m.bytes[1] != kKey || (kind != 0x80 && kind != 0x90)) continue;
+                    sounding = kind == 0x90 && m.bytes[2] > 0;
+                    played = played || sounding;
+                }
+                ctx.expect (played, "the note never went out");
+                ctx.expect (! sounding, "the note was left sounding outside when the render was cancelled");
+            });
+        }, "the cancelled render never finished");
+    };
+
+    engine.setStage (Stage::Mixing);
+    strip.compEnabled.store (true);
+    ctx.pump (40);
+    renderTo (fromMixing, [&ctx, &engine, &strip, renderTo, fromMastering, compare, cancelWhileANoteSounds]
+    {
+        strip.compEnabled.store (false);
+        ctx.pump (40);
+        engine.setStage (Stage::Mastering);
+        engine.prepareForSelfTest (kRate, ScenarioContext::kBlockSize);
+        strip.compEnabled.store (true);
+        ctx.pump (4);
+        renderTo (fromMastering, [compare, cancelWhileANoteSounds]
+        {
+            compare();
+            cancelWhileANoteSounds();
+        });
+    });
+    return std::nullopt;
+}
+#endif
+
 std::optional<ScenarioResult> masteringPhaseContinuity (ScenarioContext& ctx)
 {
     auto& engine = ctx.engine();
@@ -5136,6 +5542,9 @@ const ScenarioRegistrar sunsetOversamplingRegistrar { Scenario {
 #define DUSK_CLAP_CASE(fn) [] (ScenarioContext&) -> std::optional<ScenarioResult> \
     { return ScenarioResult::skip ("built without the native CLAP host"); }
 #endif
+const ScenarioRegistrar realtimeSettlesRegistrar { Scenario {
+    "bounce.realtime_from_mastering_settles_first", { "bounce", "mastering", "midi", "clap" }, Needs::Engine,
+    { "latency.clap" }, DUSK_CLAP_CASE (realtimeFromMasteringSettlesTheMixer), 180000 } };
 const ScenarioRegistrar lostPlugInRegistrar { Scenario {
     "bounce.stops_over_a_plug_in_that_drops_out", { "bounce", "stems", "freeze", "clap" }, Needs::Engine,
     { "latency.clap" }, DUSK_CLAP_CASE (stopsOverAPlugInThatDropsOut), 120000 } };
@@ -5190,6 +5599,12 @@ const ScenarioRegistrar unreadableTakeRegistrar { Scenario {
 const ScenarioRegistrar overwriteRegistrar { Scenario {
     "bounce.unfinished_render_keeps_previous_file", { "bounce", "stems", "freeze", "mp3" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return unfinishedRenderKeepsPrevious (ctx); }, 120000 } };
+const ScenarioRegistrar realtimeFromMasteringRegistrar { Scenario {
+    "bounce.realtime_from_mastering_prints_the_mix", { "bounce", "stems", "mastering" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return realtimeRenderFromMastering (ctx); }, 180000 } };
+const ScenarioRegistrar realtimeDeviceChangeRegistrar { Scenario {
+    "bounce.realtime_stops_when_the_device_changes", { "bounce", "stems", "pipeline" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return realtimeStopsWhenTheDeviceChanges (ctx); }, 120000 } };
 const ScenarioRegistrar exportRegistrar { Scenario {
     "bounce.export_master_post_limiter", { "bounce", "mastering" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return exportMasterPostLimiter (ctx); }, 120000 } };

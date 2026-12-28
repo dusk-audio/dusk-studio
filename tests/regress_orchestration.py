@@ -1247,19 +1247,23 @@ claim_unlock() {
     guest_state = required_tools / "virsh"
     guest_state.write_text('#!/bin/sh\necho "${REGRESS_TEST_GUEST:-shut off}"\n')
     guest_state.chmod(0o755)
+    guest_shell = required_tools / "ssh"
+    guest_shell.write_text('#!/bin/sh\n[ -n "${REGRESS_TEST_GUEST_RUNS+set}" ] || exit 255\n'
+                           "printf 'runs: %s\\r\\n' \"$REGRESS_TEST_GUEST_RUNS\"\n")
+    guest_shell.chmod(0o755)
+    guest_off = dict(child_environment, PATH=f"{required_tools}:{os.environ['PATH']}")
+    guest_on = dict(guest_off, REGRESS_TEST_GUEST="running")
     for arguments in (["--scenarios-only"], ["--perf"], ["standard"], ["hands-on"]):
-        result = subprocess.run(
-            ["/bin/bash", str(linux_runners / "linux.sh"), *arguments],
-            env=dict(child_environment, PATH=f"{required_tools}:{os.environ['PATH']}", REGRESS_TEST_GUEST="running"),
-            capture_output=True, text=True, timeout=5,
-        )
-        assert result.returncode != 0 and "one system at a time" in result.stderr, (arguments, result)
-    for arguments in (["--scenarios-only"], ["--scenarios-only", "--gui-scenarios"]):
-        result = subprocess.run(
-            ["/bin/bash", str(linux_runners / "linux.sh"), *arguments],
-            env=dict(child_environment, PATH=f"{required_tools}:{os.environ['PATH']}"),
-            capture_output=True, text=True, timeout=5,
-        )
+        for guest, said in ((dict(guest_on, REGRESS_TEST_GUEST_RUNS="ctest, cl"), "running ctest, cl"),
+                            (guest_on, "cannot be asked")):
+            result = subprocess.run(["/bin/bash", str(linux_runners / "linux.sh"), *arguments],
+                                    env=guest, capture_output=True, text=True, timeout=5)
+            assert result.returncode != 0 and said in result.stderr and "one system at a time" in result.stderr, \
+                (arguments, result)
+    for arguments, guest in ((["--scenarios-only"], guest_off), (["--scenarios-only", "--gui-scenarios"], guest_off),
+                             (["--scenarios-only"], dict(guest_on, REGRESS_TEST_GUEST_RUNS=""))):
+        result = subprocess.run(["/bin/bash", str(linux_runners / "linux.sh"), *arguments],
+                                env=guest, capture_output=True, text=True, timeout=5)
         assert result.returncode != 0, result.stdout
         assert "app binary missing:" in result.stdout + result.stderr, result
         assert "regress linux: OK" not in result.stdout, result.stdout

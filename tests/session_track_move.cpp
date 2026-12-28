@@ -137,9 +137,9 @@ void fillTrack (Track& t, int k)
     t.nativeVst3PluginId = "vst3-id" + pluginSuffix;
     t.nativeVst3StateBase64 = "vst3-state" + pluginSuffix;
     t.nativeAuIdentifier = text ("au-id");
-    t.nativeAuStateBase64 = text ("au-state");
+    t.nativeAuStateBase64 = "au-state" + pluginSuffix;
     t.nativeMultisamplePath = text ("/sfz/path");
-    t.nativeMultisampleStateBase64 = text ("sfz-state");
+    t.nativeMultisampleStateBase64 = "sfz-state" + pluginSuffix;
     t.builtinUnitId = text ("builtin").toStdString();
     t.builtinStateBase64 = text ("builtin-state").toStdString();
 

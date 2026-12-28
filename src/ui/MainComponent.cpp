@@ -87,6 +87,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <optional>
+#include <utility>
 
 namespace duskstudio
 {
@@ -3119,17 +3120,21 @@ void MainComponent::releaseMasteringMixFor (const std::filesystem::path& target)
     auto& player = engine.getMasteringPlayer();
     if (! savecheck::isSameLocation (player.getLoadedFile(), target)) return;
     player.unloadFile();
+    masteringMixReleased = true;
     if (masteringView != nullptr) masteringView->followSource();
 }
 
 // Loads the session's mix again after a render over it: the new file when it
-// finished, the one it left in place when it was cancelled or failed.
+// finished, the one it left in place when it was cancelled or failed. A render over
+// a hard link to the mix leaves the two different files, and the mix as it was.
 void MainComponent::reloadMasteringMixAfterRender (const std::filesystem::path& target)
 {
-    const auto& source = session.mastering().sourceFile;
-    if (! savecheck::isSameLocation (target, toPath (source)) || engine.getMasteringPlayer().getLoadedFile() == toPath (source))
+    const auto source = toPath (session.mastering().sourceFile);
+    const bool released = std::exchange (masteringMixReleased, false);
+    if ((! released && ! savecheck::isSameLocation (target, source))
+        || engine.getMasteringPlayer().getLoadedFile() == source)
         return;
-    MasteringView::loadSessionSource (engine, toPath (session.mastering().sourceFile));
+    MasteringView::loadSessionSource (engine, source);
     if (masteringView != nullptr) masteringView->followSource();
 }
 
@@ -4988,8 +4993,11 @@ bool MainComponent::loadSessionFromJson (const juce::File& sessionJson,
     // Recovery prompt path. The dialog is async so we hand it a continuation
     // that runs the actual load once the user has picked. The synchronous
     // bool return reflects only "we accepted the load attempt"; the load
-    // itself completes after the dialog dismisses.
-    if (autosaveIsNewerThan (sessionJson, folder))
+    // itself completes after the dialog dismisses. A session a newer version saved
+    // gets no such offer: its autosave would roll it back.
+    if (autosaveIsNewerThan (sessionJson, folder)
+        && ! SessionSerializer::isFromNewerVersion (toPath (sessionJson))
+        && ! SessionSerializer::isFromNewerVersion (folder / "session.json"))
     {
         const auto autosave = getAutosaveFileFor (dir);
         juce::Component::SafePointer<MainComponent> safe (this);
@@ -5060,14 +5068,19 @@ bool MainComponent::loadSessionFromJson (const juce::File& sessionJson,
 bool MainComponent::finishOpening (const std::filesystem::path& sessionJson, const std::filesystem::path& sessionDir,
                                    std::function<void (bool loaded)> onComplete, FailedOpens failedBefore)
 {
+    // A backup or an autosave, once open, is saved over the folder's session.json. Beside
+    // one from a newer version neither opens: that file is tried instead, and the alert
+    // says what it needs.
+    const auto current = sessionDir / "session.json";
+    const auto& file = SessionSerializer::isFromNewerVersion (current) ? current : sessionJson;
     SessionLoadError failure;
-    const bool loaded = finishLoadingSessionFrom (toFile (sessionJson), toFile (sessionDir), &failure);
+    const bool loaded = finishLoadingSessionFrom (toFile (file), toFile (sessionDir), &failure);
     if (loaded || failure.failure == SessionLoadFailure::None)
     {
         if (onComplete) onComplete (loaded);
         return loaded;
     }
-    showOpenFailure (sessionJson, sessionDir, failure, std::move (onComplete), std::move (failedBefore));
+    showOpenFailure (file, sessionDir, failure, std::move (onComplete), std::move (failedBefore));
     return false;
 }
 

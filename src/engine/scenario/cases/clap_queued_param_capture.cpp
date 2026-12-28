@@ -70,7 +70,7 @@ std::optional<std::array<double, 2>> savedValues (const std::string& base64)
 std::array<std::optional<std::array<double, 2>>, 2> heldStates (ScenarioContext& ctx)
 {
     return { savedValues (ctx.session().track (kTrack).nativeClapStateBase64),
-             savedValues (ctx.session().auxLane (kAuxLane).nativeClapStateBase64[(std::size_t) kAuxSlot].toStdString()) };
+             savedValues (ctx.session().auxLane (kAuxLane).nativeClapStateBase64[(std::size_t) kAuxSlot]) };
 }
 
 double liveValue (clap::NativeClapSlot& slot, clap_id id)

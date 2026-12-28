@@ -57,7 +57,7 @@ usage: scripts/regress.sh prepush [--ctest regex] [--engine terms] [--gui terms]
                         --run <id>  the windows-tests.yml run to take it from
   release  before a tag: every GitHub check of HEAD has to be green, then
            hands-on mac, windows and linux in that order, and one table. The
-           linux part waits until the win11 guest is off. Does not tag,
+           linux part waits for a test in the win11 guest. Does not tag,
            package or publish.
 
   quick    Linux development checks. With no selectors, use changed paths
@@ -69,7 +69,8 @@ usage: scripts/regress.sh prepush [--ctest regex] [--engine terms] [--gui terms]
 
   linux    (default) build, tests, ctest, JUCE gate, self-test, IPC,
            scenario and manual figure legs. Like prepush, quick, standard
-           and hands-on linux it is refused while the win11 guest is on.
+           and hands-on linux it is refused while the win11 guest
+           compiles or runs a test.
              --perf              also run the engine perf suite against
                                  tools/perf-ratchet.tsv (this box only)
              --rtsan             also build the app with Clang's

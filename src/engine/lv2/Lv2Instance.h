@@ -93,6 +93,20 @@ public:
     // it changes: loadState works on a copy and saveState fails.
     void setStateDirectory (const std::filesystem::path& dir);
 
+    // A folder for a state that belongs to no slot, for Undo and a duplicated track.
+    // A slot's next save moves on the files a state names in the slot's own folder.
+    // As the state directory of a saveState() it gets copies of them, and it stays
+    // until the program ends. Empty when it cannot be made. Message thread.
+    static std::filesystem::path makeStateCopyFolder();
+    // Copies there what `state` was saved with in a slot's folder, which does not
+    // change. False when it has files for it that cannot be copied.
+    static bool copyStateFiles (const std::filesystem::path& slotDir, const std::vector<uint8_t>& state,
+                                const std::filesystem::path& copyDir);
+    // Puts what such a folder has in a slot's folder, for a slot whose plug-in is offline
+    // and saves nothing there itself. False when it cannot be written, or is another
+    // session's.
+    static bool keepStateFiles (const std::filesystem::path& copyDir, const std::filesystem::path& slotDir);
+
     // After an accepted loadState: the files its state uses that are not there,
     // by the name or path the user knows them under. The plug-in has its
     // settings and runs without them. One of the user's that is there again when

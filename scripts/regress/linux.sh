@@ -139,7 +139,7 @@ while [[ $# -gt 0 ]]; do
         *) regress_die "unknown option '$1' for the linux target" ;;
     esac
 done
-regress_guest_off "${wait_for_guest:-0}" || exit 1
+regress_guest_idle "${wait_for_guest:-0}" || exit 1
 if [[ "$DEV_MODE" == hands-on ]]; then regress_workstation_lock || exit 1; fi
 
 if ((SCENARIOS_ONLY)); then RUN_SCENARIOS=1; fi

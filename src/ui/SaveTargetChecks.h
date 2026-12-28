@@ -53,10 +53,12 @@ inline bool isSameLocation (const std::filesystem::path& a, const std::filesyste
 }
 
 // Whether dir holds a session's files: its session.json, autosave, notes, MIDI
-// files or backups, of any type. One that cannot be checked counts as there.
+// files, backups or LV2 plug-in files, of any type. One that cannot be checked
+// counts as there. The LV2 files are here because a save removes those that no
+// copy of the session in its folder names.
 inline bool holdsSessionFiles (const std::filesystem::path& dir)
 {
-    for (const auto* name : { "session.json", "session.json.autosave", "notepad.md", "midi", "backups" })
+    for (const auto* name : { "session.json", "session.json.autosave", "notepad.md", "midi", "backups", "state/lv2" })
     {
         std::error_code ec;
         if (std::filesystem::symlink_status (dir / name, ec).type() != std::filesystem::file_type::not_found)
@@ -66,7 +68,7 @@ inline bool holdsSessionFiles (const std::filesystem::path& dir)
 }
 
 // A folder another session's files are in, so saving there would mix this
-// session's backups and MIDI files with that one's. The session's own folder,
+// session's backups, MIDI and plug-in files with that one's. The session's own folder,
 // however it is spelled, is not another.
 inline bool holdsAnotherSession (const std::filesystem::path& targetDir,
                                  const std::filesystem::path& currentDir)

@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "TestFolderLink.h"
 #include "engine/audiofile/FileReader.h"
 #include "engine/audiofile/FileWriter.h"
 #if DUSKSTUDIO_HAS_NATIVE_LV2
@@ -745,7 +746,8 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
             lv2::Lv2Instance relocated;
             start (relocated, pathOf (dirB) / slot);
             REQUIRE (relocated.loadState (saves[i]));
-            CHECK (relocated.missingStateFiles().size() == (i == 3 ? 1u : 0u));
+            // The save it was restored from has its file in the store since then too.
+            CHECK (relocated.missingStateFiles().size() == (i >= 2 ? 1u : 0u));
         }
     }
    #endif
@@ -1003,6 +1005,66 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         {
             SessionSerializer::removeCopiedMidiSources (res, pathOf (dirA));
             CHECK (listing (dirA) == listingA);
+        }
+    }
+
+    SECTION ("a backups folder that is a link")
+    {
+        const auto source = pathOf (dirA);
+        const auto elsewhere = pathOf (parent) / "Elsewhere";
+        const auto store = elsewhere / "backups";
+        REQUIRE (std::filesystem::create_directories (elsewhere));
+        std::filesystem::rename (source / "backups", store);
+        REQUIRE (std::filesystem::create_directories (store / "Photos"));
+        REQUIRE (dusk::fs::writeStringToFile (store / "Photos" / "holiday.jpg", "the user's"));
+        REQUIRE (dusk::fs::writeStringToFile (store / "notes.txt", "the user's"));
+        std::filesystem::create_directories (source / "audio");
+        REQUIRE (dusk::fs::writeStringToFile (source / "audio" / "take.wav", "archived audio"));
+        REQUIRE (dusk::fs::writeStringToFile (store / std::filesystem::path (backups.front()).filename(), R"({
+            "tracks": [{ "regions": [{ "file": "audio/take.wav" }] }]
+        })"));
+        const auto dirB = parent.getChildFile ("New Session");
+        const auto destination = pathOf (dirB);
+
+        SECTION ("to a folder of the user's gives the copy its backups and leaves the rest there")
+        {
+            duskstudio::test::linkFolder (store, source / "backups");
+            const auto res = SessionSerializer::consolidateInto (s, dirB);
+            REQUIRE (res.ok);
+            CHECK (std::filesystem::is_directory (std::filesystem::symlink_status (destination / "backups")));
+            for (const auto& name : backups)
+            {
+                CAPTURE (name);
+                CHECK (dusk::fs::loadFileAsString (destination / name) == dusk::fs::loadFileAsString (source / name));
+                CHECK (std::filesystem::exists (destination / name));
+            }
+            CHECK_FALSE (std::filesystem::exists (destination / "backups" / "Photos"));
+            CHECK_FALSE (std::filesystem::exists (destination / "backups" / "notes.txt"));
+            CHECK (dusk::fs::loadFileAsString (destination / "audio" / "take.wav") == "archived audio");
+
+            SessionSerializer::revertConsolidation (s, res);
+            CHECK_FALSE (dirB.exists());
+            CHECK (std::filesystem::exists (store / "Photos" / "holiday.jpg"));
+            CHECK (std::filesystem::exists (source / backups.back()));
+        }
+
+        SECTION ("to another session's gives it none of them")
+        {
+            REQUIRE (dusk::fs::writeStringToFile (elsewhere / "session.json", "{}"));
+            duskstudio::test::linkFolder (store, source / "backups");
+            const auto res = SessionSerializer::consolidateInto (s, dirB);
+            REQUIRE (res.ok);
+            CHECK_FALSE (std::filesystem::exists (destination / "backups"));
+            CHECK_FALSE (std::filesystem::exists (destination / "audio" / "take.wav"));
+        }
+
+        SECTION ("to a folder that is gone does not stop the copy")
+        {
+            duskstudio::test::linkFolder (store, source / "backups");
+            std::filesystem::rename (elsewhere, pathOf (parent) / "Unplugged");
+            const auto res = SessionSerializer::consolidateInto (s, dirB);
+            CHECK (res.ok);
+            CHECK_FALSE (std::filesystem::exists (destination / "backups"));
         }
     }
 

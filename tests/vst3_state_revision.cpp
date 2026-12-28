@@ -354,6 +354,31 @@ TEST_CASE ("Vst3Instance flushes queued parameter changes into the state Save ca
         CHECK_THAT (restoredGain (saved), WithinAbs (0.3, 1e-12));
     }
 
+    // The processor stops the gain at its highest and reports that, which is when the editor
+    // sends its own.
+    SECTION ("an edit the editor answers a flush with is in the save too")
+    {
+        probe.instance.setParamValue (Probe::kGain, 1.0);
+        static_cast<Steinberg::Vst::IEditController*> (probe.instance.editController())
+            ->setParamNormalized (Probe::kMeanwhile, 0.3);
+        REQUIRE (probe.instance.flushPendingWrites());
+        const auto flushed = probe.instance.stateRevision();
+        std::vector<std::uint8_t> saved;
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (0.3, 1e-12));
+        CHECK_THAT (probe.value (Probe::kGain), WithinAbs (0.3, 1e-12));
+        CHECK (probe.instance.stateRevision() == flushed);
+    }
+
+    SECTION ("an editor that answers every flush fails it, and does not hold it up")
+    {
+        probe.instance.setParamValue (Probe::kStubborn, 1.0);
+        probe.instance.setParamValue (Probe::kGain, 1.0);
+        CHECK_FALSE (probe.instance.flushPendingWrites());
+        probe.instance.setParamValue (Probe::kStubborn, 0.0);
+        CHECK (probe.instance.flushPendingWrites());
+    }
+
     SECTION ("an inactive instance is activated only for the flush")
     {
         const auto activations = probe.counter (Probe::kActivations);
@@ -693,6 +718,80 @@ TEST_CASE ("A VST3's edit controller gets what its processor reports",
         CHECK_THAT (restoredGain (saved), WithinAbs (0.3, 1e-12));
     }
 
+    SECTION ("but not over a preset picked since")
+    {
+        // Between the block and the timer, with and without an edit of the host's before it.
+        // Two of the presets have a gain the controller held already.
+        const bool edited = GENERATE (false, true);
+        const double preset = GENERATE (0.2, 0.3, Probe::kDefaultGain, 0.9);
+        CAPTURE (edited, preset);
+        if (edited) probe.instance.setParamValue (Probe::kGain, 0.3);
+        probe.process (Probe::kReportGain);
+        SECTION ("in the editor") { controller.setParamNormalized (Probe::kPreset, preset); }
+        SECTION ("on a thread of the plug-in's own")
+        {
+            std::thread ([&] { controller.setParamNormalized (Probe::kPreset, preset); }).join();
+        }
+        probe.instance.moveWaitingChanges();
+        CHECK_THAT (gain(), WithinAbs (preset, 1e-12));
+        std::vector<std::uint8_t> saved;
+        REQUIRE (probe.instance.flushPendingWrites());
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (preset, 1e-12));
+
+        // The next report is news again, to the editor and to the save.
+        const auto before = probe.instance.stateRevision();
+        blockAndTimer (Probe::kReportGain);
+        CHECK_THAT (gain(), WithinAbs (Probe::kReportedGain, 1e-12));
+        CHECK (probe.instance.stateRevision() > before);
+    }
+
+    SECTION ("nor over one picked after a program the processor changed")
+    {
+        double preset = 0.2;
+        SECTION ("with another gain") {}
+        SECTION ("with the gain it had, once the controller knows the program")
+        {
+            controller.setParamNormalized (Probe::kProgram, 1.0);
+            preset = Probe::kDefaultGain;
+        }
+        probe.process (Probe::kReportProgram);
+        controller.setParamNormalized (Probe::kPreset, preset);
+        probe.instance.moveWaitingChanges();
+        CHECK_THAT (gain(), WithinAbs (preset, 1e-12));
+    }
+
+    // A preset from a thread of the plug-in's own waits for the timer, and a block may
+    // come first. What the processor reports then is newer.
+    SECTION ("over a preset picked before it")
+    {
+        std::thread ([&] { controller.setParamNormalized (Probe::kPreset, 0.2); }).join();
+        blockAndTimer (Probe::kReportGain);
+        CHECK_THAT (gain(), WithinAbs (Probe::kReportedGain, 1e-12));
+        const auto before = probe.instance.stateRevision();
+        blockAndTimer (Probe::kReportGain);
+        CHECK (probe.instance.stateRevision() == before);
+    }
+
+    // As a synth built with JUCE does it when a program change comes in as MIDI.
+    SECTION ("a program the processor changed, announced only after it")
+    {
+        SECTION ("with no edit before it") {}
+        SECTION ("behind an edit") { probe.instance.setParamValue (Probe::kGain, 0.3); }
+        SECTION ("behind an edit in the editor") { controller.setParamNormalized (Probe::kKnob, 0.3); }
+        SECTION ("behind an edit that the controller rounds back to where it was")
+        {
+            probe.instance.setParamValue (Probe::kQuarters, 1.0);
+            probe.instance.setParamValue (Probe::kGain, 0.52);
+            REQUIRE_THAT (gain(), WithinAbs (Probe::kDefaultGain, 1e-12));
+        }
+        probe.process (Probe::kReportProgram);
+        probe.handler().restartComponent (Steinberg::Vst::kParamValuesChanged);
+        probe.instance.moveWaitingChanges();
+        CHECK_THAT (gain(), WithinAbs (Probe::kReportedGain, 1e-12));
+        CHECK_THAT (probe.value (Probe::kProgram), WithinAbs (1.0, 1e-12));
+    }
+
     // The controller has these. One that picks a preset by a parameter would pick it once
     // more, and undo the knob turned since.
     SECTION ("but nothing the host wrote itself")
@@ -799,8 +898,22 @@ TEST_CASE ("Vst3Instance tells a state it could not read from a plug-in that kee
         {
             CAPTURE (none);
             saved = { 1, 2, 3 };
-            answer (none);
-            CHECK (probe.instance.saveState (saved));
+            probe.instance.setParamValue (Probe::kNextAnswer, none);
+            ProbeInstance stateless;
+            probe.instance.setParamValue (Probe::kNextAnswer, 0.0);
+            CHECK (stateless.instance.saveState (saved));
+            CHECK (saved.empty());
+        }
+    }
+
+    SECTION ("one that gave a state as it was made does keep one")
+    {
+        for (const double refusal : { Probe::kAnswerNotImplemented, Probe::kAnswerFalse })
+        {
+            CAPTURE (refusal);
+            ProbeInstance fresh;
+            fresh.instance.setParamValue (Probe::kStateAnswer, refusal);
+            CHECK_FALSE (fresh.instance.saveState (saved));
             CHECK (saved.empty());
         }
     }

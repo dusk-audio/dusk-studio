@@ -6,6 +6,7 @@
 #include "../../../foundation/Json.h"
 #include "../../../session/AutomationRecorder.h"
 #include "../../../session/RegionEditActions.h"
+#include "../../../session/SavedLv2States.h"
 #include "../../../session/Session.h"
 #include "../../../session/SessionSerializer.h"
 
@@ -167,6 +168,190 @@ void runRefusedState (ScenarioContext& ctx, const std::filesystem::path& fixture
 }
 #endif
 
+// Carried state that does not decode stays with a plug-in that is offline, through
+// a clone over it, the Undo, the Redo, and a clone of it. Loaded, the plug-in would
+// play at its defaults, and the next save would write those over the text.
+template <typename WriteFn, typename ReadFn, typename OfflineFn>
+void runUnreadableState (ScenarioContext& ctx, const char* format, WriteFn&& write, ReadFn&& read, OfflineFn&& isOffline)
+{
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    const auto prefix = std::string (format) + " with state that cannot be read: ";
+    const std::string text = "not base64!";
+    write (session.track (kCloneTrack), text);
+    engine.consumePluginStateAfterLoad();
+    ctx.expect (isOffline (kCloneTrack), prefix + "the plug-in was loaded with the session");
+    const auto keeps = [&] (int track, const std::string& when)
+    {
+        ctx.expect (isOffline (track), prefix + "it is loaded after " + when);
+        ctx.expect (engine.publishPluginStateForSave (true), prefix + "a save failed after " + when);
+        const auto saved = read (session.track (track));
+        ctx.expect (saved.state == text && ! saved.path.empty(), prefix + "the state was lost after " + when);
+    };
+
+    auto& undo = engine.getUndoManager();
+    undo.clearUndoHistory();
+    undo.beginNewTransaction();
+    if (ctx.expect (undo.perform (new CloneTrackAction (session, engine, kSourceTrack, kCloneTrack)),
+                    prefix + "an empty track was not cloned over it"))
+    {
+        ctx.expect (read (session.track (kCloneTrack)).path.empty(), prefix + "the clone left it on the track");
+        ctx.expect (undo.undo(), prefix + "undo refused");
+        keeps (kCloneTrack, "the undo");
+        ctx.expect (undo.redo() && undo.undo(), prefix + "redo or the undo of it refused");
+        keeps (kCloneTrack, "a redo and its undo");
+    }
+
+    undo.clearUndoHistory();
+    undo.beginNewTransaction();
+    if (ctx.expect (undo.perform (new CloneTrackAction (session, engine, kCloneTrack, kSourceTrack)),
+                    prefix + "its track was not cloned"))
+        keeps (kSourceTrack, "a clone of it");
+    undo.clearUndoHistory();
+}
+
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+// The file-state fixture passes audio only once it has read its file back, and a restore
+// makes another file in the slot's folder.
+struct Lv2Files
+{
+    static constexpr const char* kPlugin = "urn:duskstudio:test:file-state";
+    ScenarioContext& ctx;
+    std::string prefix;
+    Session& session = ctx.session();
+    AudioEngine& engine = ctx.engine();
+    std::filesystem::path file = ctx.sessionDir() / "session.json";
+
+    bool load (int track, const std::filesystem::path& bundle)
+    {
+        std::string error;
+        return ctx.expect (engine.getChannelStrip (track).getNativeLv2Slot().load (
+                               bundle, ScenarioContext::kSampleRate, ScenarioContext::kBlockSize, error, kPlugin),
+                           prefix + "could not load the fixture: " + error);
+    }
+
+    void save (const std::string& when)
+    {
+        ctx.expect (engine.publishPluginStateForSave (true) && SessionSerializer::save (session, file),
+                    prefix + "the save " + when + " failed");
+        savedlv2states::dropUnnamed (ctx.sessionDir());
+    }
+
+    void reopen (const std::string& when, bool installed = true)
+    {
+        ctx.expect (SessionSerializer::load (session, file), prefix + "could not reopen " + when);
+        engine.consumePluginStateAfterLoad();
+        ctx.expect (engine.getLastPluginLoadFailures().empty() == installed,
+                    prefix + (installed ? "a plug-in reported a failure " : "no plug-in reported a failure ") + when);
+    }
+
+    void plays (int track, const std::string& when)
+    {
+        auto& strip = engine.getChannelStrip (track);
+        const auto label = prefix + "track " + std::to_string (track + 1);
+        if (! ctx.expect (strip.isNativeLv2Loaded(), label + " is offline " + when)) return;
+        std::array<float, ScenarioContext::kBlockSize> left {}, right {};
+        left.fill (0.25f);
+        right.fill (-0.5f);
+        strip.getNativeLv2Slot().processStereo (left.data(), right.data(), left.data(), right.data(),
+                                                ScenarioContext::kBlockSize);
+        ctx.expect (left.front() > 0.2f && right.front() < -0.4f, label + " did not find its file " + when);
+        ctx.expect (strip.getNativeLv2Slot().missingStateFiles().empty(), label + " misses a file " + when);
+    }
+};
+
+// The copy finds its file and makes the other, and an Undo gives a track back the plug-in
+// it had with its own file, also when a save came in between.
+void runLv2Files (ScenarioContext& ctx, const std::filesystem::path& fixture)
+{
+    Lv2Files files { ctx, "LV2 files: " };
+    if (! files.load (kSourceTrack, fixture) || ! files.load (kCloneTrack, fixture)) return;
+    files.save ("before the clone");
+    files.reopen ("before the clone");
+    files.plays (kSourceTrack, "before the clone");
+    files.plays (kCloneTrack, "before the clone");
+
+    auto& undo = files.engine.getUndoManager();
+    undo.clearUndoHistory();
+    undo.beginNewTransaction();
+    if (ctx.expect (undo.perform (new CloneTrackAction (files.session, files.engine, kSourceTrack, kCloneTrack)),
+                    "LV2 files: the clone action refused to run"))
+    {
+        files.plays (kCloneTrack, "in the clone");
+        files.plays (kSourceTrack, "after the clone");
+        // Two saves, so the generation the track had before is neither cur/ nor prev/.
+        files.save ("after the clone");
+        files.save ("again after the clone");
+        files.plays (kCloneTrack, "once the clone is saved");
+
+        ctx.expect (undo.undo(), "LV2 files: undo refused");
+        files.plays (kCloneTrack, "after the undo");
+        files.save ("after the undo");
+        ctx.expect (undo.redo(), "LV2 files: redo refused");
+        files.plays (kCloneTrack, "after the redo");
+        files.save ("after the redo");
+    }
+    undo.clearUndoHistory();
+    files.reopen ("after the redo");
+    files.plays (kSourceTrack, "reopened after the redo");
+    files.plays (kCloneTrack, "reopened after the redo");
+}
+
+// A copy made while the plug-in is not installed has its file in the session folder too,
+// for when the plug-in is back: the snapshot it was made from goes when the program ends.
+void runLv2FilesWhileOffline (ScenarioContext& ctx, const std::filesystem::path& fixture)
+{
+    Lv2Files files { ctx, "LV2 files, not installed: " };
+    const auto installed = ctx.tempDir() / "plugins" / "file_state.lv2";
+    const auto elsewhere = ctx.tempDir() / "uninstalled";
+    std::error_code ec;
+    std::filesystem::create_directories (installed.parent_path(), ec);
+    std::filesystem::copy (fixture, installed, std::filesystem::copy_options::recursive, ec);
+    if (! ctx.expect (! ec, files.prefix + "could not copy the fixture: " + ec.message())
+        || ! files.load (kSourceTrack, installed))
+        return;
+    files.save ("before the clone");
+
+    auto& undo = files.engine.getUndoManager();
+    const auto clone = [&]
+    {
+        undo.clearUndoHistory();
+        undo.beginNewTransaction();
+        ctx.expect (undo.perform (new CloneTrackAction (files.session, files.engine, kSourceTrack, kCloneTrack)),
+                    files.prefix + "the clone action refused to run");
+        ctx.expect (! files.engine.getChannelStrip (kCloneTrack).isNativeLv2Loaded(),
+                    files.prefix + "the clone loaded what is not there");
+    };
+    const auto putBack = [&] (const std::string& when)
+    {
+        undo.clearUndoHistory();
+        std::filesystem::rename (elsewhere, installed, ec);
+        ctx.expect (! ec, files.prefix + "could not put the plug-in back " + when);
+        files.reopen (when);
+        files.plays (kSourceTrack, when);
+        files.plays (kCloneTrack, when);
+    };
+
+    std::filesystem::rename (installed, elsewhere, ec);
+    files.reopen ("without the plug-in", false);
+    clone();
+    files.save ("after the clone");
+    ctx.expect (undo.undo(), files.prefix + "undo refused");
+    files.save ("after the undo");
+    ctx.expect (undo.redo(), files.prefix + "redo refused");
+    files.save ("after the redo");
+    files.save ("again after the redo");
+    putBack ("with the plug-in back");
+
+    // Removed while the session is open, it still runs on the first track.
+    std::filesystem::rename (installed, elsewhere, ec);
+    clone();
+    for (const char* when : { "after the clone of one that runs", "again after it", "once more after it" })
+        files.save (when);
+    putBack ("with the plug-in back once more");
+}
+#endif
+
 void clearTracks (ScenarioContext& ctx)
 {
     auto& session = ctx.session();
@@ -177,7 +362,10 @@ void clearTracks (ScenarioContext& ctx)
         strip.unloadNativeClap();
         strip.unloadNativeLv2();
         strip.unloadNativeVst3();
+        strip.unloadBuiltin();
         auto& track = session.track (t);
+        track.builtinUnitId.clear();
+        track.builtinStateBase64.clear();
         track.nativeClapPath.clear();
         track.nativeClapPluginId.clear();
         track.nativeClapStateBase64.clear();
@@ -228,6 +416,16 @@ ScenarioResult runClone (ScenarioContext& ctx)
         clearTracks (ctx);
         runRefusedState (ctx, *fixture);
         clearTracks (ctx);
+        runUnreadableState (ctx, "CLAP",
+                            [&] (Track& track, const std::string& state)
+                            {
+                                track.nativeClapPath = fixture->u8string();
+                                track.nativeClapPluginId = "studio.dusk.test.multi-bus";
+                                track.nativeClapStateBase64 = state;
+                            },
+                            savedClap,
+                            [&] (int track) { return ! engine.getChannelStrip (track).isNativeClapLoaded(); });
+        clearTracks (ctx);
     }
     if (const auto fixture = find ("param_touch.clap"))
     {
@@ -267,6 +465,20 @@ ScenarioResult runClone (ScenarioContext& ctx)
                        return true;
                    },
                    [&] (int track) { return engine.getChannelStrip (track).isNativeLv2Loaded(); });
+        clearTracks (ctx);
+        runLv2Files (ctx, *fixture);
+        clearTracks (ctx);
+        runLv2FilesWhileOffline (ctx, *fixture);
+        clearTracks (ctx);
+        runUnreadableState (ctx, "LV2",
+                            [&] (Track& track, const std::string& state)
+                            {
+                                track.nativeLv2Path = fixture->u8string();
+                                track.nativeLv2PluginId = "urn:duskstudio:test:control-state";
+                                track.nativeLv2StateBase64 = state;
+                            },
+                            savedLv2,
+                            [&] (int track) { return ! engine.getChannelStrip (track).isNativeLv2Loaded(); });
         clearTracks (ctx);
     }
     if (const auto fixture = find ("state_probe.lv2"))
@@ -315,6 +527,15 @@ ScenarioResult runClone (ScenarioContext& ctx)
                    },
                    [&] (int track) { return engine.getChannelStrip (track).isNativeVst3Loaded(); });
         clearTracks (ctx);
+        runUnreadableState (ctx, "VST3",
+                            [&] (Track& track, const std::string& state)
+                            {
+                                track.nativeVst3Path = fixture->u8string();
+                                track.nativeVst3StateBase64 = state;
+                            },
+                            savedVst3,
+                            [&] (int track) { return ! engine.getChannelStrip (track).isNativeVst3Loaded(); });
+        clearTracks (ctx);
     }
     // Its processor keeps its own copy of the gain, changed only by an edit handed to it.
     if (const auto fixture = find ("state_probe.vst3"))
@@ -336,6 +557,16 @@ ScenarioResult runClone (ScenarioContext& ctx)
         clearTracks (ctx);
     }
    #endif
+
+    runUnreadableState (ctx, "Built-in",
+                        [] (Track& track, const std::string& state)
+                        {
+                            track.builtinUnitId = "dusk.builtin.tape";
+                            track.builtinStateBase64 = state;
+                        },
+                        [] (const Track& track) { return SavedInsert { track.builtinUnitId, {}, track.builtinStateBase64 }; },
+                        [&] (int track) { return ! engine.getChannelStrip (track).isBuiltinLoaded(); });
+    clearTracks (ctx);
 
     const auto verdict = ctx.verdict();
     if (verdict.status != ScenarioStatus::Fail && ! missing.empty())

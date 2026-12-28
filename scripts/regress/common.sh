@@ -281,18 +281,30 @@ regress_host_unlock() {
     REGRESS_HOST_LOCK_FD=""
 }
 
-# regress_guest_off [seconds]: the win11 guest runs on this box, and only one
-# system is compiled or tested here at a time. Waits that long for it to go off.
-regress_guest_off() {
-    local wait="${1:-0}" vm="${DUSK_REGRESS_WIN_VM:-win11}" start=$SECONDS said=0 state
+# regress_guest_idle [seconds]: the win11 guest runs on this box, and only one
+# system is compiled or tested here at a time. A guest that is on with neither
+# a compile nor a test in it is no obstacle. Waits that long for one to end.
+# MSBuild is not on the list: its worker processes outlive a build.
+regress_guest_idle() {
+    local wait="${1:-0}" vm="${DUSK_REGRESS_WIN_VM:-win11}" start=$SECONDS said=0 state seen busy
     command -v virsh >/dev/null 2>&1 || return 0
     while state="$(virsh -c qemu:///system domstate "$vm" 2>/dev/null | head -1)"
         [[ -n "$state" && "$state" != "shut off" && "$state" != crashed ]]; do
-        if ((SECONDS - start >= wait)); then
-            echo "error: the ${vm} guest is ${state} on this computer; one system at a time. Shut it down first: virsh -c qemu:///system shutdown ${vm}" >&2
+        seen="$(ssh -i "${DUSK_REGRESS_WIN_KEY:-${HOME}/.ssh/dusk_winvm}" -o BatchMode=yes -o ConnectTimeout=15 \
+            -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "${DUSK_REGRESS_WIN_HOST:-marc@192.168.122.85}" \
+            "'runs: ' + ((Get-Process DuskStudio, dusk-studio-tests, ctest, cmake, cl, link -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name -Unique) -join ', ')" \
+            </dev/null 2>/dev/null | tr -d '\r')" || true
+        if [[ "$seen" != "runs: "* ]]; then
+            echo "error: the ${vm} guest is ${state} on this computer and cannot be asked whether a test runs in it; one system at a time" >&2
             return 1
         fi
-        ((said)) || echo "waiting for the ${vm} guest to be shut down: virsh -c qemu:///system shutdown ${vm}"
+        busy="${seen#runs: }"
+        [[ -n "$busy" ]] || return 0
+        if ((SECONDS - start >= wait)); then
+            echo "error: the ${vm} guest is running ${busy} on this computer; one system at a time" >&2
+            return 1
+        fi
+        ((said)) || echo "waiting for ${busy} in the ${vm} guest to end"
         said=1
         sleep 5
     done

@@ -68,8 +68,8 @@ ScenarioResult runRoundTrip (ScenarioContext& ctx)
     ctx.expect (trackId == kPluginId, "track plugin ID was not published");
     ctx.expect (auxId == kPluginId, "aux plugin ID was not published");
     ctx.expect (! trackState.empty(), "track state was empty");
-    ctx.expect (auxState.isNotEmpty(), "aux state was empty");
-    ctx.expect (auxState != trackState.c_str(), "track and aux state did not diverge");
+    ctx.expect (! auxState.empty(), "aux state was empty");
+    ctx.expect (auxState != trackState, "track and aux state did not diverge");
 
     const auto& sessionDir = ctx.tempDir();
     if (sessionDir.empty())
@@ -233,7 +233,7 @@ ScenarioResult runCheapNativeIdentity (ScenarioContext& ctx)
     ctx.expect (lane.nativeClapPath[kAuxSlotIndex].toStdString() == fixture.u8string()
                     && lane.nativeClapPluginId[kAuxSlotIndex] == kPluginId,
                 "capture-free publication missed the aux slot's native identity");
-    ctx.expect (track.nativeClapStateBase64.empty() && lane.nativeClapStateBase64[kAuxSlotIndex].isEmpty(),
+    ctx.expect (track.nativeClapStateBase64.empty() && lane.nativeClapStateBase64[kAuxSlotIndex].empty(),
                 "a replacement retained state owned by its predecessor");
     track.nativeClapStateBase64 = "cached-track-state";
     lane.nativeClapStateBase64[kAuxSlotIndex] = "cached-aux-state";
@@ -249,7 +249,7 @@ ScenarioResult runCheapNativeIdentity (ScenarioContext& ctx)
     ctx.expect (track.nativeClapPath.empty() && track.nativeClapPluginId.empty()
                     && track.nativeClapStateBase64.empty(), "capture-free publication missed track removal");
     ctx.expect (lane.nativeClapPath[kAuxSlotIndex].isEmpty() && lane.nativeClapPluginId[kAuxSlotIndex].isEmpty()
-                    && lane.nativeClapStateBase64[kAuxSlotIndex].isEmpty(),
+                    && lane.nativeClapStateBase64[kAuxSlotIndex].empty(),
                 "capture-free publication missed aux slot removal");
 
     const char* const legacyState = "RFNLQwEAAAAAAAAA";
@@ -277,7 +277,7 @@ ScenarioResult runCheapNativeIdentity (ScenarioContext& ctx)
                 "explicit unload left a queued restore behind");
     ctx.expect (engine.publishPluginStateForSave (false), "removed pending restore publication failed");
     ctx.expect (track.nativeClapPath.empty() && track.nativeClapStateBase64.empty()
-                    && lane.nativeClapPath[kAuxSlotIndex].isEmpty() && lane.nativeClapStateBase64[kAuxSlotIndex].isEmpty(),
+                    && lane.nativeClapPath[kAuxSlotIndex].isEmpty() && lane.nativeClapStateBase64[kAuxSlotIndex].empty(),
                 "a removed pending restore was retained as an offline plug-in");
 
     legacyReferences();

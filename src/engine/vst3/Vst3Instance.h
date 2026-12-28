@@ -36,6 +36,7 @@ public:
         int         stepCount    = 0;      // 0 = continuous
         bool        canAutomate  = true;
         bool        isReadOnly   = false;
+        bool        isProgram    = false;
     };
 
     Vst3Instance();

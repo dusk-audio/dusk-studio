@@ -1,6 +1,7 @@
 #include "BounceEngine.h"
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -9,11 +10,13 @@
 #include <memory>
 #include <optional>
 #include <system_error>
+#include <thread>
 #include <vector>
 #include "AudioEngine.h"
 #include "LameMp3Writer.h"
 #include "MasteringPlayer.h"
 #include "../foundation/AtomicFile.h"
+#include "../foundation/FolderRoute.h"
 #include "../foundation/MessageThread.h"
 #include "../session/Session.h"
 #include "../session/UnreferencedAudio.h"
@@ -262,8 +265,18 @@ struct BounceEngine::StagedRender
             const bool taken = std::filesystem::exists (dusk::fs::nativeIOPath (chosen), unknown)
                             || std::filesystem::exists (target(), targetUnknown);
             if (taken || unknown || targetUnknown) return std::make_error_code (std::errc::file_exists);
-            // Deleted while the render ran, so the name is free.
+            // Deleted while the render ran, so the name is free: its own again, for a
+            // link that went with the file. One that is a link now has to lead where
+            // the render was allowed to go.
+            const auto free = dusk::fs::routeOf (chosen).end;
+            std::error_code ignored;
+            if (std::filesystem::is_symlink (std::filesystem::symlink_status (dusk::fs::nativeIOPath (chosen), ignored))
+                && (free.filename() != destination.filename()
+                    || ! std::filesystem::equivalent (dusk::fs::nativeIOPath (free.parent_path()),
+                                                      target().parent_path(), ignored)))
+                return std::make_error_code (std::errc::file_exists);
             previous.reset();
+            destination = free;
             return {};
         }
         const auto error = replacementAccess (target());
@@ -298,8 +311,10 @@ struct BounceEngine::StagedRender
         else          std::filesystem::remove (target(), ignored);
     }
 
+    // An NFS server keeps a file someone has open, and with it the folder.
     void dropPrevious()
     {
+        previous.reset();
         std::error_code ignored;
         std::filesystem::remove (setAside(), ignored);
     }
@@ -594,8 +609,9 @@ std::string BounceEngine::publish (std::vector<StagedRender>& renders)
             for (auto published = i; published-- > 0;) renders[published].takeBack();
             return refuse (renders[i], error);
         }
-    if (inSet)
-        for (auto& render : renders) render.dropPrevious();
+    output.replaces.reset();
+    for (auto& stem : stemTargets) stem.replaces.reset();
+    for (auto& render : renders) render.dropPrevious();
     return {};
 }
 
@@ -1293,6 +1309,31 @@ bool BounceEngine::runStemsMode()
     return succeeded;
 }
 
+// Lets the mixer run that long without rolling. False when it does not, with the reason
+// set, or when the bounce was cancelled.
+bool BounceEngine::letMixerRest (double seconds)
+{
+    const auto enough = (std::int64_t) (seconds * renderSampleRate);
+    const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+    while (! cancelRequested.load (std::memory_order_relaxed))
+    {
+        if (engine.wasRealtimeBounceAborted())
+        {
+            setError (kDeviceChangedError);
+            return false;
+        }
+        // One that rolls by now is refused where the bounce would start it.
+        if (engine.realtimeBounceRestedSamples() >= enough || ! engine.getTransport().isStopped()) return true;
+        if (std::chrono::steady_clock::now() > giveUp)
+        {
+            setError ("Realtime bounce stalled (no audio callbacks)");
+            return false;
+        }
+        std::this_thread::sleep_for (std::chrono::milliseconds (2));
+    }
+    return false;
+}
+
 bool BounceEngine::runRealtimeMode()
 {
     // Realtime capture: the engine stays attached and the session PLAYS.
@@ -1307,10 +1348,17 @@ bool BounceEngine::runRealtimeMode()
         files.push_back ({ output, StemTarget::Kind::Mix, -1 });
     const int numFiles = (int) files.size();
 
+    const int liveBlock = engine.beginRealtimeBounce();
+    const struct MixerHold
+    {
+        AudioEngine& engine;
+        ~MixerHold() { engine.endRealtimeBounce(); }
+    } mixerHold { engine };
+
     // Capture scratches sized to the live block; the callback never hands the
     // strips more than the prepared block size (oversized host blocks are
     // guarded upstream).
-    const int scratchLen = std::max (engine.getCurrentBlockSize(), 4096);
+    const int scratchLen = std::max (liveBlock, 4096);
     std::vector<std::vector<float>> capL, capR;
     if (renderMode == Mode::Stems)
     {
@@ -1351,6 +1399,10 @@ bool BounceEngine::runRealtimeMode()
     const auto savedPlayhead = transport.getPlayhead();
     const bool savedLoop     = transport.isLoopEnabled();
 
+    // Longer than any fade of the mixer's compressor stages. The lead-ins below are
+    // the delays it has settled on.
+    if (succeeded) succeeded = letMixerRest (0.05);
+
     if (succeeded)
     {
         auto sinks = std::make_unique<AudioEngine::RtBounceSink[]> ((size_t) numFiles);
@@ -1368,25 +1420,36 @@ bool BounceEngine::runRealtimeMode()
                 sink.srcR = r;
                 sink.wipeL = l;
                 sink.wipeR = r;
-                armStemTap (files[(size_t) i], l, r);
             }
             // Mix sinks keep srcL null - the callback feeds them the mix bus.
         }
 
-        engine.armRealtimeBounce (sinks.get(), numFiles);
+        const bool armed = engine.armRealtimeBounce (sinks.get(), numFiles, [&]
+        {
+            for (int i = 0; i < numFiles; ++i)
+                armStemTap (files[(size_t) i], sinks[(size_t) i].wipeL, sinks[(size_t) i].wipeR);
+        });
 
         // Re-check the transport INSIDE the marshaled start: start()'s
         // stopped-gate ran when the dialog opened, but MCU / MIDI-binding
         // transport commands can start playback in the gap - yanking a live
         // take to sample 0 here would corrupt it.
         bool transportWasBusy = false;
-        if (! runOnMessageThread ([this, &transport, &transportWasBusy]
+        if (! armed)
+        {
+            setError (kDeviceChangedError);
+            succeeded = false;
+        }
+        else if (! runOnMessageThread ([this, &transport, &transportWasBusy]
             {
                 if (! transport.isStopped())
                 {
                     transportWasBusy = true;
                     return;
                 }
+                // The MASTERING stage does not run its player while the mixer prints, so
+                // it would play on from where it was once this is over.
+                engine.getMasteringPlayer().stop();
                 transport.setLoopEnabled (false);
                 transport.setPlayhead (0);
                 engine.play (PlaybackEngine::Audition::Ignore);
@@ -1439,8 +1502,7 @@ bool BounceEngine::runRealtimeMode()
                 {
                     // A re-prepare (device change, buffer renegotiation)
                     // invalidated the armed scratches; the engine disarmed.
-                    const std::lock_guard<std::mutex> lock (lastErrorLock);
-                    lastError = "Audio device changed during the realtime bounce";
+                    setError (kDeviceChangedError);
                     succeeded = false;
                     break;
                 }
@@ -1470,6 +1532,12 @@ bool BounceEngine::runRealtimeMode()
             }
 
             runOnMessageThread ([this] { engine.stop(); });
+            // The block behind a stop lets go of every note that still sounded, on gear
+            // outside too, and once this is over MASTERING runs the mixer no more.
+            const auto rested = engine.realtimeBounceRestedSamples();
+            for (int i = 0; i < 100 && engine.realtimeBounceRestedSamples() == rested
+                            && ! engine.wasRealtimeBounceAborted(); ++i)
+                std::this_thread::sleep_for (std::chrono::milliseconds (5));
         }
 
         engine.disarmRealtimeBounce();

@@ -813,7 +813,7 @@ static bool runHeadlessPipelineTest (const juce::String& pluginPath)
                           "After SessionSerializer::load: track[0] soundfont=\"%s\"  "
                           "state.len=%d\n",
                           soundfontPath.toRawUTF8(),
-                          session->track (0).nativeMultisampleStateBase64.length());
+                          (int) session->track (0).nativeMultisampleStateBase64.length());
         }
         else
         {

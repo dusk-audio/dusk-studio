@@ -250,7 +250,7 @@ TEST_CASE ("aux replacement fallback requires the exact native state owner",
             owner,
             { "VST3", "/plugins/Reverb.vst3", "com.dusk.delay" },
             lane.nativeVst3StateBase64[slot]));
-        REQUIRE (lane.nativeVst3StateBase64[slot].isEmpty());
+        REQUIRE (lane.nativeVst3StateBase64[slot].empty());
     }
 
     SECTION ("a different host format invalidates the fallback")
@@ -260,6 +260,6 @@ TEST_CASE ("aux replacement fallback requires the exact native state owner",
             owner,
             { "AU", "/plugins/Delay.vst3", "com.dusk.delay" },
             lane.nativeVst3StateBase64[slot]));
-        REQUIRE (lane.nativeVst3StateBase64[slot].isEmpty());
+        REQUIRE (lane.nativeVst3StateBase64[slot].empty());
     }
 }

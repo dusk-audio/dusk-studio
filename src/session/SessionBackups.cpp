@@ -414,6 +414,13 @@ std::vector<std::filesystem::path> all (const std::filesystem::path& sessionDir,
     return backups;
 }
 
+std::vector<std::filesystem::path> own (const std::filesystem::path& sessionDir, std::error_code& error)
+{
+    error.clear();
+    if (! otherSessionKeeping (sessionDir).empty()) return {};
+    return all (sessionDir, error);
+}
+
 std::vector<std::filesystem::path> savedCopies (const std::filesystem::path& sessionDir, std::error_code& error)
 {
     auto copies = all (sessionDir, error);

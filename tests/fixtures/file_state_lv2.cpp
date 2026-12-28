@@ -23,6 +23,12 @@ constexpr const char* kRefusalReportName = "probe/refusals.txt";
 constexpr const char* kPathKey = "urn:duskstudio:test:file-state#path";
 constexpr const char* kPayload = "dusk-lv2-file-state-v1";
 constexpr const char* kRestorePayload = "dusk-lv2-restore-make-path-v1";
+// With this payload the state has these two files as well, and each save names them in the
+// other order than the one before.
+constexpr const char* kTwoSamplesPayload = "dusk-lv2-two-samples";
+struct Sample { const char* key; const char* name; const char* contents; };
+constexpr Sample kSamples[] { { "urn:duskstudio:test:file-state#sampleA", "A/sample.wav", "bank A" },
+                              { "urn:duskstudio:test:file-state#sampleB", "B/sample.wav", "bank B" } };
 
 std::mutex lifetimeMutex;
 std::unordered_map<void*, std::uint64_t> liveInstances;
@@ -75,6 +81,8 @@ struct Instance
     LV2_URID atomSequence = 0;
     std::string restoredPath;
     bool restoredReadable = false;
+    std::string samplePaths[2];
+    bool secondSampleFirst = false;
 };
 
 LV2_Handle instantiate (const LV2_Descriptor*, double sampleRate, const char*,
@@ -175,16 +183,25 @@ LV2_State_Status save (LV2_Handle instance, LV2_State_Store_Function store,
         }
     }
 
-    char* abstract = mapPath->abstract_path (mapPath->handle, absolute.c_str());
-    if (made != nullptr) freePath->free_path (freePath->handle, made);
-    if (abstract == nullptr) return LV2_STATE_ERR_UNKNOWN;
-
-    const LV2_URID key = self.map->map (self.map->handle, kPathKey);
     const LV2_URID type = self.map->map (self.map->handle, LV2_ATOM__Path);
-    const auto status = store (handle, key, abstract,
-                               std::strlen (abstract) + 1, type,
-                               LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
-    freePath->free_path (freePath->handle, abstract);
+    const auto storePath = [&] (const char* key, const std::string& path)
+    {
+        char* abstract = mapPath->abstract_path (mapPath->handle, path.c_str());
+        if (abstract == nullptr) return LV2_STATE_ERR_UNKNOWN;
+        const auto status = store (handle, self.map->map (self.map->handle, key), abstract,
+                                   std::strlen (abstract) + 1, type,
+                                   LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
+        freePath->free_path (freePath->handle, abstract);
+        return status;
+    };
+    auto status = storePath (kPathKey, absolute);
+    if (made != nullptr) freePath->free_path (freePath->handle, made);
+    for (int turn = 0; turn < 2 && status == LV2_STATE_SUCCESS && ! self.samplePaths[0].empty(); ++turn)
+    {
+        const int sample = self.secondSampleFirst ? 1 - turn : turn;
+        status = storePath (kSamples[sample].key, self.samplePaths[sample]);
+    }
+    self.secondSampleFirst = ! self.secondSampleFirst;
     return status;
 }
 
@@ -227,6 +244,22 @@ LV2_State_Status restore (LV2_Handle instance, LV2_State_Retrieve_Function retri
             if (sample == nullptr) return LV2_STATE_ERR_UNKNOWN;
             if (std::ifstream (sample, std::ios::binary).is_open()) self.restoredReadable = true;
             freePath->free_path (freePath->handle, sample);
+        }
+    }
+    if (payload == kTwoSamplesPayload)
+    {
+        self.restoredReadable = true;
+        for (int i = 0; i < 2; ++i)
+        {
+            const void* saved = retrieve (handle, self.map->map (self.map->handle, kSamples[i].key), &size, &type, &flags);
+            char* sample = mapPath->absolute_path (
+                mapPath->handle, saved != nullptr ? static_cast<const char*> (saved) : kSamples[i].name);
+            if (sample == nullptr) return LV2_STATE_ERR_UNKNOWN;
+            self.samplePaths[i] = sample;
+            freePath->free_path (freePath->handle, sample);
+            std::ifstream file (self.samplePaths[i], std::ios::binary);
+            const std::string contents ((std::istreambuf_iterator<char> (file)), std::istreambuf_iterator<char>());
+            if (contents != kSamples[i].contents) self.restoredReadable = false;
         }
     }
     if (! self.restoredReadable) return LV2_STATE_ERR_UNKNOWN;
