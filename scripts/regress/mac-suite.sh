@@ -36,6 +36,16 @@ stop_child() {
 # socket path in it has to fit in a sockaddr_un, and /tmp itself is a link, which
 # the SFZ library refuses.
 app_run() {
+    # SSH can close both pipes before TERM reaches the group. Keep even the
+    # shell's own diagnostics off those pipes until both children are reaped.
+    local status=0
+    supervise_app "$@" >"$2.out" 2>"$2.err" || status=$?
+    cat "$2.out" || ((status)) || status=1
+    cat "$2.err" >&2 || ((status)) || status=1
+    return "$status"
+}
+
+supervise_app() {
     local spec="$1" log="$2" seconds="$3" run="${4:-}" d pid rc=0 config profile watcher="" marker
     local interrupted=0 unsafe=0 active=0 i
     d="$(mktemp -d /private/tmp/dusk-gui.XXXXXX)" || return 1
