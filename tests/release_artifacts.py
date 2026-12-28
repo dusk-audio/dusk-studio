@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 
@@ -74,7 +75,7 @@ if mode == 'multiple': (out / 'extra.dmg').write_text('ambiguous package\\n')
     assert len(calls) == 8 and all(call[-1] == str(app) for call in calls), calls
 
 
-def smoke_checksum(root):
+def smoke_fixture(root, prelude=""):
     scripts = root / "scripts"
     scripts.mkdir(parents=True)
     shutil.copyfile(repo / "scripts/release-smoke-test.sh", scripts / "release-smoke-test.sh")
@@ -84,15 +85,45 @@ def smoke_checksum(root):
     (packaging / "release-signing.pub").write_text("-----BEGIN PGP PUBLIC KEY BLOCK-----\nfixture\n")
     mocks = root / "bin"
     mocks.mkdir()
+    executable(mocks / "DuskStudio", "#!/bin/sh\n" + prelude + """
+if [ "$1" = --version ]; then
+    case "$SMOKE_TEST_MODE" in
+        hung-version) exec /bin/sleep 60 ;;
+        wrong-version) echo 'Dusk Studio 9.9.90' ;;
+        *) echo 'Dusk Studio 9.9.9' ;;
+    esac
+    echo 'Platform: TestOS 9.9.9'
+    exit 0
+fi
+[ "$DUSKSTUDIO_RUN_SELFTEST" = 1 ] || exit 2
+echo '[PASS] Pipeline'
+if [ "$SMOKE_TEST_MODE" = incomplete ]; then exit 0; fi
+echo '=== End of Self-Test ==='
+""")
+    executable(mocks / "dusk-studio-plugin-host", "#!/bin/sh\n" + prelude + """
+[ "$1" = --scan-native ] && [ "$2" = clap ] && [ -f "$3" ] && [ ! -s "$3" ] || exit 3
+echo '==DUSK_SCAN_BEGIN=='
+echo '{"version":1,"descriptors":[]}'
+if [ "$SMOKE_TEST_MODE" = truncated ]; then exit 0; fi
+echo '==DUSK_SCAN_END=='
+if [ "$SMOKE_TEST_MODE" = crashed ]; then exit 139; fi
+""")
+    return scripts, mocks
+
+
+def smoke_checksum(root):
+    scripts, mocks = smoke_fixture(root)
+    # Advance the watchdog quickly while the hung binary sleeps in real time.
+    executable(mocks / "sleep", "#!/bin/sh\nexec /bin/sleep 0.05\n")
     executable(mocks / "gpg", "#!/bin/sh\nexit \"${SMOKE_TEST_GPG_STATUS:-0}\"\n")
     executable(mocks / "hdiutil", f"#!{sys.executable}\n" + """
-import pathlib, sys
+import pathlib, shutil, sys
 if sys.argv[1] == 'attach':
     mount = pathlib.Path(sys.argv[sys.argv.index('-mountpoint') + 1])
     app = mount / 'DuskStudio.app/Contents/MacOS/DuskStudio'
     app.parent.mkdir(parents=True)
-    app.write_text('#!/bin/sh\\necho Dusk Studio 9.9.9\\n')
-    app.chmod(0o755)
+    for binary in (app, app.with_name('dusk-studio-plugin-host')):
+        shutil.copy(pathlib.Path(__file__).with_name(binary.name), binary)
 """)
     artifact_dir = root / "downloads with spaces"
     artifact_dir.mkdir()
@@ -119,16 +150,91 @@ if sys.argv[1] == 'attach':
         manifest.write_text(contents)
         result = subprocess.run(
             ["bash", str(scripts / "release-smoke-test.sh"), "macos", str(selected)],
-            env=dict(environment, SMOKE_TEST_GPG_STATUS=gpg_status),
+            env=dict(environment, SMOKE_TEST_GPG_STATUS=gpg_status, SMOKE_TEST_MODE="success"),
             capture_output=True, text=True, timeout=10,
         )
         assert (result.returncode == 0) == succeeds, (name, result.stdout, result.stderr)
         assert "SKIP  checksum signature" not in result.stdout, result.stdout
         if name in ("unlisted", "duplicate", "wrong-hash", "malformed"):
             assert "FAIL  " in result.stdout and "checksum" in result.stdout, result.stdout
+    manifest.write_text(selected_row)
+    for mode, check in (("crashed", "plugin scan"), ("truncated", "plugin scan"),
+                        ("incomplete", "self-test"), ("wrong-version", "--version"),
+                        ("hung-version", "--version")):
+        result = subprocess.run(
+            ["bash", str(scripts / "release-smoke-test.sh"), "macos", str(selected)],
+            env=dict(environment, SMOKE_TEST_GPG_STATUS="0", SMOKE_TEST_MODE=mode),
+            capture_output=True, text=True, timeout=10,
+        )
+        assert result.returncode == 1 and f"FAIL  {check}" in result.stdout, (
+            mode, result.stdout, result.stderr)
+        assert f"PASS  {check}" not in result.stdout, result.stdout
+        if mode == "hung-version":
+            assert "did not terminate" in result.stdout, result.stdout
+
+
+def smoke_powershell(root):
+    scripts, mocks = smoke_fixture(root)
+    smoke_script = scripts / "release-smoke-test.ps1"
+    shutil.copyfile(repo / "scripts" / smoke_script.name, smoke_script)
+    executable(mocks / "7z", """#!/bin/sh
+for arg in "$@"; do
+    case "$arg" in
+        -o*) exec cp "$(dirname "$0")/DuskStudio" "${arg#-o}/DuskStudio.exe" ;;
+    esac
+done
+exit 2
+""")
+    selected = root / "dusk-studio-9.9.9-Windows-x64.msi"
+    selected.write_bytes(b"fixture MSI")
+    for mode in ("success", "wrong-version"):
+        result = subprocess.run(
+            ["pwsh", "-NoProfile", "-File", str(smoke_script), str(selected)],
+            env=dict(os.environ, PATH=f"{mocks}:{os.environ['PATH']}", SMOKE_TEST_MODE=mode),
+            capture_output=True, text=True, timeout=20,
+        )
+        assert result.returncode == (0 if mode == "success" else 1), (result.stdout, result.stderr)
+        if mode == "wrong-version":
+            assert "FAIL  --version reported" in result.stdout, result.stdout
+
+
+def smoke_display(root):
+    scripts, mocks = smoke_fixture(root, """
+echo "$DISPLAY ${WAYLAND_DISPLAY-unset}" >>"$SMOKE_TEST_TRACE"
+""")
+    (scripts / "regress").mkdir()
+    shutil.copyfile(repo / "scripts/regress/xvfb.sh", scripts / "regress/xvfb.sh")
+    executable(mocks / "Xvfb", """#!/bin/sh
+[ "$SMOKE_TEST_MODE" = ready ] && [ "$1" = -displayfd ] && [ "$2" = 3 ] || exit 1
+echo 123 >&3
+exec sleep 30
+""")
+    selected = root / "dusk-studio-9.9.9-Linux-x86_64.tar.xz"
+    with tarfile.open(selected, "w:xz") as package:
+        for binary in ("DuskStudio", "dusk-studio-plugin-host"):
+            package.add(mocks / binary, arcname=f"package/DuskStudio/{binary}")
+    trace = root / "launches"
+    for mode in ("failed", "ready"):
+        result = subprocess.run(
+            ["bash", str(scripts / "release-smoke-test.sh"), "linux", str(selected)],
+            env=dict(os.environ, PATH=f"{mocks}:{os.environ['PATH']}", DISPLAY=":0",
+                     WAYLAND_DISPLAY="wayland-0", SMOKE_TEST_TRACE=str(trace), SMOKE_TEST_MODE=mode),
+            capture_output=True, text=True, timeout=15,
+        )
+        if mode == "failed":
+            assert result.returncode == 1 and "FAIL  Xvfb" in result.stdout, (
+                result.stdout, result.stderr)
+            assert not trace.exists(), "a packaged program ran after Xvfb failed"
+        else:
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            assert trace.read_text().splitlines() == [":123 unset"] * 3, trace.read_text()
 
 
 checks = {"package-macos": package_macos, "smoke-checksum": smoke_checksum}
+if sys.platform.startswith("linux"):
+    checks["smoke-display"] = smoke_display
+if os.name == "posix" and shutil.which("pwsh"):
+    checks["smoke-powershell"] = smoke_powershell
 for name in sys.argv[2:] or checks:
     with tempfile.TemporaryDirectory(prefix=f"dusk-{name}-") as scratch:
         checks[name](Path(scratch))

@@ -50,11 +50,14 @@ failures=0
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; failures=$((failures + 1)); }
 
-WORK="$(mktemp -d)"
+if [[ "$PLATFORM" == "linux" ]]; then
+    source "$REPO_ROOT/scripts/regress/xvfb.sh" || exit 1
+fi
+WORK="$(mktemp -d)" || exit 1
 MOUNT=""
 cleanup() {
     [[ -n "$MOUNT" ]] && hdiutil detach "$MOUNT" >/dev/null 2>&1
-    [[ -n "${XVFB_PID:-}" ]] && kill "$XVFB_PID" >/dev/null 2>&1
+    [[ "$PLATFORM" == "linux" ]] && xvfb_session_stop
     rm -rf "$WORK"
     return 0
 }
@@ -163,46 +166,23 @@ fi
 
 # --- Launch under a private display where one is needed ---------------------
 run_app() {
+    # Run in a subshell so the watchdog owns the executable's PID.
     if [[ "$PLATFORM" == "linux" ]]; then
-        env -u WAYLAND_DISPLAY DISPLAY="$DISPLAY_NUM" "$@"
+        kill -0 "$XVFB_PID" 2>/dev/null || return 1
+        exec env -u WAYLAND_DISPLAY DISPLAY="$XVFB_DISPLAY" "$@"
     else
-        "$@"
+        exec "$@"
     fi
 }
 
 if [[ "$PLATFORM" == "linux" && -n "$ROOT" ]]; then
-    if command -v Xvfb >/dev/null 2>&1; then
-        DISPLAY_NUM=":$(( 90 + RANDOM % 8 ))"
-        Xvfb "$DISPLAY_NUM" -screen 0 1280x800x24 -noreset >/dev/null 2>&1 &
-        XVFB_PID=$!
-        sleep 3
-    else
-        fail "Xvfb is required to launch the app headlessly"
+    if ! XVFB_SCREEN=1280x800x24 xvfb_session_start; then
+        fail "Xvfb did not start a private display"
         ROOT=""
     fi
 fi
 
-# --- Version ----------------------------------------------------------------
-if [[ -n "$ROOT" && -x "$APP" ]]; then
-    reported="$(run_app "$APP" --version 2>&1 | tr -d '\r')"
-    version_rc=$?
-    if [[ $version_rc -ne 0 ]]; then
-        fail "--version exited $version_rc"
-    elif [[ "$reported" == *"$EXPECTED_VERSION"* ]]; then
-        pass "--version reports $EXPECTED_VERSION"
-    else
-        fail "--version reported \"$reported\", expected $EXPECTED_VERSION"
-    fi
-elif [[ -n "$ROOT" ]]; then
-    fail "--version: no executable at $APP"
-fi
-
-# --- Headless self-test, bounded ---------------------------------------------
-# Drives the full AudioPipelineSelfTest against the PACKAGED binary, not the
-# build tree, which is the point of this script. The run also covers the plugin
-# scan: a scan that hangs is the failure worth catching, and this is the run it
-# would hang. One invocation, two verdicts.
-#
+# --- Bounded packaged probes ------------------------------------------------
 # Bounded with a wait loop rather than `timeout`: macOS has no GNU timeout, and
 # a check that cannot run on one of the two platforms is not much of a check.
 wait_bounded() {
@@ -220,6 +200,24 @@ wait_bounded() {
 }
 
 if [[ -n "$ROOT" && -x "$APP" ]]; then
+    version_log="$WORK/version.log"
+    run_app "$APP" --version >"$version_log" &
+    wait_bounded "$!" 30
+    version_rc=$?
+    if [[ $version_rc -eq 124 ]]; then
+        fail "--version did not terminate within 30s"
+    elif [[ $version_rc -ne 0 ]]; then
+        fail "--version exited $version_rc"
+    elif grep -Fxq "Dusk Studio $EXPECTED_VERSION" "$version_log"; then
+        pass "--version reports $EXPECTED_VERSION"
+    else
+        fail "--version reported \"$(head -n 1 "$version_log")\", expected $EXPECTED_VERSION"
+    fi
+elif [[ -n "$ROOT" ]]; then
+    fail "--version: no executable at $APP"
+fi
+
+if [[ -n "$ROOT" && -x "$APP" ]]; then
     selftest_log="$WORK/selftest.log"
     run_app env DUSKSTUDIO_RUN_SELFTEST=1 "$APP" >"$selftest_log" 2>&1 &
     app_pid=$!
@@ -227,16 +225,44 @@ if [[ -n "$ROOT" && -x "$APP" ]]; then
     selftest_rc=$?
 
     if [[ $selftest_rc -eq 124 ]]; then
-        fail "self-test did not terminate within 180s (a hung plugin scan looks like this)"
-        fail "plugin scan terminates"
+        fail "self-test did not terminate within 180s"
+    elif [[ $selftest_rc -ne 0 ]]; then
+        fail "self-test exited $selftest_rc"
+        tail -n 10 "$selftest_log" >&2
+    elif grep -q '^\[FAIL\]' "$selftest_log"; then
+        fail "self-test reported: $(grep -m3 '^\[FAIL\]' "$selftest_log" | tr '\n' ' ')"
+    elif ! grep -q '^\[PASS\]' "$selftest_log" || ! grep -Fxq '=== End of Self-Test ===' "$selftest_log"; then
+        fail "self-test report missing or incomplete"
     else
-        pass "plugin scan terminates"
-        if [[ $selftest_rc -ne 0 ]]; then
-            fail "self-test exited $selftest_rc (see the log above)"
-        elif grep -q '^\[FAIL\]' "$selftest_log"; then
-            fail "self-test reported: $(grep -m3 '^\[FAIL\]' "$selftest_log" | tr '\n' ' ')"
+        pass "headless self-test"
+    fi
+fi
+
+# An empty file exercises the helper's scan protocol without loading user plugins.
+if [[ -n "$ROOT" ]]; then
+    helper="$(dirname "$APP")/dusk-studio-plugin-host"
+    probe="$WORK/empty.clap"
+    scan_log="$WORK/scan.log"
+    expected_scan='==DUSK_SCAN_BEGIN==
+{"version":1,"descriptors":[]}
+==DUSK_SCAN_END=='
+    if [[ ! -x "$helper" ]]; then
+        fail "plugin scan: no executable at $helper"
+    elif ! : >"$probe"; then
+        fail "plugin scan: could not create the probe"
+    else
+        run_app "$helper" --scan-native clap "$probe" >"$scan_log" 2>"$WORK/scan.err" &
+        wait_bounded "$!" 30
+        scan_rc=$?
+        if [[ $scan_rc -eq 124 ]]; then
+            fail "plugin scan did not terminate within 30s"
+        elif [[ $scan_rc -ne 0 ]]; then
+            fail "plugin scan exited $scan_rc"
+            tail -n 10 "$WORK/scan.err" >&2
+        elif [[ "$(<"$scan_log")" != "$expected_scan" ]]; then
+            fail "plugin scan did not return the expected empty descriptor list"
         else
-            pass "headless self-test"
+            pass "plugin scan returned no descriptors for an empty file"
         fi
     fi
 fi
