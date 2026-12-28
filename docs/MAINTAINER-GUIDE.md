@@ -655,14 +655,32 @@ for three days, which is where `hands-on windows` gets it.
 | Job | What it proves |
 |---|---|
 | Window suite, part *n* of *m* | an even share of the `gui` cases, dealt by the times in `tools/gui-case-times.tsv`, on macOS first by those in `gui-case-times-mac.tsv`. A case that fails, or skips for a reason that is not on the list, runs once more alone; if it passes then, the summary lists it as unsteady, and if not, the check fails. An app that closes badly after its last case fails the part, whatever the second try says. |
-| Self-test + scenarios | the audio and the sandbox self-test and every headless scenario. On macOS these are steps of the window suite's part 1, because the account gets five Macs at once. |
+| Self-test + scenarios | the audio and the sandbox self-test and every headless scenario. On macOS these are steps of the app's job. |
 | Desktop legs (Linux only) | the native-\* legs, `a11y-probe`, the black-box and file-drop legs and `capture-screenshots` of the table under "Linux" below, each in its private session on Ubuntu 26.04. `scripts/regress/native-legs.sh` runs them there, and a leg that would skip fails. |
-| the last job | the name the branch rules ask for. It fails unless every job before it succeeded and `scripts/regress/gui_parts.py check` finds that each case the app lists ran exactly once, and that the skipped ones are those in `tools/gui-case-skips.tsv`, with the reasons given there. |
+| the last job | the name the branch rules ask for. It fails unless every job before it succeeded, on macOS without the window suite's helpers (see below), and `scripts/regress/gui_parts.py check` finds that each case the app lists ran exactly once, and that the skipped ones are those in `tools/gui-case-skips.tsv`, with the reasons given there. |
 
 GitHub cancels a job that no machine picks up within 15 minutes, which at busy
-hours happens to the macOS ones. `macos-retry.yml` then starts such a run again, up
-to three times, and leaves alone one that failed on a machine. GitHub takes that
-workflow from `main`, whatever branch the run is for.
+hours happens to the macOS ones. So the macOS window suite does not depend on how
+many machines come. It is a list of `WINDOW_PARTS` parts. The Mac that built the app
+goes on with them, four helper jobs ask for one Mac each, and every Mac takes the next
+open part until none is left. The last job counts the parts and does not ask how the
+helpers ended: one that got no machine stays cancelled in the list of checks, and
+`scripts/regress.sh release` passes over it. With all five Macs the suite keeps to the
+10 minutes; with one it takes about 45.
+
+| Artifact of the run | Meaning |
+|---|---|
+| `window-claim-mac-<attempt>-<part>` | a Mac has taken the part. GitHub refuses a second artifact of the same name, so no two Macs run the same one. |
+| `window-suite-mac-<part>` | the part passed; **Re-run failed jobs** does not repeat it |
+| `window-failed-mac-<part>` | the part failed; it counts as long as no later try has passed |
+
+A failed part fails the job it ran in, and that is the job to run again. When it was
+the app's, that builds the app once more.
+
+The app and the unit tests still need a machine each. When one of them got none,
+`macos-retry.yml` starts the run again, up to three times. It leaves alone a run that
+failed on a machine and one whose last job passed. GitHub takes that workflow from
+`main`, whatever branch the run is for.
 
 A case GitHub's machines cannot run is a row in `tools/gui-case-skips.tsv`: the
 system, the case and the reason the app prints. A new skip fails the check until
@@ -1589,7 +1607,7 @@ DUSKSTUDIO_RUN_SCENARIOS=gui \
 ```
 
 The IPC self-test needs no window. It is left out here because GitHub runs it with
-every push, in part 1 of the macOS window suite.
+every push, in the macOS app's job.
 
 #### Package mode
 

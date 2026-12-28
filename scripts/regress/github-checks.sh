@@ -24,7 +24,10 @@ leg_checks() {
         awk -F'\t' -v name="$name" '$1 == name && $3 == "success" { found = 1 } END { exit !found }' <<<"$rows" \
             || { echo "error: not green on GitHub: $name" >&2; missing=1; }
     done
-    awk -F'\t' '$2 != "completed" || $3 !~ /^(success|skipped|neutral)$/ { print "error: " $1 ": " $2 ", " $3; bad = 1 }
+    # A helper of the macOS window suite that got no machine left its parts to the
+    # others, and the required check counts the parts.
+    awk -F'\t' '$1 ~ /^Window suite \(macOS, helper / && $3 != "failure" { next }
+        $2 != "completed" || $3 !~ /^(success|skipped|neutral)$/ { print "error: " $1 ": " $2 ", " $3; bad = 1 }
         END { print NR " checks"; exit bad }' <<<"$rows" || missing=1
     return "$missing"
 }

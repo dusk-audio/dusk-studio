@@ -1078,7 +1078,10 @@ for workflow_name, system, check_name in (
         f"{workflow_name}: the job {check_name!r} must be the one that always runs"
     )
     needs = re.search(r"^    needs: \[([^\]]*)\]$", verdict, re.MULTILINE).group(1).split(", ")
-    assert sorted(needs) == sorted(set(jobs) - {"verdict", "juce-gate"}), (
+    # A Mac that never comes must not hold up the check, so it counts the parts of
+    # the window suite instead of the machines that were asked to help with them.
+    apart = {"verdict", "juce-gate"} | ({"window"} if system == "mac" else set())
+    assert sorted(needs) == sorted(set(jobs) - apart), (
         f"{workflow_name}: {check_name!r} must wait for every job, not {needs}"
     )
     assert "'all(.[]; .result == \"success\")'" in verdict, (
@@ -1087,8 +1090,25 @@ for workflow_name, system, check_name in (
     assert f"gui_parts.py check --system {system} window-suite" in verdict, (
         f"{workflow_name}: {check_name!r} must count the window suite's parts"
     )
-    assert "fail-fast: false" in workflow_text and "/${{ strategy.job-total }}" in workflow_text, (
-        f"{workflow_name}: every part of the window suite must run, out of as many as there are"
+    assert "fail-fast: false" in workflow_text, f"{workflow_name}: one part must not end the others"
+    if system != "mac":
+        assert "/${{ strategy.job-total }}" in workflow_text, (
+            f"{workflow_name}: every part of the window suite must run, out of as many as there are"
+        )
+        continue
+    # One Mac alone has to get through the whole list.
+    parts = int(re.search(r"^  WINDOW_PARTS: (\d+)$", workflow_text, re.MULTILINE).group(1))
+    for job in ("app", "window"):
+        body = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  [a-z#])", workflow_text).group(1)
+        turns = len(re.findall(r"^      - (?:&|\*)window-part$", body, re.MULTILINE))
+        assert turns == parts + 2, f"{workflow_name}: the {job} job has {turns} turns for {parts} parts"
+    assert "window-suite --failed window-failed" in verdict, (
+        f"{workflow_name}: {check_name!r} must name the cases of a part that failed"
+    )
+    claim = (source_root / ".github/actions/mac-window-part/action.yml").read_text(encoding="utf-8")
+    claim = claim.split("    - name: Take it\n", 1)[1].split("    - name: Run it\n", 1)[0]
+    assert "name: window-claim-mac-${{ github.run_attempt }}-" in claim and "overwrite" not in claim, (
+        "a second claim of a window part must fail"
     )
 
 assert re.search(

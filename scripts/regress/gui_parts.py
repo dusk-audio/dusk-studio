@@ -8,6 +8,9 @@ run     deals the suite out, runs one part of it on this machine and writes what
 check   reads the results of all parts and fails unless every case the build has
         ran exactly once and nothing skipped for a reason that is not on the
         list.
+next    names a part of the window suite that no machine has taken, for GitHub's
+        Macs, which share the parts between as many machines as there are.
+judge   does the part of check that one part's results allow.
 times   prints a case-times table made from results.
 
 The suite is dealt longest case first to the least loaded part, by recorded
@@ -100,13 +103,10 @@ def deal(cases, times, count, load=None):
     return [sorted(names, key=order.get) for names in lists]
 
 
-def deal_part(cases, timed, times, part, parts, instances, busy=(1, 0)):
+def deal_part(cases, timed, times, part, parts, instances):
     """The case lists of one part's instances, and the list that runs after
-    them on its own. busy names a part whose machine has other work, and the
-    seconds that takes."""
+    them on its own."""
     load = [0] * parts
-    if busy[0] <= parts:
-        load[busy[0] - 1] = busy[1] * 1000
     if instances == 1:
         return [deal(cases, times, parts, load)[part - 1]], []
     alone = deal([c for c in cases if c in timed], times, parts, load)[part - 1]
@@ -224,8 +224,7 @@ class Part:
         if not cases:
             raise SystemExit(f"gui_parts: the scenario list has no {args.suite} case")
         times = read_times(args.times)
-        groups, alone = deal_part(cases, timed, times, args.part[0], args.part[1],
-                                  args.instances, args.busy)
+        groups, alone = deal_part(cases, timed, times, args.part[0], args.part[1], args.instances)
         begun = time.monotonic()
         threads = [threading.Thread(target=self.run_group, args=(names,), daemon=True)
                    for names in groups if names]
@@ -373,6 +372,20 @@ def catalog_count():
     return int(re.search(r"function Get-RegressWindowsGuiCatalogCount \{ return (\d+) \}", text)[1])
 
 
+def row_fault(row, system, skips, absent):
+    """Why a case's result does not count as passed, or None."""
+    name = row["case"]
+    if row["verdict"] == "FAIL":
+        second = f"; on its own: {row['second']}" if row.get("second") else ""
+        return f"{name} failed: {row['detail']}{second}"
+    if row["verdict"] == "SKIP" and not may_skip(name, row["detail"], skips, absent):
+        return (f"{name} skipped for another reason than the listed one: {row['detail']}" if name in skips
+                else f"{name} skipped, which {system} must not: {row['detail']}")
+    if row["verdict"] == "PASS" and name in skips:
+        return f"{name} passed, so its skip has to leave the list for {system}"
+    return None
+
+
 def check(reports, system, skips, expected_count):
     """Every reason the parts together are not one whole, passing suite. Only the
     window suite has an expected_count."""
@@ -404,17 +417,9 @@ def check(reports, system, skips, expected_count):
                 faults.append(f"{row['case']} was reported twice")
             results[row["case"]] = row
     for name in catalog:
-        row = results.get(name)
-        if row is None:
-            faults.append(f"{name} has no result")
-        elif row["verdict"] == "FAIL":
-            second = f"; on its own: {row['second']}" if row.get("second") else ""
-            faults.append(f"{name} failed: {row['detail']}{second}")
-        elif row["verdict"] == "SKIP" and not may_skip(name, row["detail"], skips, absent):
-            faults.append(f"{name} skipped for another reason than the listed one: {row['detail']}" if name in skips
-                          else f"{name} skipped, which {system} must not: {row['detail']}")
-        elif row["verdict"] == "PASS" and name in skips:
-            faults.append(f"{name} passed, so its skip has to leave the list for {system}")
+        fault = row_fault(results[name], system, skips, absent) if name in results else f"{name} has no result"
+        if fault:
+            faults.append(fault)
     faults += [f"the skip list names {name}, which the build does not have"
                for name in skips if name not in catalog]
     return faults
@@ -447,6 +452,15 @@ def load_reports(paths):
     return [json.loads(file.read_text(encoding="utf-8")) for file in files]
 
 
+def next_part(names, system, parts, attempt):
+    """The first part that no machine took in this attempt of a GitHub run and that
+    has not passed in an earlier one, or None. names are the run's artifacts."""
+    for part in range(1, parts + 1):
+        if names.isdisjoint((f"window-suite-{system}-{part}", f"window-claim-{system}-{attempt}-{part}")):
+            return part
+    return None
+
+
 def run_command(args):
     part = Part(args)
 
@@ -461,6 +475,9 @@ def run_command(args):
 
 def check_command(args):
     reports = load_reports(args.results)
+    if args.failed:
+        passed = {report["part"] for report in reports}
+        reports += [report for report in load_reports([args.failed]) if report["part"] not in passed]
     window = args.suite == "window"
     skips = read_skips(args.system if window else f"{args.system}-engine")
     faults = check(reports, args.system, skips, catalog_count() if window else None)
@@ -477,6 +494,24 @@ def check_command(args):
         for fault in faults:
             print(f"::error::{fault}")
     return 1 if faults else 0
+
+
+def judge_command(args):
+    skips, absent = read_skips(args.system), absent_reason(args.system)
+    reports = load_reports(args.results)
+    faults = [] if reports else ["the part left no result"]
+    for report in reports:
+        faults += report["problems"]
+        faults += filter(None, (row_fault(row, args.system, skips, absent) for row in report["results"]))
+    print("\n".join(faults) or "every case of the part counts")
+    return 1 if faults else 0
+
+
+def next_command(args):
+    part = next_part(set(sys.stdin.read().split()), args.system, args.parts, args.attempt)
+    if part:
+        print(part)
+    return 0
 
 
 def times_command(args):
@@ -496,13 +531,6 @@ def part_number(text):
     return int(match[1]), int(match[2])
 
 
-def busy_part(text):
-    match = re.fullmatch(r"([1-9]\d*):(\d+)", text)
-    if not match:
-        raise argparse.ArgumentTypeError(f"'{text}' is not a part and its seconds such as 1:120")
-    return int(match[1]), int(match[2])
-
-
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -511,8 +539,6 @@ def main(argv):
     run.add_argument("--list", required=True, help="what the app prints for DUSKSTUDIO_RUN_SCENARIOS=list")
     run.add_argument("--times", action="append", default=[], help="case times; the first file that has a case counts")
     run.add_argument("--part", type=part_number, default=(1, 1))
-    run.add_argument("--busy", type=busy_part, default=(1, 0), metavar="PART:SECONDS",
-                     help="other work the machine of one part has; every part has to be told the same")
     run.add_argument("--instances", type=int, default=1, help="app instances at once on this machine")
     run.add_argument("--budget", type=int, required=True, help="seconds one instance may take")
     run.add_argument("--rerun-failed", action="store_true",
@@ -527,7 +553,18 @@ def main(argv):
     checker.add_argument("--system", required=True, choices=("linux", "mac", "windows"))
     checker.add_argument("--suite", choices=tuple(CASE_ROW), default="window")
     checker.add_argument("results", nargs="+", help="result.json files or folders that hold them")
+    checker.add_argument("--failed", metavar="FOLDER",
+                         help="results of tries that failed; one counts where no try of its part passed")
     checker.set_defaults(action=check_command)
+    following = commands.add_parser("next")
+    following.add_argument("--system", required=True, choices=("mac",))
+    following.add_argument("--parts", type=int, required=True)
+    following.add_argument("--attempt", type=int, required=True, help="the attempt of the run")
+    following.set_defaults(action=next_command)
+    judge = commands.add_parser("judge")
+    judge.add_argument("--system", required=True, choices=("linux", "mac", "windows"))
+    judge.add_argument("results", nargs="+", help="as for check")
+    judge.set_defaults(action=judge_command)
     timer = commands.add_parser("times")
     timer.add_argument("results", nargs="+")
     timer.set_defaults(action=times_command)

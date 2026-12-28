@@ -1,0 +1,51 @@
+name: Window suite, next open part (macOS)
+description: Takes a part of the window suite that no Mac has yet, runs it and keeps what it did. Does nothing when there is none.
+
+runs:
+  using: composite
+  steps:
+    - name: Find an open part
+      id: next
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        part="$(bash scripts/regress/mac-open-part.sh)"
+        echo "part=$part" >> "$GITHUB_OUTPUT"
+        echo "${part:-none} of $WINDOW_PARTS"
+        echo "$RUNNER_NAME" > "$RUNNER_TEMP/window-claim"
+
+    # GitHub refuses a second artifact of the same name, so of two Macs that found
+    # the same part only one goes on with it. After an upload that failed for another
+    # reason the part is still open for the next turn.
+    - name: Take it
+      id: claim
+      if: steps.next.outputs.part != ''
+      continue-on-error: true
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: window-claim-mac-${{ github.run_attempt }}-${{ steps.next.outputs.part }}
+        path: ${{ runner.temp }}/window-claim
+        retention-days: 1
+
+    - name: Run it
+      id: run
+      if: steps.claim.outcome == 'success'
+      shell: bash
+      env:
+        PART: ${{ steps.next.outputs.part }}
+      run: |
+        bash scripts/regress/mac-gui-part.sh \
+          "$PWD/build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio" \
+          "$PWD/build:$PWD/tests/fixtures" "$PART/$WINDOW_PARTS" "$RUNNER_TEMP/window-suite-$PART"
+        python3 scripts/regress/gui_parts.py judge --system mac "$RUNNER_TEMP/window-suite-$PART"
+
+    # A part that failed keeps its place open for "Re-run failed jobs".
+    - name: Keep its logs
+      if: ${{ !cancelled() && steps.claim.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: window-${{ steps.run.outcome == 'success' && 'suite' || 'failed' }}-mac-${{ steps.next.outputs.part }}
+        path: ${{ runner.temp }}/window-suite-${{ steps.next.outputs.part }}/
+        retention-days: 3
+        overwrite: true

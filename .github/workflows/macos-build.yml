@@ -28,10 +28,17 @@ permissions:
   contents: read
   actions: write
 
+# The window suite is a list of this many parts, and each Mac that has the program
+# takes the next open one until none is left. Each of the two jobs that run them
+# has a step for every part, because its Mac may be the only one that comes, and
+# two more for a part it could not take at once.
+env:
+  WINDOW_PARTS: 10
+
 jobs:
   # The app and the unit tests compile side by side, and the window suite starts
-  # as soon as the app is there. The program goes from job to job through the
-  # Actions cache, never as an artifact.
+  # as soon as the app is there, on this job's machine and on those of the helpers.
+  # The program goes from job to job through the Actions cache, never as an artifact.
   # On macOS 26, because GitHub drops a job no machine picked up in 15 minutes, and
   # its macOS 15 machines are often all taken that long.
   app:
@@ -276,6 +283,7 @@ jobs:
           key: window-program-mac-${{ github.run_id }}
 
       - name: The suites can find the program
+        id: program
         # A failed save is only a warning. "Re-run failed jobs" would then repeat
         # the suites without a program, as this job had passed.
         uses: actions/cache/restore@v6
@@ -328,6 +336,73 @@ jobs:
                 gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
               done
 
+      # A failed step does not hold up the ones after it: they say nothing about
+      # each other, and a Mac can take long to come by.
+      - name: Headless self-test (DUSKSTUDIO_RUN_SELFTEST=1)
+        if: ${{ !cancelled() && steps.program.outcome == 'success' }}
+        # Same coverage as the Linux job: full AudioEngine construction, plugin
+        # scan attempt, synthetic DSP. The runner has no GNU timeout, so the
+        # bound is perl's alarm, which survives the exec. 90 s because there is
+        # no audio device and the readiness wait burns its budget first.
+        run: |
+          perl -e 'alarm shift @ARGV; exec @ARGV' 90 \
+            env DUSKSTUDIO_RUN_SELFTEST=1 \
+            build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio
+          perl -e 'alarm shift @ARGV; exec @ARGV' 90 \
+            env DUSKSTUDIO_RUN_IPC_SELFTEST=1 \
+            build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio
+
+      - name: Scenario suite
+        if: ${{ !cancelled() && steps.program.outcome == 'success' }}
+        run: |
+          bash scripts/regress/mac-gui-part.sh \
+            "$PWD/build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio" \
+            "$PWD/build:$PWD/tests/fixtures" engine "$PWD/engine-suite" || true
+          # Fails for whatever failed above, and names it in the summary.
+          python3 scripts/regress/gui_parts.py check --suite engine --system mac engine-suite
+
+      - name: Keep the scenario suite's logs
+        if: ${{ !cancelled() && steps.program.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: engine-suite-mac
+          path: engine-suite/
+          retention-days: 3
+          overwrite: true
+
+      # It starts at 1024x768, too small for the main window.
+      - &desktop
+        name: Make the desktop larger
+        if: ${{ !cancelled() && steps.program.outcome == 'success' }}
+        run: |
+          clang -framework ApplicationServices scripts/regress/mac/display.c -o "$RUNNER_TEMP/display"
+          "$RUNNER_TEMP/display" 1920 1080
+
+      - &window-part
+        name: Window suite, next open part
+        if: ${{ !cancelled() && steps.program.outcome == 'success' }}
+        uses: ./.github/actions/mac-window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+
+      - name: Every part has a Mac
+        # Or this job fails, so that "Re-run failed jobs" has one to run the rest.
+        if: ${{ !cancelled() && steps.program.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          part="$(bash scripts/regress/mac-open-part.sh)"
+          [[ -z "$part" ]] || { echo "::error::no Mac took part $part of the window suite"; exit 1; }
+
   tests:
     name: Unit tests (macOS)
     runs-on: macos-26
@@ -360,24 +435,56 @@ jobs:
       - *save-ccache
       - *prune-ccache
 
-  # Five, because the account runs at most five macOS jobs at once. The last one
-  # waits for the unit tests' machine when those are still going.
+  # The helpers cannot wait for the app's job, which goes on with the window suite.
+  ready:
+    name: Program ready (macOS)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Wait for the program
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while sleep 20; do
+            state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "App (macOS)")
+                | "\([.steps[]? | select(.name == "The suites can find the program") | .conclusion][0]) \(.conclusion)"')" || continue
+            case "$state" in
+              "success "*) exit 0 ;;
+              *" null" | "") ;;
+              *) echo "::error::the app's job left no program: ${state#* }"; exit 1 ;;
+            esac
+          done
+
+  # As many as come. One that gets no machine leaves its parts to the others, and
+  # one that comes late finds nothing to do. Four, because the account runs at most
+  # five macOS jobs at once and the app's machine goes on.
   window:
-    name: Window suite (macOS, part ${{ matrix.part }})
-    needs: app
+    name: Window suite (macOS, helper ${{ matrix.helper }})
+    needs: ready
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
+        helper: [1, 2, 3, 4]
     steps:
       - name: Checkout Dusk Studio
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
+      - name: See whether a part is still open
+        id: open
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          part="$(bash scripts/regress/mac-open-part.sh)"
+          echo "part=$part" >> "$GITHUB_OUTPUT"
+
       - name: Fetch the built program
+        id: program
+        if: steps.open.outputs.part != ''
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -389,89 +496,72 @@ jobs:
           key: window-program-mac-${{ github.run_id }}
           fail-on-cache-miss: true
 
-      - name: Headless self-test (DUSKSTUDIO_RUN_SELFTEST=1)
-        if: matrix.part == 1
-        # Same coverage as the Linux job: full AudioEngine construction, plugin
-        # scan attempt, synthetic DSP. The runner has no GNU timeout, so the
-        # bound is perl's alarm, which survives the exec. 90 s because there is
-        # no audio device and the readiness wait burns its budget first.
-        run: |
-          perl -e 'alarm shift @ARGV; exec @ARGV' 90 \
-            env DUSKSTUDIO_RUN_SELFTEST=1 \
-            build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio
-          perl -e 'alarm shift @ARGV; exec @ARGV' 90 \
-            env DUSKSTUDIO_RUN_IPC_SELFTEST=1 \
-            build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio
-
-      # Here rather than in a job of its own, which would be the sixth at once.
-      # A failed step does not hold up the ones after it: they say nothing about
-      # each other, and a Mac can take long to come by.
-      - name: Scenario suite
-        if: ${{ !cancelled() && matrix.part == 1 }}
-        run: |
-          bash scripts/regress/mac-gui-part.sh \
-            "$PWD/build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio" \
-            "$PWD/build:$PWD/tests/fixtures" engine "$PWD/engine-suite" || true
-          # Fails for whatever failed above, and names it in the summary.
-          python3 scripts/regress/gui_parts.py check --suite engine --system mac engine-suite
-
-      - name: Keep the scenario suite's logs
-        if: ${{ !cancelled() && matrix.part == 1 }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: engine-suite-mac
-          path: engine-suite/
-          retention-days: 3
-          overwrite: true
-
-      # It starts at 1024x768, too small for the main window.
-      - name: Make the desktop larger
-        if: ${{ !cancelled() }}
-        run: |
-          clang -framework ApplicationServices scripts/regress/mac/display.c -o "$RUNNER_TEMP/display"
-          "$RUNNER_TEMP/display" 1920 1080
-
-      - name: Window suite
-        if: ${{ !cancelled() }}
-        run: |
-          bash scripts/regress/mac-gui-part.sh \
-            "$PWD/build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio" \
-            "$PWD/build:$PWD/tests/fixtures" \
-            "${{ matrix.part }}/${{ strategy.job-total }}" "$PWD/window-suite"
-
-      - name: Keep the part's logs
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: window-suite-mac-${{ matrix.part }}
-          path: window-suite/
-          retention-days: 3
-          overwrite: true
+      - *desktop
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
+      - *window-part
 
   # The branch rules ask for this name. It stands for every job above it: a job
   # that is skipped counts as passed there, so this one always runs, and fails
-  # unless each of them succeeded.
+  # unless each of them succeeded and every part of the window suite passed. It does
+  # not ask how the helpers ended: one may have had no machine or nothing to do.
   verdict:
     name: Build + tests (clang Release, macOS arm64)
-    needs: [app, tests, window]
+    needs: [app, tests, ready]
     if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - name: Checkout Dusk Studio
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Fetch the parts' results
-        if: ${{ needs.window.result != 'skipped' }}
+      - name: Wait for the parts the helpers still run
+        # A helper that waits for a machine holds this up only while a part is open.
+        if: ${{ !cancelled() && needs.ready.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          while :; do
+            left="$(gh api "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[]
+              | select((.name | startswith("Window suite (macOS")) and .status != "completed") | .name')" || left=unknown
+            passed="$(gh api --paginate "$run/artifacts?per_page=100" --jq '.artifacts[].name
+              | select(test("^window-suite-mac-[0-9]+$"))' | wc -l)"
+            echo "$passed of $WINDOW_PARTS parts passed; still there: ${left//$'\n'/, }"
+            if [[ -z "$left" ]] || ((passed >= WINDOW_PARTS)); then break; fi
+            sleep 20
+          done
+
+      - name: Fetch the results of the parts that passed
+        if: ${{ !cancelled() && needs.ready.result == 'success' }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: window-suite-mac-*
           path: window-suite
 
+      - name: Fetch the results of the parts that failed
+        if: ${{ !cancelled() && needs.ready.result == 'success' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: window-failed-mac-*
+          path: window-failed
+
       - name: Every window case ran exactly once
-        if: ${{ !cancelled() && needs.window.result != 'skipped' }}
-        run: python3 scripts/regress/gui_parts.py check --system mac window-suite
+        if: ${{ !cancelled() && needs.ready.result == 'success' }}
+        run: |
+          mkdir -p window-suite window-failed
+          python3 scripts/regress/gui_parts.py check --system mac window-suite --failed window-failed
 
       - name: Every job passed
         if: always()

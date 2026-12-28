@@ -132,12 +132,20 @@ def main():
             assert sorted(seen) == sorted(cases), (parts, instances, seen)
     assert gui_parts.deal(["gui.first", "gui.second", "gui.long"], times, 2) \
         == [["gui.long"], ["gui.first", "gui.second"]]
-    for instances in (1, 2):
-        busy = [gui_parts.deal_part(cases, timed, times, part, 2, instances, (1, 900)) for part in (1, 2)]
-        assert not any(sum(busy[0][0], [])) and not busy[0][1], busy
-        assert sorted(sum(busy[1][0], []) + busy[1][1]) == sorted(cases), busy
-        assert gui_parts.deal_part(cases, timed, times, 1, 1, instances, (2, 900)) \
-            == gui_parts.deal_part(cases, timed, times, 1, 1, instances)
+
+    # A Mac takes the first part that is neither taken in this attempt nor passed
+    # in any. A claim or a failure of an earlier attempt leaves its part open.
+    def following(*names, parts=3, attempt=1):
+        return gui_parts.next_part(set(names), "mac", parts, attempt)
+    assert following() == 1
+    assert following("window-claim-mac-1-1") == 2
+    assert following("window-claim-mac-1-1", "window-suite-mac-1", "window-claim-mac-1-3", parts=12) == 2
+    assert following("window-claim-mac-1-10", "window-suite-mac-11", "window-suite-linux-1") == 1
+    assert following(*(f"window-claim-mac-1-{n}" for n in (1, 2, 3))) is None
+    again = ["window-claim-mac-1-1", "window-suite-mac-1", "window-claim-mac-1-2", "window-failed-mac-2",
+             "window-claim-mac-1-3", "window-suite-mac-3"]
+    assert following(*again, attempt=2) == 2
+    assert following(*again, "window-claim-mac-2-2", attempt=2) is None
 
     with tempfile.TemporaryDirectory() as root:
         code, whole, log, runs, state = run(root)
@@ -159,6 +167,30 @@ def main():
         lost["results"].pop()
         assert any("has no result" in f for f in faults(lost, halves[1]))
         assert any("lib.ps1 counts 8" in f for f in faults(*halves, count=8))
+
+        for names, expected in (("window-claim-mac-1-1\nwindow-suite-mac-2\n", "3\n"),
+                                ("window-suite-mac-1\nwindow-suite-mac-2\nwindow-claim-mac-1-3\n", "")):
+            command = [sys.executable, str(SCRIPT), "next", "--system", "mac", "--parts", "3", "--attempt", "1"]
+            assert subprocess.run(command, input=names, text=True, check=True, stdout=subprocess.PIPE,
+                                  timeout=60).stdout == expected
+
+        # A failed try counts only while no try of its part has passed.
+        code, failed, _, _, _ = run(root, part="2/2", **{halves[1]["dealt"][0].replace(".", "_"): "fail"})
+        assert code != 0
+        folder = pathlib.Path(tempfile.mkdtemp(dir=root))
+        for place, report in (("passed/a", halves[0]), ("passed/b", halves[1]), ("failed", failed)):
+            (folder / place).mkdir(parents=True)
+            (folder / place / "result.json").write_text(json.dumps(report))
+        seen = []
+        real, gui_parts.check = gui_parts.check, lambda reports, *_: seen.append(reports) or []
+        environment = {name: os.environ.pop(name) for name in ("GITHUB_STEP_SUMMARY",) if name in os.environ}
+        for passed in ("passed", "passed/a"):
+            assert gui_parts.main(["check", "--system", "mac", "--failed", str(folder / "failed"),
+                                   str(folder / passed)]) == 0
+        gui_parts.check = real
+        os.environ.update(environment)
+        assert sorted(r["part"] for r in seen[0]) == [1, 2] and failed not in seen[0], seen[0]
+        assert seen[1] == [halves[0], failed], seen[1]
 
         # A failure stays one, on its own too; one that then passes is named.
         code, broken, log, runs, _ = run(root, gui_long="fail")
@@ -228,6 +260,13 @@ def main():
         code, skipped, _, _, _ = run(root, gui_third="skip")
         assert code == 0 and faults(skipped) == ["gui.third skipped, which linux must not: not here"]
         assert not faults(skipped, skips={"gui.third": "not here"})
+
+        # One part alone fails for what the check would refuse in it, a skip included.
+        (pathlib.Path(root) / "alone").mkdir()
+        assert gui_parts.main(["judge", "--system", "linux", str(pathlib.Path(root) / "alone")]) == 1
+        for report, expected in ((halves[0], 0), (broken, 1), (skipped, 1), (dead, 1)):
+            (pathlib.Path(root) / "alone/result.json").write_text(json.dumps(report))
+            assert gui_parts.main(["judge", "--system", "linux", str(pathlib.Path(root) / "alone")]) == expected, report
         assert any("another reason" in f for f in faults(skipped, skips={"gui.third": "other"}))
         assert any("has to leave the list" in f for f in faults(whole, skips={"gui.third": "not here"}))
         assert any("does not have" in f for f in faults(whole, skips={"gui.gone": "x"}))
@@ -256,7 +295,8 @@ def main():
     known = gui_parts.read_times([REPO / "tools/gui-case-times.tsv"])
     assert len(known) > 400, "tools/gui-case-times.tsv lost its times"
     if os.name == "posix":
-        for script in ("scripts/regress/gui_parts.py", "scripts/regress/mac-gui-part.sh"):
+        for script in ("scripts/regress/gui_parts.py", "scripts/regress/mac-gui-part.sh",
+                       "scripts/regress/mac-open-part.sh"):
             assert (REPO / script).stat().st_mode & stat.S_IXUSR, f"{script} is not executable"
     print("gui parts: ok")
 

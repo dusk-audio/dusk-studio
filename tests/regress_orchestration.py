@@ -1294,6 +1294,35 @@ claim_unlock() {
     assert "STOP: local Patreon" in result.stdout and "[FAIL] patreon-freshness" in result.stdout, result.stdout
     assert not (linux_root / "dry-run-started").exists()
 
+    # A helper of the macOS window suite without a machine does not hold up a release;
+    # one that failed does, and so does every other check that is not green.
+    shutil.copyfile(repo / "scripts/regress/github-checks.sh", linux_runners / "github-checks.sh")
+    rows = linux_root / "check-runs"
+    (required_tools / "gh").write_text(
+        f"#!/bin/sh\ncase \"$*\" in *annotations*) ;; *) cat '{rows}' ;; esac\n")
+    common = (repo / "scripts/regress/common.sh").read_text(encoding="utf-8")
+    required = re.findall(r'^    "(.*)"$', common.split("REGRESS_REQUIRED_CHECKS=(\n", 1)[1].split("\n)", 1)[0], re.MULTILINE)
+    assert len(required) == 7, required
+    green = [f"{name}\tcompleted\tsuccess" for name in required]
+    helper = "Window suite (macOS, helper 2)"
+    for extra, passes in (([f"{helper}\tcompleted\tcancelled", "CodeRabbit\tcompleted\tneutral"], True),
+                          ([f"{helper}\tqueued\tnone"], True),
+                          ([f"{helper}\tcompleted\tfailure"], False),
+                          (["Window suite (Linux, part 2)\tcompleted\tcancelled"], False),
+                          (["App (macOS)\tqueued\tnone"], False)):
+        rows.write_text("\n".join(green + extra) + "\n")
+        result = subprocess.run(["bash", str(linux_runners / "github-checks.sh")],
+                                env=dict(child_environment, HOME=str(linux_root),
+                                         PATH=f"{required_tools}:{os.environ['PATH']}"),
+                                capture_output=True, text=True, timeout=5)
+        assert (result.returncode == 0) == passes, (extra, result.stdout, result.stderr)
+    rows.write_text("\n".join(green[1:]) + "\n")
+    result = subprocess.run(["bash", str(linux_runners / "github-checks.sh")],
+                            env=dict(child_environment, HOME=str(linux_root),
+                                     PATH=f"{required_tools}:{os.environ['PATH']}"),
+                            capture_output=True, text=True, timeout=5)
+    assert result.returncode != 0 and f"not green on GitHub: {required[0]}" in result.stdout + result.stderr, result
+
     win_root = root / "windows-source"
     win_runners = win_root / "scripts/regress"
     (win_runners / "windows").mkdir(parents=True)
