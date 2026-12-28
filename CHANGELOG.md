@@ -5,7 +5,7 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.18.0] - 2026-12-27
+## [0.18.0] - 2026-12-28
 
 ### Added
 
@@ -458,6 +458,14 @@ canonical source.
 - **Changing sessions could leave an export open on a hidden page.** A
   finished export now closes when another session opens. A browser left
   open in the previous session can no longer load or render the new mix.
+- **Clone Track could bring back a previous insert.** Cloning before the
+  next save now keeps the plug-in you picked. If a new plug-in failed to
+  load and left the slot empty, the copy also leaves it empty.
+- **Clone Track could lose an insert when a session changed computers.** A
+  plug-in format unavailable on the second computer could leave the old insert
+  on the destination track. It could then play instead of the copy on the
+  first computer. A build without LV2 support now stops the clone if either
+  track has an LV2 insert, so it can keep the files needed for Undo.
 - **An LV2 plug-in could come back with another file.** Two files of one name
   from different folders could change places in it at the second save, and a
   duplicated track could take the wrong one of them. Cloning an offline
