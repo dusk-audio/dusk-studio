@@ -51,6 +51,8 @@ constexpr float kReportEmptyQueue = 0.125f;
 constexpr float kReportLatency = 0.03125f;
 constexpr std::uint32_t kNewLatency = 64;
 constexpr float kReportProgram = 0.015625f;   // the gain and the program
+constexpr float kReportThenPreset = 0.0078125f;   // the gain, and before the processor announces it another thread picks a preset
+constexpr double kPresetMeanwhile = 0.2;
 // Or has it reject the block.
 constexpr float kRefuseBlock = 0.0625f;
 

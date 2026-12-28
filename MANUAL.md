@@ -772,7 +772,7 @@ The copy carries everything the session saves for the track, so it sounds and be
 - The regions, the track's takes (with new ids of their own), and the MIDI regions with their take history.
 - The automation mode and every automation lane. The copy's lanes are its own, so editing them leaves the source's alone.
 
-A clone waits for the transport to stop, and a frozen track cannot be cloned or cloned onto. An undo also brings back an insert that was offline, with the settings the session holds for it. If a plug-in on either track cannot provide its current settings, the clone stops before changing the destination. This protects both the copy and the settings Undo needs. **Can't clone track** says what to do (see *Messages*). Undo and redo of a clone still work during playback.
+A clone waits for the transport to stop, and a frozen track cannot be cloned or cloned onto. An undo also brings back an insert that was offline, with the settings the session holds for it. If a plug-in on either track cannot provide its current settings, or the session cannot keep the LV2 files needed for the copy or for Undo, the clone stops before changing the destination. See **Can't clone track** in *Messages*. Undo and redo of a clone still work during playback. One that cannot put those LV2 files back does nothing, and you can try it again once the session's folder can be written to.
 
 ## Input block (RECORDING stage)
 
@@ -3341,10 +3341,10 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 
 ### Can't clone track
 
-- **When**: You choose **Clone to track...** while the transport is playing or recording, a track is frozen, or a plug-in cannot supply its settings.
+- **When**: You choose **Clone to track...** while the transport is playing or recording, a track is frozen, a plug-in cannot supply its settings or the session cannot keep the LV2 files needed for the copy or for Undo.
 - **Text**: "Stop playback, then clone the track again.", "Unfreeze the track, then clone it again. A frozen track can't be cloned or cloned onto." or "A plug-in on one of these tracks could not provide its current settings. Check both inserts and try again."
 - **Buttons**: OK.
-- **Action**: Stop the transport, unfreeze the track or check the plug-ins on both tracks, then clone again. Nothing was copied.
+- **Action**: Stop the transport, unfreeze the track or check the plug-ins on both tracks, then clone again. If the session's `state/` folder is read-only or links to another session, use **Save As…** to make a writable copy first. The destination track has not changed.
 
 ### Transport is rolling
 

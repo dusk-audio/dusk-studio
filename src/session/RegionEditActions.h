@@ -434,8 +434,7 @@ public:
     // for a stopped transport with no automation pass open on either track: a
     // pass records its ride on the side, so the source's lanes lack it and the
     // destination's pass would be dropped when the clone replaces its lanes.
-    // Undo and redo do not wait - a refused one makes the undo manager discard
-    // the whole history - and republish mid-playback like any lane undo.
+    // Undo and redo do not wait, and republish mid-playback like any lane undo.
     enum class Refusal { None, Frozen, Playing };
     static Refusal refusalFor (const Session& session, AudioEngine& engine,
                                int sourceTrackIdx, int destTrackIdx);
@@ -453,6 +452,10 @@ private:
     AudioEngine& engine;
     int srcIdx;
     int dstIdx;
+
+    // Puts the files of the plug-in that undo or redo brings back in the track's
+    // folder. False when they cannot be kept there.
+    bool keepFilesForReplay (bool redo, int track) const;
 
     // Snapshots captured at first perform() so undo / redo are
     // self-contained.

@@ -178,11 +178,13 @@ TEST_CASE ("LV2 file-backed state survives consecutive save and restore generati
     const auto clone = temp.path() / "clone", taken = temp.path() / "taken";
     fs::create_directories (clone);
     std::ofstream (taken) << "a file, not a folder";
-    CHECK_FALSE (Lv2Instance::copyStateFiles (stateDir, firstBlob, taken));
-    CHECK (Lv2Instance::copyStateFiles (temp.path() / "none", firstBlob, clone));
-    CHECK (Lv2Instance::copyStateFiles (stateDir, { 'x' }, clone));
+    auto snapshot = firstBlob;
+    std::vector<uint8_t> unknown { 'x' };
+    CHECK_FALSE (Lv2Instance::copyStateFiles (stateDir, snapshot, taken));
+    CHECK (Lv2Instance::copyStateFiles (temp.path() / "none", snapshot, clone));
+    CHECK (Lv2Instance::copyStateFiles (stateDir, unknown, clone));
     CHECK_FALSE (fs::exists (clone / "cur"));
-    CHECK (Lv2Instance::copyStateFiles (stateDir, firstBlob, clone));
+    CHECK (Lv2Instance::copyStateFiles (stateDir, snapshot, clone));
     CHECK (readFile (clone / "cur" / "payload.txt") == kPayload);
 
     // Simulate a crash after cur/ moved to prev/ with a complete but
@@ -1144,4 +1146,62 @@ TEST_CASE ("LV2 blob-only restore resolves file paths inside cur",
              == std::string (blob.begin(), blob.end()));
     REQUIRE (readFile (legacyDir / "cur" / "restore" / "payload.txt") == kRestorePayload);
     requireRestoredAudio (restored);
+}
+
+TEST_CASE ("An offline LV2 clone uses its own file even when both tracks saved the same name",
+           "[lv2][state][integration][regression]")
+{
+    TempDirectory temp ("dusk-lv2-file-state-integration-");
+    const auto slots = temp.path() / "state" / "lv2";
+    const auto source = slots / "track01", target = slots / "track02";
+    duskstudio::lv2::Lv2Bundle bundle;
+    std::string error;
+    REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+    std::vector<uint8_t> state, previous;
+    for (const auto& slot : { source, target })
+    {
+        std::vector<uint8_t> first;
+        {
+            duskstudio::lv2::Lv2Instance fresh;
+            start (fresh, bundle, slot);
+            first = saveWithGain (fresh, 0.25);
+        }
+        duskstudio::lv2::Lv2Instance again;
+        start (again, bundle, slot);
+        REQUIRE (again.loadState (first));
+        if (slot == target)
+            std::ofstream (slot / "cur" / "payload.txt", std::ios::binary) << "another take";
+        auto saved = saveWithGain (again, 0.25);
+        if (slot == source) state = saved;
+        else previous = saved;
+    }
+    SECTION ("the slots each have a copy store") {}
+    SECTION ("the state predates file stamps")
+    {
+        using namespace duskstudio::lv2::statepaths;
+        REQUIRE (stampedWithFiles (readFile (source / "cur" / kStateFileName)));
+        state.resize (state.size() - kFilesStampSize);
+        fs::resize_file (source / "cur" / kStateFileName, state.size());
+    }
+    const auto copy = temp.path() / "snapshot";
+    REQUIRE (duskstudio::lv2::Lv2Instance::copyStateFiles (source, state, copy));
+    REQUIRE (state != previous);
+    REQUIRE (readFile (copy / "cur/payload.txt") == kPayload);
+    REQUIRE (readFile (target / "cur/payload.txt") == "another take");
+    REQUIRE (duskstudio::lv2::Lv2Instance::keepStateFiles (copy, target));
+    auto duplicate = state;
+    REQUIRE (duskstudio::lv2::Lv2Instance::copyStateFiles (target, duplicate, temp.path() / "second"));
+    CHECK (duplicate == state);
+    duskstudio::lv2::Lv2Instance cloned;
+    start (cloned, bundle, target);
+    const bool restored = cloned.loadState (state);
+    CHECK (readFile (target / "cur/payload.txt") == kPayload);
+    REQUIRE (restored);
+    requireRestoredAudio (cloned);
+
+    // A backup still has the destination's old state.
+    std::error_code ec;
+    REQUIRE (duskstudio::lv2::statepaths::recoverGeneration (
+        target, std::string (previous.begin(), previous.end()), ec));
+    CHECK (readFile (target / "cur/payload.txt") == "another take");
 }

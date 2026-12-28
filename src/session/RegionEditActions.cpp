@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -342,7 +341,8 @@ struct TransactionPreflight
         if (const auto* edit = dynamic_cast<const DeleteMidiRegionAction*> (&action)) return unlocked (edit->trackIdx);
         if (const auto* edit = dynamic_cast<const CloneTrackAction*> (&action))
             return ! engine.getTransport().isRecording()
-                && unlocked (edit->dstIdx) && (! redo || unlocked (edit->srcIdx));
+                && unlocked (edit->dstIdx) && (! redo || unlocked (edit->srcIdx))
+                && edit->keepFilesForReplay (redo, slots[(std::size_t) edit->dstIdx]);
         if (const auto* edit = dynamic_cast<const MidiMergePassAction*> (&action))
             return std::all_of (edit->diffs.begin(), edit->diffs.end(),
                                 [&unlocked] (const auto& diff) { return unlocked (diff.trackIndex); });
@@ -957,7 +957,6 @@ struct CloneTrackAction::Impl
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     CloneNativeSnapshot lv2;
     std::filesystem::path lv2Files;   // the state's own copy of the files it names
-    bool lv2WasOffline = false;
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
     CloneNativeSnapshot vst3;
@@ -984,6 +983,20 @@ struct CloneTrackAction::Impl
     std::vector<AudioRegion> regions;
     std::vector<MidiRegion>  midiRegions;
     std::vector<AudioTake>   takes;
+
+    // Even a plug-in still running on the source may no longer be installed.
+    // Keep its files in the session for a save while it is offline.
+    bool keepFiles (AudioEngine& engine, int destination) const
+    {
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+        return nativeKind != CloneNativeKind::Lv2
+            || duskstudio::lv2::Lv2Instance::keepStateFiles (lv2Files, engine.lv2TrackStateDirectory (destination));
+#else
+        (void) engine;
+        (void) destination;
+        return true;
+#endif
+    }
 };
 
 namespace
@@ -1159,20 +1172,13 @@ bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Imp
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     if (! liveNativeCaptured && strip.isNativeLv2Loaded())
     {
-        // The slot's own folder stays as its last save left it. The snapshot gets
-        // copies of the files, while the text for the session, which an autosave
-        // writes until the next save reads the plug-in, names them by full path.
+        // Leave the slot's own folder as its last save left it.
         auto& lv2Slot = strip.getNativeLv2Slot();
         s.lv2Files = lv2::Lv2Instance::makeStateCopyFolder();
-        lv2Slot.setStateDirectory ({});
-        bool captured = ! s.lv2Files.empty()
-            && captureNativeSlot (engine, "LV2", lv2Slot, t.nativeLv2Path, t.nativeLv2PluginId,
-                                  t.nativeLv2StateBase64, s.lv2);
-        if (captured)
-        {
-            lv2Slot.setStateDirectory (s.lv2Files);
-            captured = captureLiveState (engine, lv2Slot, s.lv2.state.bytes);
-        }
+        if (s.lv2Files.empty()) return false;
+        lv2Slot.setStateDirectory (s.lv2Files);
+        const bool captured = captureNativeSlot (engine, "LV2", lv2Slot, t.nativeLv2Path, t.nativeLv2PluginId,
+                                                 t.nativeLv2StateBase64, s.lv2);
         lv2Slot.setStateDirectory (engine.lv2TrackStateDirectory (idx));
         if (! captured) return false;
         s.nativeKind = CloneNativeKind::Lv2;
@@ -1235,7 +1241,8 @@ bool captureTrack (Track& t, AudioEngine& engine, int idx, CloneTrackAction::Imp
             if (s.lv2Files.empty()) return false;
             if (! lv2::Lv2Instance::copyStateFiles (engine.lv2TrackStateDirectory (idx), s.lv2.state.bytes, s.lv2Files))
                 return false;
-            s.lv2WasOffline = true;
+            if (! s.lv2.state.bytes.empty())
+                s.lv2.state.text = dusk::base64::encode (s.lv2.state.bytes.data(), s.lv2.state.bytes.size());
             s.nativeKind = CloneNativeKind::Lv2;
             carried = true;
         }
@@ -1448,16 +1455,6 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
             t.nativeLv2Path = s.lv2.path;
             t.nativeLv2PluginId = s.lv2.pluginId;
             t.nativeLv2StateBase64 = s.lv2.state.text;
-            // Offline, no save gives the slot its files, and the snapshot's go when the
-            // program ends. The text that finds them is the one they were saved with.
-            if (! strip.isNativeLv2Loaded() && ! s.lv2.state.bytes.empty())
-            {
-                if (lv2::Lv2Instance::keepStateFiles (s.lv2Files, engine.lv2TrackStateDirectory (idx)))
-                    t.nativeLv2StateBase64 = CloneState::live (s.lv2.state.bytes).text;
-                else
-                    std::fprintf (stderr, "[Dusk Studio/session] track LV2 %d is offline, and the files of its state "
-                                          "could not be copied to the session folder\n", idx + 1);
-            }
             nativeSelected = true;
         }
 #endif
@@ -1623,6 +1620,12 @@ CloneTrackAction::CloneTrackAction (Session& s, AudioEngine& e,
 
 CloneTrackAction::~CloneTrackAction() = default;
 
+bool CloneTrackAction::keepFilesForReplay (bool redo, int track) const
+{
+    const auto& state = redo ? afterState : beforeState;
+    return state == nullptr || state->keepFiles (engine, track);
+}
+
 CloneTrackAction::Refusal CloneTrackAction::refusalFor (const Session& session, AudioEngine& engine,
                                                         int src, int dst)
 {
@@ -1661,12 +1664,9 @@ bool CloneTrackAction::perform()
         if (! captureTrack (session.track (dstIdx), engine, dstIdx, *before)
             || ! captureTrack (session.track (srcIdx), engine, srcIdx, *after))
             return false;
-#if DUSKSTUDIO_HAS_NATIVE_LV2
-        // Refused while nothing has changed yet: the copy is most likely offline too.
-        if (after->lv2WasOffline
-            && ! lv2::Lv2Instance::keepStateFiles (after->lv2Files, engine.lv2TrackStateDirectory (dstIdx)))
-            return false;
-#endif
+        // Refuse before changing the session if Undo would have nowhere
+        // to put the destination's files, even when the source has none.
+        if (! before->keepFiles (engine, dstIdx) || ! after->keepFiles (engine, dstIdx)) return false;
         beforeState = std::move (before);
         afterState = std::move (after);
         // Tag the cloned name so the user can tell duplicates apart.
@@ -1692,6 +1692,7 @@ bool CloneTrackAction::perform()
                 region.reversedFrom->takeId = copied (region.reversedFrom->takeId);
         }
     }
+    else if (! afterState->keepFiles (engine, dstIdx)) return false;
 
     applyTrack (session.track (dstIdx), engine, dstIdx, *afterState, beforeState->takes);
     // The destination's own takes are gone; see DeleteTakeAction.
@@ -1710,6 +1711,7 @@ bool CloneTrackAction::undo()
     // now-frozen destination would desync its baked WAV. Refuse - mirrors perform()'s
     // frozen guard. Unfreeze first to undo.
     if (session.track (dstIdx).frozen.load (std::memory_order_relaxed)) return false;
+    if (! beforeState->keepFiles (engine, dstIdx)) return false;
     applyTrack (session.track (dstIdx), engine, dstIdx, *beforeState, afterState->takes);
     endAuditionOfMissingTake (session);
     refreshPlayback (engine, dstIdx);

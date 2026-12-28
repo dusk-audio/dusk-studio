@@ -829,6 +829,9 @@ bool BounceEngine::launchRender()
     // The progress view reads the stem count before the worker starts.
     totalStemsToRender.store ((int) stemTargets.size(), std::memory_order_relaxed);
 
+    // The WAV rate and length are already fixed. A device restart during
+    // acceptance or thread startup must invalidate them too.
+    if (renderRealtime) renderBlockSize = engine.beginRealtimeBounce();
     if (onAccepted) onAccepted();
 
     cancelRequested.store (false, std::memory_order_relaxed);
@@ -840,6 +843,7 @@ bool BounceEngine::launchRender()
     holdAssetRenderPause();
     if (! startThread())
     {
+        if (renderRealtime) engine.endRealtimeBounce();
         releaseAssetRenderPause();
         releaseEngine();
         rendering.store (false, std::memory_order_release);
@@ -1348,17 +1352,22 @@ bool BounceEngine::runRealtimeMode()
         files.push_back ({ output, StemTarget::Kind::Mix, -1 });
     const int numFiles = (int) files.size();
 
-    const int liveBlock = engine.beginRealtimeBounce();
     const struct MixerHold
     {
         AudioEngine& engine;
         ~MixerHold() { engine.endRealtimeBounce(); }
     } mixerHold { engine };
 
+    if (engine.wasRealtimeBounceAborted() || std::abs (engine.getCurrentSampleRate() - renderSampleRate) > 0.5)
+    {
+        setError (kDeviceChangedError);
+        return false;
+    }
+
     // Capture scratches sized to the live block; the callback never hands the
     // strips more than the prepared block size (oversized host blocks are
     // guarded upstream).
-    const int scratchLen = std::max (liveBlock, 4096);
+    const int scratchLen = std::max (renderBlockSize, 4096);
     std::vector<std::vector<float>> capL, capR;
     if (renderMode == Mode::Stems)
     {

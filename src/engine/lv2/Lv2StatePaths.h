@@ -930,7 +930,7 @@ bool copyFilesOfOtherFolders (const std::filesystem::path& stateDir, const IsSta
 inline constexpr std::string_view kFilesStamp = "\n# files ";
 inline constexpr std::size_t kFilesStampSize = kFilesStamp.size() + 16 + 1;
 
-inline bool stampFiles (const std::filesystem::path& generation, std::error_code& ec)
+inline bool stampFiles (const std::filesystem::path& generation, std::error_code& ec, bool snapshot = false)
 {
     ec.clear();
     if (! holdsFiles (generation)) return true;
@@ -953,19 +953,28 @@ inline bool stampFiles (const std::filesystem::path& generation, std::error_code
         for (std::size_t i = 0; i < size; ++i)
             hash = (hash ^ static_cast<unsigned char> (bytes[i])) * 1099511628211ull;
     };
+    // A snapshot can land in another slot. Its copy/ may have the very same
+    // names there for different recordings. Give the snapshot its own stamp
+    // over the bytes, leaving ordinary saves free to reuse the store names.
+    if (snapshot) add ("\0", 1);
     for (const auto& [name, file] : files)
     {
         if (name == kStateFileName) continue;
         add (name.c_str(), name.size() + 1);
         // A link into the shared stores has a new target for new contents.
-        const auto target = std::filesystem::read_symlink (file, ec);
-        if (! ec)
+        auto target = std::filesystem::read_symlink (file, ec);
+        // A snapshot keeps an external sample by its final location. The
+        // intermediate link name alone is only unique inside its own slot.
+        if (! ec && snapshot) target = linkedFile (file);
+        if (! ec && (! snapshot || ! isWithin (generation.parent_path(), target)))
         {
             const auto text = target.generic_u8string();
+            if (snapshot) add ("L", 1);
             add (text.c_str(), text.size() + 1);
             continue;
         }
         ec.clear();
+        if (snapshot) add ("F", 1);
         std::ifstream input (file, std::ios::binary);
         std::array<char, 65536> buffer;
         while (input)

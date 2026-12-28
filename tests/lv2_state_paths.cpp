@@ -839,6 +839,23 @@ TEST_CASE ("LV2 state text tells saves apart that name the same files",
     CHECK (stampedWithFiles (one));
     CHECK (linked ("f", "../copy/loop.2.wav") != one);
     CHECK (linked ("g", "../copy/loop.wav") == one);
+
+    // Two snapshots can reach different banks through the same relative name.
+    const auto snapshot = [&] (const char* slot, const char* bank)
+    {
+        const auto folder = temp.path() / slot;
+        const auto sample = temp.path() / bank / "loop.wav";
+        writeText (sample, "same bytes");
+        writeText (folder / "cur" / kStateFileName, "<loop.wav>");
+        stdfs::create_directories (folder / "link");
+        stdfs::create_symlink (sample, folder / "link/loop.wav");
+        stdfs::create_symlink ("../link/loop.wav", folder / "cur/loop.wav");
+        REQUIRE (stampFiles (folder / "cur", ec, true));
+        return readText (folder / "cur" / kStateFileName);
+    };
+    const auto bankA = snapshot ("track01", "bankA");
+    CHECK (snapshot ("track02", "bankB") != bankA);
+    CHECK (snapshot ("track03", "bankA") == bankA);
    #endif
 }
 

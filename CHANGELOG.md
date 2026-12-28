@@ -429,6 +429,10 @@ canonical source.
   new latency that a plug-in built like Dusk Audio's reported went unheard, so
   a track with an older Tape Machine 2 played out of step with the others once
   you bypassed the machine in its editor. All of it arrives now.
+- **A VST3 control could show a different value from the one saved.** This
+  happened when a plug-in corrected a setting during Save or a preset followed
+  a program change before the editor caught up. The next change could also
+  leave the session marked as saved.
 - **VST3 synths missed polyphonic pressure and program changes.** Dusk Studio
   recorded them and played them back, but its VST3 host passed neither on, nor
   SysEx from a keyboard. All three reach the synth now.
@@ -456,7 +460,9 @@ canonical source.
   open in the previous session can no longer load or render the new mix.
 - **An LV2 plug-in could come back with another file.** Two files of one name
   from different folders could change places in it at the second save, and a
-  duplicated track could take the wrong one of them.
+  duplicated track could take the wrong one of them. Cloning an offline
+  looper over another could also bring back the destination's old loop when
+  both used the same file name.
 - **An LV2 plug-in's own file could drop out of the session.** A file it had
   written again, such as a new loop, could be missing after the session was
   reopened and saved a few times. With a file in a folder of the plug-in's own,
@@ -557,7 +563,9 @@ canonical source.
   ended in an error. The session plays and prints from any stage now.
 - **A realtime stem bounce could crash as the audio device changed.** A larger
   buffer size taken just as the bounce began overran the memory it records
-  into. The bounce stops with an error now and leaves the earlier files.
+  into. A sample rate change at startup could also leave a mix or stems
+  marked with the old rate. The bounce stops with an error now and leaves
+  the earlier files.
 - **A cancelled or failed render deleted the file it was to replace.**
   Cancelling a mixdown, bounce, stem bounce or realtime bounce, quitting
   during one or running out of disk space deleted the earlier file of that
