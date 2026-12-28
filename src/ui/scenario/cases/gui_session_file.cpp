@@ -25,6 +25,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -922,7 +923,8 @@ std::vector<std::string> folderListing (const std::filesystem::path& dir)
 // Save as... into a folder that holds another session is refused and leaves
 // that session alone: from the File menu, and from the Save that a never-saved
 // session offers before opening another session and before quitting, neither
-// of which may then carry on as though it had saved.
+// of which may then carry on as though it had saved. So is one into a folder
+// with nothing but LV2 plug-in files, which a session elsewhere may link to.
 std::optional<ScenarioResult> runSaveAsOtherSession (GuiHost& host, ScenarioContext& ctx)
 {
     auto& engine = ctx.engine();
@@ -954,34 +956,44 @@ std::optional<ScenarioResult> runSaveAsOtherSession (GuiHost& host, ScenarioCont
         if (! SessionSerializer::save (*theirs, other / "session.json"))
             return ScenarioResult::fail ("could not write the other session");
     }
+    const auto stored = ctx.tempDir() / "Stored";
+    const auto loop = std::filesystem::path ("state") / "lv2" / "track01" / "kept-1" / "loop.wav";
+    std::filesystem::create_directories ((stored / loop).parent_path());
+    if (! dusk::fs::writeStringToFile (stored / loop, "another session's loop"))
+        return ScenarioResult::fail ("could not lay out the LV2 plug-in files");
     const auto untitled = ctx.tempDir() / "Untitled";
     std::filesystem::create_directories (untitled);
     const auto mineBytes = fileBytes (mine / "session.json");
-    const auto otherBytes = fileBytes (other / "session.json");
-    const auto otherListing = folderListing (other);
+    const auto contents = [loop] (const std::filesystem::path& dir)
+    {
+        return std::make_tuple (folderListing (dir), fileBytes (dir / "session.json"), fileBytes (dir / loop));
+    };
+    const auto otherContents = contents (other);
+    const auto storedContents = contents (stored);
 
-    const auto saveIntoOther = [&host, &ctx, other] (const std::string& how)
+    const auto saveInto = [&host, &ctx] (const std::string& how, const std::filesystem::path& dir)
     {
         if (! ctx.expect (host.modalText().rfind ("Save session as...", 0) == 0,
                           how + " showed '" + host.modalText() + "' rather than Save As")
             || ! ctx.expect (host.focusFileName(), how + ": the Save As browser has no name field"))
             return;
-        typeReplacing (host, other.string());
+        typeReplacing (host, dir.string());
         ctx.expect (host.clickModalButton ("Save"), how + ": the Save As browser has no Save button");
     };
-    const auto refused = [&host, &ctx, other, otherBytes, otherListing] (const std::string& how)
+    const auto refusedAt = [&host, &ctx, contents] (const std::string& how, const std::filesystem::path& dir, const auto& was)
     {
         const auto expected = "Folder holds another session\nThis folder already holds another session:\n\n    "
-                            + other.string()
+                            + dir.string()
                             + "\n\nSaving here would replace it, so nothing was saved and nothing was changed. "
                               "Choose a new name, or a folder without a session.";
         ctx.expect (host.modalText() == expected, how + " showed '" + host.modalText() + "' rather than the refusal");
-        ctx.expect (host.statusMessage() == "A session already exists at: Other",
+        ctx.expect (host.statusMessage() == "A session already exists at: " + dir.filename().string(),
                     how + " left the status '" + host.statusMessage() + "'");
-        ctx.expect (fileBytes (other / "session.json") == otherBytes && folderListing (other) == otherListing,
-                    how + " changed the other session's folder");
+        ctx.expect (contents (dir) == was, how + " changed the other session's folder");
         ctx.expect (host.clickModalButton ("OK"), how + ": the refusal has no OK button");
     };
+    const auto saveIntoOther = [saveInto, other] (const std::string& how) { saveInto (how, other); };
+    const auto refused = [refusedAt, other, otherContents] (const std::string& how) { refusedAt (how, other, otherContents); };
     const auto kept = [&host, &ctx, &session] (const std::string& how, const std::filesystem::path& dir)
     {
         ctx.expect (host.modalStackEmpty(), how + ": OK left '" + host.modalText() + "' up");
@@ -997,6 +1009,18 @@ std::optional<ScenarioResult> runSaveAsOtherSession (GuiHost& host, ScenarioCont
                         "the File menu has no Save as...", {}, kSettleBoundMs });
     steps->push_back ({ 700, [saveIntoOther] { saveIntoOther ("File > Save as..."); } });
     steps->push_back ({ 700, [refused] { refused ("File > Save as..."); } });
+    steps->push_back ({ 400, [&host, &ctx, kept, mine]
+    {
+        kept ("File > Save as...", mine);
+        ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
+    } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Save as..."); },
+                        "the File menu has no Save as...", {}, kSettleBoundMs });
+    steps->push_back ({ 700, [saveInto, stored] { saveInto ("Save as... over LV2 plug-in files", stored); } });
+    steps->push_back ({ 700, [refusedAt, stored, storedContents]
+    {
+        refusedAt ("Save as... over LV2 plug-in files", stored, storedContents);
+    } });
     steps->push_back ({ 400, [&host, &ctx, &session, &fader, kept, mine, mineBytes, untitled, dirtied]
     {
         kept ("File > Save as...", mine);
@@ -1050,7 +1074,7 @@ std::optional<ScenarioResult> runSaveAsOtherSession (GuiHost& host, ScenarioCont
 
 const ScenarioRegistrar saveAsOtherSession { Scenario {
     "gui.save_as_refuses_other_session", { "gui", "session", "messages" }, Needs::Engine | Needs::Gui,
-    {}, {}, 20000,
+    {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runSaveAsOtherSession (host, ctx); }
 } };
 

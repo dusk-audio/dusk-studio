@@ -78,6 +78,21 @@ TEST_CASE ("Save As counts a different folder holding a session's files as anoth
         CHECK_FALSE (holdsAnotherSession (s.mine, s.mine));
     }
 
+    SECTION ("a folder with nothing but the files of another session's LV2 plug-ins")
+    {
+        const auto dir = s.root / "Holds state";
+        stdfs::create_directories (dir / "state");
+        CHECK_FALSE (holdsAnotherSession (dir, s.mine));
+        stdfs::create_directories (dir / "state" / "lv2" / "track01" / "kept-1");
+        CHECK (holdsAnotherSession (dir, s.mine));
+        CHECK (duskstudio::savecheck::holdsSessionFiles (dir));
+
+        const auto linked = s.root / "Links to state";
+        stdfs::create_directories (linked);
+        stdfs::create_directory_symlink (dir / "state", linked / "state", ec);
+        if (! ec) CHECK (holdsAnotherSession (linked, s.mine));
+    }
+
     SECTION ("a folder holding only audio is free")
     {
         stdfs::create_directories (s.empty / "audio");
