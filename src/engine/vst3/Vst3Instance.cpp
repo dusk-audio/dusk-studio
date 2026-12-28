@@ -168,6 +168,24 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
     std::atomic<std::uint64_t> reconciledPreset { 0 };
     bool checkAfterNotification = false;   // controller thread
 
+    // An edit can move controls besides its own, and the controller tells no one. Those
+    // would look like a preset's to hasPendingProgram(), so they are read again after one.
+    std::atomic<bool> editedInEditor { false };
+    bool editedByHost = false;   // controller thread
+
+    // The controller's thread, without the lock. A preset still to be reconciled needs
+    // the readings from before it.
+    void noteMovedControls()
+    {
+        if (! controller || checkAfterNotification
+            || valuesNewBefore.load (std::memory_order_acquire) != reconciledPreset.load (std::memory_order_relaxed))
+            return;
+        const bool inEditor = editedInEditor.exchange (false, std::memory_order_acquire);
+        if (! std::exchange (editedByHost, false) && ! inEditor) return;
+        for (std::size_t i = 0; i < declaredCount; ++i)
+            if (declared[i].writable) noteShownValue (declared[i]);
+    }
+
     // A preset picked in the editor goes straight to the processor, past the changes
     // still queued from before it, which would end up on top of it. The controller
     // shows the preset's values, so those follow. A change queued since is newer than
@@ -449,6 +467,7 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
             const double value = param.current.load (std::memory_order_relaxed);
             if (changeSince (param.id, since)) continue;
             controller->setParamNormalized ((Vst::ParamID) param.id, value);
+            editedByHost = editedByHost || param.writable;
             // The editor of a bridged plug-in may have sent one during that call.
             if (const auto newer = changeSince (param.id, since))
                 controller->setParamNormalized ((Vst::ParamID) param.id, newer->value);
@@ -687,6 +706,7 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
         const auto* param = findParam (paramId);
         if (param != nullptr && param->isReadOnly) return true;
         queueChange (paramId, normalised);
+        editedInEditor.store (true, std::memory_order_release);
         lastTouchedParamId.store ((int64_t) paramId, std::memory_order_relaxed);
         markStateChanged();
         return true;
@@ -717,8 +737,11 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
             // Two threads can announce values at once, and the later number has to stand.
             const auto preset = ++changesQueued;
             // A correction returned by this process call belongs to the values it
-            // just announced. A preset on another thread still supersedes the call.
-            if (inFlush == this || inAudioBlock == this) reportOrder = preset;
+            // just announced. A preset on another thread still supersedes the call,
+            // one from before the announcement too.
+            if ((inFlush == this || inAudioBlock == this)
+                && valuesNewBefore.load (std::memory_order_acquire) <= reportOrder)
+                reportOrder = preset;
             auto latest = valuesNewBefore.load (std::memory_order_relaxed);
             while (latest < preset
                    && ! valuesNewBefore.compare_exchange_weak (latest, preset, std::memory_order_release,
@@ -779,6 +802,8 @@ struct Vst3Instance::Impl : public Vst3HostContext::Callbacks
         valuesNewBefore.store (0, std::memory_order_relaxed);
         reconciledPreset.store (0, std::memory_order_relaxed);
         checkAfterNotification = false;
+        editedInEditor.store (false, std::memory_order_relaxed);
+        editedByHost = false;
         processData.unprepare();
     }
 };
@@ -895,6 +920,8 @@ void Vst3Instance::setParamValue (uint32_t id, double value) noexcept
 {
     const auto* param = impl->findParam (id);
     if (param != nullptr && param->isReadOnly) return;
+    // The last lines here forget the editor's edit of this control, so what it moved is read first.
+    if (impl->editedInEditor.load (std::memory_order_acquire)) impl->noteMovedControls();
     // Controller first so an open editor tracks the move; processor hears it
     // through the ring -> IParameterChanges on the next block.
     if (impl->controller)
@@ -903,6 +930,7 @@ void Vst3Instance::setParamValue (uint32_t id, double value) noexcept
         const std::lock_guard<std::mutex> lock (impl->queueLock);
         impl->queueChange (id, value);
     }
+    impl->editedByHost = true;
     impl->markStateChanged();
     // One with steps holds the nearest. One that has yet to take the value will hold it as sent.
     if (auto* const own = impl->findDeclared (id); own != nullptr && impl->controller)
@@ -913,6 +941,7 @@ void Vst3Instance::setParamValue (uint32_t id, double value) noexcept
 void Vst3Instance::moveWaitingChanges()
 {
     impl->queueCurrentValues();
+    impl->noteMovedControls();
     impl->passOnValues();
     const std::lock_guard<std::mutex> lock (impl->queueLock);
     impl->fillRing();

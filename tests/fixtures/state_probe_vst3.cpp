@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 namespace Steinberg::Vst
 {
@@ -218,6 +219,13 @@ public:
             dspGain = Probe::kReportedGain;
             report (*outChanges, Probe::kGain, 0, dspGain);
             if (trigger == Probe::kReportProgram) report (*outChanges, Probe::kProgram, 0, 1.0);
+        }
+        else if (trigger == Probe::kReportThenPreset)
+        {
+            dspGain = Probe::kReportedGain;
+            report (*outChanges, Probe::kGain, 0, dspGain);
+            std::thread ([this] { setParamNormalized (Probe::kPreset, Probe::kPresetMeanwhile); }).join();
+            if (componentHandler != nullptr) componentHandler->restartComponent (kParamValuesChanged);
         }
         else if (trigger == Probe::kReportUndeclared)
             report (*outChanges, Probe::kUndeclared, 0, 1.0);

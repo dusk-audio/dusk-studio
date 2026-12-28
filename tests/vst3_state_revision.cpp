@@ -786,6 +786,16 @@ TEST_CASE ("A VST3's edit controller gets what its processor reports",
         CHECK (probe.instance.stateRevision() == before);
     }
 
+    SECTION ("nor over one picked before the processor announced what it reported")
+    {
+        blockAndTimer (Probe::kReportThenPreset);
+        CHECK_THAT (gain(), WithinAbs (Probe::kPresetMeanwhile, 1e-12));
+        std::vector<std::uint8_t> saved;
+        REQUIRE (probe.instance.flushPendingWrites());
+        REQUIRE (probe.instance.saveState (saved));
+        CHECK_THAT (restoredGain (saved), WithinAbs (Probe::kPresetMeanwhile, 1e-12));
+    }
+
     // As a synth built with JUCE does it when a program change comes in as MIDI.
     SECTION ("a program the processor changed, announced only after it")
     {
@@ -804,6 +814,23 @@ TEST_CASE ("A VST3's edit controller gets what its processor reports",
         {
             controller.setParamNormalized (Probe::kKnob, 0.3);
             controller.setParamNormalized (Probe::kKnob, Probe::kDefaultGain);
+        }
+        SECTION ("behind an edit in the editor and one of the host's to the same control")
+        {
+            controller.setParamNormalized (Probe::kKnob, 0.3);
+            probe.instance.setParamValue (Probe::kGain, 0.4);
+        }
+        SECTION ("after the processor moved what the editor had")
+        {
+            controller.setParamNormalized (Probe::kKnob, 0.3);
+            blockAndTimer (0.0f);
+            blockAndTimer (Probe::kReportGain);
+        }
+        SECTION ("after an edit of the host's that moved another control along")
+        {
+            probe.instance.setParamValue (Probe::kGain, 0.3);
+            controller.setParamNormalized (Probe::kGroupA1, 0.4);
+            blockAndTimer (0.0f);
         }
         SECTION ("behind an edit that the controller rounds back to where it was")
         {
