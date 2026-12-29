@@ -109,7 +109,7 @@ public:
 
     ~CompRig() { ImGui::DestroyContext (context); }
 
-    void frame()
+    void frame (const dw::Theme* theme = nullptr)
     {
         model.sample (*session, Clock::now(), 1.0f / 60.0f);
         ImGui::NewFrame();
@@ -120,7 +120,7 @@ public:
                           | ImGuiWindowFlags_NoScrollbar);
         dw::Context ctx;
         ctx.dl = ImGui::GetWindowDrawList();
-        ctx.theme = &imgui::consolePalette().widgets;
+        ctx.theme = theme != nullptr ? theme : &imgui::consolePalette().widgets;
         ctx.fonts = &fonts;
         ctx.drag = &drag;
         ctx.entry = &entry;
@@ -764,6 +764,25 @@ TEST_CASE ("Native COMP faces: the gain reduction lamps under the controls light
     const ImU32 green = theme.meterLow, yellow = theme.meterMid, red = theme.meterHigh;
 
     CompRig rig;
+    auto tinted = theme;
+    tinted.ledRing = IM_COL32 (41, 79, 141, 255);
+    rig.frame();
+    rig.frame (&tinted);
+    const auto beforeMove = compBarBounds (rig.boundsOf (kTrackPrefix + "comp"));
+    const auto ring = litIn (beforeMove, tinted.ledRing);
+    REQUIRE (ring.lit());
+    rig.channelArea.x += 17;
+    rig.frame (&tinted);
+    const auto moved = litIn (compBarBounds (rig.boundsOf (kTrackPrefix + "comp")), tinted.ledRing);
+    REQUIRE (moved.lit());
+    CHECK_THAT (moved.left, WithinAbs (ring.left + 17.0f, 0.01));
+    rig.channelArea.w += 40;
+    rig.frame (&tinted);
+    const auto wider = litIn (compBarBounds (rig.boundsOf (kTrackPrefix + "comp")), tinted.ledRing);
+    CHECK (wider.right > moved.right + 30.0f);
+    rig.channelArea.w -= 40;
+    rig.channelArea.x -= 17;
+
     auto& track = rig.session->track (kTrack);
     track.strip.compEnabled.store (true);
     track.meterInputDb.store (-6.0f);
@@ -774,6 +793,7 @@ TEST_CASE ("Native COMP faces: the gain reduction lamps under the controls light
         track.meterGrDb.store (0.0f);
         rig.frame();
         const auto ladder = compBarBounds (rig.boundsOf (kTrackPrefix + "comp"));
+        CHECK_FALSE (litIn (ladder, tinted.ledRing).lit());
         for (const auto& [id, r] : rig.bounds)
             if (id.rfind (kTrackPrefix + "comp.", 0) == 0)
             {

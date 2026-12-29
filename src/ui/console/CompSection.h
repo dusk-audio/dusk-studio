@@ -15,6 +15,9 @@ class CompSection final : public StripSection
 public:
     void draw (StripContext& strip) override;
     void stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model, int track) const override;
+
+private:
+    DuskWidgets::GeometryStamp unlitLadder;
 };
 
 class BusCompSection final : public BusSection
@@ -22,6 +25,9 @@ class BusCompSection final : public BusSection
 public:
     void draw (BusContext& bus) override;
     void stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model, int bus) const override;
+
+private:
+    DuskWidgets::GeometryStamp unlitLadder;
 };
 
 class MasterCompSection final : public MasterSection
@@ -30,5 +36,8 @@ public:
     void draw (MasterContext& master) override;
     void stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model,
                 const ConsoleController& controller) const override;
+
+private:
+    DuskWidgets::GeometryStamp unlitLadder;
 };
 } // namespace duskstudio::console

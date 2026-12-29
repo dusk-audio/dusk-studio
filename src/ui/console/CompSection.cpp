@@ -195,7 +195,7 @@ void paintJewels (const Pen& pen, const Box& footer, std::optional<bool> above)
 // The gain reduction ladder, under the controls: a row of lamps, each
 // under its mark in dB, lighting from the right as the reduction grows. A lamp
 // between two marks glows in proportion. A narrow face carries fewer lamps.
-void paintReductionLadder (const Pen& pen, const Box& row, bool bypassed, int tenths)
+void paintReductionLadder (const Pen& pen, const Box& row, int tenths)
 {
     static constexpr int kWide[] { 20, 17, 14, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 };
     static constexpr int kNarrow[] { 20, 14, 10, 8, 6, 5, 4, 3, 2, 1 };
@@ -211,7 +211,7 @@ void paintReductionLadder (const Pen& pen, const Box& row, bool bypassed, int te
     const int* marks = wide ? kWide : narrow ? kTight : kNarrow;
     const int count = wide ? kWideCount : narrow ? kTightCount : kNarrowCount;
     const float cell = row.w / static_cast<float> (count);
-    const float reduction = bypassed ? 0.0f : static_cast<float> (tenths) / 10.0f;
+    const float reduction = static_cast<float> (tenths) / 10.0f;
     const float cy = row.y + kMarkHeight + (row.h - kMarkHeight) * 0.5f;
     for (int i = 0; i < count; ++i)
     {
@@ -229,6 +229,24 @@ void paintReductionLadder (const Pen& pen, const Box& row, bool bypassed, int te
         const ImU32 lit = mark <= 6 ? theme.meterLow : mark <= 10 ? theme.meterMid : theme.meterHigh;
         if (glow > 0.0f) pen.disc (cx, cy, 3.1f, dw::withAlpha (lit, glow));
     }
+}
+
+void drawReductionLadder (const Pen& pen, const Box& row, dw::GeometryStamp& unlit, bool bypassed, int tenths)
+{
+    if (! bypassed && tenths > 0)
+    {
+        paintReductionLadder (pen, row, tenths);
+        return;
+    }
+
+    imgui::StampHash key;
+    key.add (row.w).add (row.h).add (pen.scale).add (pen.ctx.fonts->pillBold)
+       .add (pen.ctx.theme->ledRing).add (imgui::consolePalette().moduleInk)
+       .add (pen.dl()->Flags).add (pen.dl()->_FringeScale);
+    unlit.draw (pen.ctx, pen.tl (row), key.value, [&] (dw::Context& ctx, ImVec2 at)
+    {
+        paintReductionLadder ({ ctx, at, pen.scale }, { 0.0f, 0.0f, row.w, row.h }, 0);
+    });
 }
 
 // One knob of a face: the caption above, the dial and the value under it.
@@ -677,7 +695,7 @@ void drawLimit (Strip& strip, const Face& face)
 }
 
 template <typename Strip>
-void drawFace (Strip& strip, const Face& face)
+void drawFace (Strip& strip, const Face& face, dw::GeometryStamp& unlitLadder)
 {
     const bool compact = face.area.isEmpty();
     if (compact)
@@ -687,7 +705,7 @@ void drawFace (Strip& strip, const Face& face)
         const auto ladder = face.pill.reduced (kCompBarInsetX, 0)
             .withY (face.pill.y + kCompactCompHeaderHeight).withHeight (kCompBarHeight);
         paintFrame (pen, Box (face.pill).reduced (0.75f), true);
-        paintReductionLadder (pen, Box (ladder), face.bypassed, face.grTenths);
+        drawReductionLadder (pen, Box (ladder), unlitLadder, face.bypassed, face.grTenths);
         drawHeader (strip, face, true);
         strip.note ("comp", face.pill);
         strip.note ("gr", ladder);
@@ -699,7 +717,7 @@ void drawFace (Strip& strip, const Face& face)
         paintFrame (pen, panel, false);
         if (face.face == CompressorFace::vca)
             paintJewels (pen, Box (compFooterBounds (face.area)), face.vcaAbove);
-        paintReductionLadder (pen, Box (compBarBounds (face.area)), face.bypassed, face.grTenths);
+        drawReductionLadder (pen, Box (compBarBounds (face.area)), unlitLadder, face.bypassed, face.grTenths);
         drawHeader (strip, face, false);
         for (int i = 0; i < face.controlCount; ++i)
             drawControl (strip, face, face.controls[(std::size_t) i]);
@@ -823,7 +841,7 @@ void CompSection::draw (StripContext& strip)
         face.controls[2] = { &layout.vcaOutput, "vcaOutput", CompParamId::VcaOutput, narrow ? "OUT" : "OUTPUT", false, true, makeup };
         face.controlCount = 3;
     }
-    drawFace (strip, face);
+    drawFace (strip, face, unlitLadder);
 }
 
 void CompSection::stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model, int track) const
@@ -844,7 +862,7 @@ void BusCompSection::draw (BusContext& bus)
     face.keySource = strip.compKeySource.load (kRelaxed);
     face.keyListen = strip.compKeyListen.load (kRelaxed);
     outputControls (face, bus.layout);
-    drawFace (bus, face);
+    drawFace (bus, face, unlitLadder);
 }
 
 void BusCompSection::stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model, int bus) const
@@ -866,7 +884,7 @@ void MasterCompSection::draw (MasterContext& master)
     face.editor = EditorKind::masterComp;
     face.captionSize = 10.5f;
     outputControls (face, master.layout);
-    drawFace (master, face);
+    drawFace (master, face, unlitLadder);
 }
 
 void MasterCompSection::stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model,
