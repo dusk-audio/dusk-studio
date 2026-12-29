@@ -844,7 +844,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             FocusEvent event;
             event.focus = focused;
             event.mode = DGL::kCrossingNormal;
-            onFocusChanged (event);
+            applyFocus (event);
         }
 
     protected:
@@ -924,6 +924,13 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         }
 
         void onFocusChanged (const FocusEvent& event) override
+        {
+            // Keys for the shell are replayed here only while this is not focused.
+            if (! event.focus || ! owner.host.focusIsElsewhere())
+                applyFocus (event);
+        }
+
+        void applyFocus (const FocusEvent& event)
         {
             noteActivity ("a focus change");
             keyboardFocused = event.focus;

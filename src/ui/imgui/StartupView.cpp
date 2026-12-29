@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <iterator>
 #include <system_error>
 #include <utility>
 
@@ -220,6 +221,15 @@ public:
     // Escape skips the dialog rather than only closing it: the bootstrap default
     // session is what the DAW opens with, which is what skipping means.
     bool escapeDismisses() const override { return false; }
+
+    bool keepsKey (const KeyChord& chord) const override
+    {
+        static constexpr ImGuiKey kept[] { ImGuiKey_UpArrow, ImGuiKey_DownArrow, ImGuiKey_Enter,
+                                           ImGuiKey_KeypadEnter, ImGuiKey_Escape };
+        return ! chord.command() && ! chord.alt
+            && std::find (std::begin (kept), std::end (kept), chord.key) != std::end (kept);
+    }
+
     bool marksMissingGlyphs() const override { return true; }
     GlyphTally nameGlyphsForScenario() const override { return drawnNameGlyphs; }
 

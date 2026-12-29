@@ -922,6 +922,9 @@ canonical source.
 - **Blank panels in a virtual Mac.** A Mac without graphics acceleration, such
   as a virtual machine, showed the console and every other native panel empty.
   macOS' software renderer now draws them.
+- **Keys in the Startup dialog.** After a click beside the dialog, Up, Down,
+  Enter and Escape did nothing until you clicked in it again. They now work
+  wherever the last click landed.
 
 ## [0.16.0] - 2026-11-01
 

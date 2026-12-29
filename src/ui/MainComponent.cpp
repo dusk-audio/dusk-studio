@@ -1523,6 +1523,10 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
    #endif
     const bool modalUp = ! EmbeddedModal::activeModalStack().empty();
    #if DUSKSTUDIO_HAS_NATIVE_UI
+    // A press beside the startup dialog leaves it up and the window with the keyboard.
+    if (! modalUp && startupWindow != nullptr
+        && startupWindow->takeKeptKey (description, character))
+        return true;
     if (! modalUp && auxView != nullptr && engine.getStage() == AudioEngine::Stage::Aux)
         if (auto* lane = auxView->getLaneComponent (auxView->getActiveLane());
             lane != nullptr && lane->offerPanelKey (description, character, keyCode))

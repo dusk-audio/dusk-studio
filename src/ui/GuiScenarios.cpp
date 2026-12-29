@@ -1505,6 +1505,26 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) logTag; return false;
        #endif
     }
+    bool panelKeyboardFocus (const std::string& logTag, bool focused) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->keyboardFocusForScenario (focused);
+       #else
+        (void) logTag; (void) focused; return false;
+       #endif
+    }
+    std::optional<bool> focusWindowUnderPanelPointer (const std::string& logTag) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI && defined (__linux__)
+        if (nativeWaylandWindow()) return std::nullopt;
+        const auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr
+            && platform::focusParentUnderPointerThroughDisplayServer (window->nativeWindowHandleForScenario());
+       #else
+        (void) logTag; return std::nullopt;
+       #endif
+    }
     bool openAccessibilityFixture (const std::filesystem::path& directory) override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_ACCESSKIT
