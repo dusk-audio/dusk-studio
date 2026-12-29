@@ -5,9 +5,10 @@
 #include <chrono>
 
 using duskstudio::imgui::nextPumpAfter;
+using duskstudio::imgui::pumpDue;
 using std::chrono::milliseconds;
 
-TEST_CASE ("an embedded view's pump waits out only the part of a frame past its interval", "[ui][pacing]")
+TEST_CASE ("an embedded view shares the message thread with the shell", "[ui][pacing]")
 {
     const auto started = std::chrono::steady_clock::time_point {} + milliseconds (1000);
     const auto pumpAfter = [started] (int frameMs, int intervalMs)
@@ -32,5 +33,14 @@ TEST_CASE ("an embedded view's pump waits out only the part of a frame past its 
     {
         CHECK (pumpAfter (100, 16) == milliseconds (84));
         CHECK (pumpAfter (5000, 16) == milliseconds (84));
+    }
+
+    SECTION ("the shell dispatches a queued modifier and click before a due child pump")
+    {
+        const auto due = started + pumpAfter (40, 16);
+        CHECK_FALSE (pumpDue (started, due, false, false));
+        CHECK_FALSE (pumpDue (due, due, false, true));
+        CHECK (pumpDue (due, due, false, false));
+        CHECK (pumpDue (started, due, true, true));
     }
 }

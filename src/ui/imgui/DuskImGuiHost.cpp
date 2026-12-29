@@ -471,7 +471,15 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
     // requested close is not paced, so the teardown keeps its two prompt ticks.
     void timerCallback() override
     {
-        if (! closeRequested && std::chrono::steady_clock::now() < nextPumpAt)
+       #if defined (_WIN32)
+        // The child's filtered pump can take a click ahead of Alt in the
+        // shell's queue. Let the shell dispatch both in order and set focus.
+        static constexpr DWORD input = QS_KEY | QS_MOUSEBUTTON;
+        const bool shellInputPending = (HIWORD (::GetQueueStatus (input)) & input) != 0;
+       #else
+        static constexpr bool shellInputPending = false;
+       #endif
+        if (! pumpDue (std::chrono::steady_clock::now(), nextPumpAt, closeRequested, shellInputPending))
             return;
         if (! pumpEvents())
             return;
