@@ -37,6 +37,7 @@
  #include "imgui/VirtualKeyboardView.h"
  #include "NativeNotepadWindow.h"
  #include "imgui/DuskPanelWindow.h"
+ #include "imgui/PanelCover.h"
 #endif
 #include "NativeEditorEmbedScale.h"
 #include "DuskContextMenu.h"
@@ -3384,6 +3385,11 @@ bool MainComponent::openStartupPanel (std::vector<imgui::RecentSession> recents)
     startupDim->setNativeChildArea (logical.expanded (1));
     startupDim->onClick = [] {};
     topLevel->addAndMakeVisible (startupDim.get());
+    // Up before the dialog's own window, which then lies over it, and without a
+    // dismissal: a press on a panel behind the dialog must not close it either.
+    startupCover = std::make_unique<imgui::PanelCover> (
+        [this] { return startupDim != nullptr ? std::optional<float> (startupDim->alpha()) : std::nullopt; },
+        std::function<void()> {});
 
     const auto geometry = embedscale::childGeometryFor (*topLevel, logical);
     if (! startupWindow->open (parentHandle,

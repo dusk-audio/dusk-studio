@@ -31,6 +31,7 @@ namespace imgui
 {
 class DuskPanelWindow;
 class DuskPanelView;
+class PanelCover;
 class StartupView;
 class AudioEditorView;
 class PianoRollView;
@@ -622,6 +623,10 @@ private:
     imgui::StartupView* startupView = nullptr;
    #endif
     std::unique_ptr<class DimOverlay>    startupDim;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    // Dims the native panels along with startupDim, which paints only around them.
+    std::unique_ptr<imgui::PanelCover> startupCover;
+   #endif
     // onDone runs AFTER the async teardown completes, so a caller can open the
     // next UI (e.g. a session-load recovery prompt) without stacking it over
     // the still-present startup dialog.

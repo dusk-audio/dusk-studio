@@ -1513,6 +1513,90 @@ std::optional<ScenarioResult> runStartupRtlNames (GuiHost& host, ScenarioContext
    #endif
 }
 
+// The mini timeline is a native panel of its own, so the overlay the dialog puts over
+// the window paints only around it: it has to dim itself, and take no press, both when
+// it was open before the dialog and when it opens under one, as it does at launch.
+std::optional<ScenarioResult> runStartupDimsMiniTimeline (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    static constexpr const char* kStrip = "mini-timeline";
+    auto& transport = ctx.engine().getTransport();
+    if (! transport.isStopped() || ! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a stopped transport and no dialog");
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Recording);
+    const bool expanded = host.setTimelineShown (false);
+    ctx.cleanup ([&host, &transport, expanded, playhead = transport.getPlayhead()]
+    {
+        host.closeStartupDialog();
+        transport.setPlayhead (playhead);
+        host.setTimelineShown (expanded);
+    });
+    transport.setPlayhead (0);
+    const auto recent = ctx.tempDir() / "Recent";
+    std::filesystem::create_directories (recent);
+
+    const auto drawn = [&host] { return host.panelFrames (kStrip).value_or (0) > 0; };
+    const auto dimmed = [&host, drawn] { return drawn() && host.panelCoverDim (kStrip) > 0.5f; };
+    const auto clear = [&host, drawn] { return drawn() && host.panelCoverDim (kStrip) <= 0.0f; };
+    const auto pressed = static_cast<std::int64_t> (ctx.engine().getTimelineSampleRate() * 10.0);
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto step = [&steps] (int delay, std::function<void()> run, std::function<bool()> ready = {}, std::string timeout = {})
+    { steps->push_back ({ delay, std::move (run), std::move (ready), std::move (timeout), {}, kSettleBoundMs }); };
+    const auto pressUnder = [&host, &ctx, &transport, &step, dimmed, pressed] (const std::string& what)
+    {
+        step (0, [&host, &ctx, pressed]
+        { ctx.expect (host.clickMiniSample (pressed), "the mini timeline took no press"); }, dimmed, what + " did not dim");
+        step (500, [&host, &ctx, &transport, what]
+        {
+            ctx.expect (transport.getPlayhead() == 0, "a press on " + what + " moved the playhead");
+            ctx.expect (host.startupDialogOpen() && host.startupChoice().empty(),
+                        "a press on " + what + " closed the startup dialog");
+            ctx.expect (host.panelInput (kStrip, "hover"), what + " took no pointer");
+        });
+        step (1500, [&host, &ctx, what]
+        {
+            ctx.expect (host.miniTimelineTooltip().empty(),
+                        what + " showed the tooltip '" + host.miniTimelineTooltip() + "'");
+        });
+    };
+
+    step (0, [&host, &ctx, recent]
+    { ctx.expect (host.openStartupDialog ({ recent }, false), "the startup dialog did not open"); },
+        clear, "the mini timeline was not up and undimmed before the startup dialog");
+    pressUnder ("the mini timeline under the startup dialog");
+
+    step (0, [&host] { host.setTimelineShown (true); });
+    step (0, [&host] { host.setTimelineShown (false); },
+        [&host] { return ! host.panelFrames (kStrip).has_value(); },
+        "the mini timeline stayed open under the expanded timeline");
+    pressUnder ("a mini timeline opened under the startup dialog");
+
+    // The same pointer reaches it once the dialog has gone.
+    step (0, [&host] { host.closeStartupDialog(); });
+    step (0, [&host, &ctx]
+    { ctx.expect (host.panelInput (kStrip, "hover"), "the undimmed mini timeline took no pointer"); },
+        clear, "the mini timeline stayed dimmed after the startup dialog");
+    step (0, [&host, &ctx, pressed]
+    { ctx.expect (host.clickMiniSample (pressed), "the undimmed mini timeline took no press"); },
+        [&host] { return ! host.miniTimelineTooltip().empty(); }, "the undimmed mini timeline showed no tooltip");
+    step (0, [] {}, [&transport] { return transport.getPlayhead() != 0; },
+        "a press on the undimmed mini timeline did not move the playhead");
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar startupDimsMiniTimeline { Scenario {
+    "gui.startup_dims_mini_timeline", { "gui", "startup" }, Needs::Engine | Needs::Gui,
+    {}, {}, 45000, runStartupDimsMiniTimeline
+} };
+
 const ScenarioRegistrar startupNameGlyphs { Scenario {
     "gui.startup_name_glyphs", { "gui", "startup" }, Needs::Engine | Needs::Gui,
     {}, {}, 10000,

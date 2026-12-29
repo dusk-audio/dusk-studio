@@ -343,6 +343,8 @@ public:
     // The sample the mini timeline's open view ends at; -1 without one.
     virtual std::int64_t miniTimelineEnd() const = 0;
     virtual bool clickMiniSample (std::int64_t sample) = 0;
+    // The tooltip the mini timeline has the window show; empty while none shows.
+    virtual std::string miniTimelineTooltip() const = 0;
     virtual bool clickMiniMarker (int index) = 0;
     // A key at the mini timeline's native child, as a focused child receives it.
     virtual bool pressMiniKey (const std::string& description) = 0;

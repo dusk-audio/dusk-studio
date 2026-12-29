@@ -1267,6 +1267,10 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         return owner.miniTimeline != nullptr && owner.miniTimeline->clickSampleForScenario (sample);
     }
+    std::string miniTimelineTooltip() const override
+    {
+        return owner.miniTimeline != nullptr ? owner.miniTimeline->shellTooltipForScenario() : std::string {};
+    }
     bool clickMiniMarker (int index) override
     {
         return owner.miniTimeline != nullptr && owner.miniTimeline->clickMarkerForScenario (index);
