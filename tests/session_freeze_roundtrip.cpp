@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "session/FreezeFiles.h"
 #include "session/Session.h"
@@ -310,6 +311,7 @@ TEST_CASE ("Every freeze render has a name of its own that says whose it is", "[
 // without needing an audio device.
 TEST_CASE ("SessionSerializer round-trips track freeze state", "[session][serializer][freeze]")
 {
+    using duskstudio::HardwareInsertParams;
     using duskstudio::Session;
     using duskstudio::Track;
     using duskstudio::SessionSerializer;
@@ -327,6 +329,8 @@ TEST_CASE ("SessionSerializer round-trips track freeze state", "[session][serial
         t0.name = "Synth";
         t0.mode.store ((int) Track::Mode::Midi, std::memory_order_relaxed);
         t0.frozen.store (true, std::memory_order_relaxed);
+        t0.hardwareInsert.savedSelection = HardwareInsertParams::Selection::Hardware;
+        t0.hardwareInsert.enabled.store (true);
         t0.frozenAudioPath = wav.getFullPathName();
         t0.frozenRegion.file            = wav;
         t0.frozenRegion.lengthInSamples = 480000;
@@ -339,11 +343,31 @@ TEST_CASE ("SessionSerializer round-trips track freeze state", "[session][serial
 
         auto& r = b.track (0);
         REQUIRE (r.frozen.load (std::memory_order_relaxed));
+        REQUIRE (r.hardwareInsert.savedSelection == HardwareInsertParams::Selection::Hardware);
+        REQUIRE (r.hardwareInsert.enabled.load());
         REQUIRE (juce::File (r.frozenAudioPath) == wav);
         REQUIRE (r.frozenRegion.file == wav);
         REQUIRE (r.frozenRegion.lengthInSamples == 480000);
         REQUIRE (r.frozenRegion.numChannels == 2);
         REQUIRE (r.frozenRegion.timelineStart == 0);
+    }
+
+    SECTION ("live MIDI ignores a stale hardware selection but keeps the routing")
+    {
+        Session a;
+        auto& track = a.track (0);
+        track.mode.store ((int) Track::Mode::Midi);
+        track.hardwareInsert.savedSelection = HardwareInsertParams::Selection::Hardware;
+        track.hardwareInsert.enabled.store (true);
+        track.hardwareInsert.outputGainDb.store (-6.0f);
+        REQUIRE (SessionSerializer::save (a, target));
+
+        Session b;
+        REQUIRE (SessionSerializer::load (b, target));
+        const auto& hw = b.track (0).hardwareInsert;
+        REQUIRE_FALSE (hw.enabled.load());
+        REQUIRE (hw.savedSelection == HardwareInsertParams::Selection::Automatic);
+        REQUIRE_THAT (hw.outputGainDb.load(), Catch::Matchers::WithinAbs (-6.0f, 1e-6f));
     }
 
     SECTION ("frozen flag is dropped when the baked WAV is missing")
@@ -353,6 +377,8 @@ TEST_CASE ("SessionSerializer round-trips track freeze state", "[session][serial
         auto& t0 = a.track (0);
         t0.mode.store ((int) Track::Mode::Midi, std::memory_order_relaxed);
         t0.frozen.store (true, std::memory_order_relaxed);
+        t0.hardwareInsert.savedSelection = HardwareInsertParams::Selection::Hardware;
+        t0.hardwareInsert.enabled.store (true);
         t0.frozenAudioPath = wav.getFullPathName();
         t0.frozenRegion.file            = wav;
         t0.frozenRegion.lengthInSamples = 480000;
@@ -365,6 +391,8 @@ TEST_CASE ("SessionSerializer round-trips track freeze state", "[session][serial
         REQUIRE (SessionSerializer::load (b, target));
         auto& r = b.track (0);
         REQUIRE_FALSE (r.frozen.load (std::memory_order_relaxed));
+        REQUIRE (r.hardwareInsert.savedSelection == HardwareInsertParams::Selection::Automatic);
+        REQUIRE_FALSE (r.hardwareInsert.enabled.load());
         // Dropping the flag isn't enough — the stale baked-WAV payload must be reset too,
         // or a later re-freeze / save could resurrect the missing file.
         REQUIRE (r.frozenAudioPath.isEmpty());

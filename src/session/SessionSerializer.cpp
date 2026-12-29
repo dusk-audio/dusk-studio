@@ -3,6 +3,7 @@
 #include "CompMigration.h"
 #include "MidiBindingState.h"
 #include "SessionBackups.h"
+#include "TrackInsertReferences.h"
 #include "../foundation/AtomicFile.h"
 #include "../foundation/Fs.h"
 #include "../foundation/Json.h"
@@ -67,6 +68,22 @@ using juce::File;
 using juce::String;
 
 inline std::string toStd (const String& s) { return s.toStdString(); }
+
+void writeInsertSelection (JObj& hardware, HardwareInsertParams::Selection selection)
+{
+    if (selection == HardwareInsertParams::Selection::Hardware) hardware["selection"] = "hardware";
+    if (selection == HardwareInsertParams::Selection::Plugin) hardware["selection"] = "plugin";
+    if (selection == HardwareInsertParams::Selection::Empty) hardware["selection"] = "empty";
+}
+
+HardwareInsertParams::Selection readInsertSelection (const nlohmann::json& hardware)
+{
+    const auto choice = json::getString (hardware, "selection");
+    if (choice == "hardware") return HardwareInsertParams::Selection::Hardware;
+    if (choice == "plugin") return HardwareInsertParams::Selection::Plugin;
+    if (choice == "empty") return HardwareInsertParams::Selection::Empty;
+    return HardwareInsertParams::Selection::Automatic;
+}
 
 using Lv2ModelFields = std::array<std::string, 3>;
 
@@ -163,7 +180,7 @@ std::optional<Vst3BindingParameter> migrateLegacyVst3Slot (nlohmann::json& slot)
 // Loader rejects sessions with version > kFormatVersion (newer Dusk Studio
 // can read older files via migrateSession; older Dusk Studio refusing
 // newer files is safer than silently dropping fields).
-constexpr int kFormatVersion = 18;
+constexpr int kFormatVersion = 19;
 
 inline bool hasTakeProvenance (const TakeProvenance& provenance) noexcept
 {
@@ -753,6 +770,26 @@ void migrateAudioTakeHistoryToTrackTakes (nlohmann::json& root)
 }
 } // namespace
 
+std::string trackAudioUnitId (const Track& track)
+{
+    return toStd (track.nativeAuIdentifier);
+}
+
+void setTrackAudioUnitId (Track& track, const std::string& identifier)
+{
+    track.nativeAuIdentifier = identifier;
+}
+
+std::string trackSoundfontPath (const Track& track)
+{
+    return toStd (track.nativeMultisamplePath);
+}
+
+void setTrackSoundfontPath (Track& track, const std::string& path)
+{
+    track.nativeMultisamplePath = path;
+}
+
 // Forward-migrate `root` from a known older version to kFormatVersion
 // by mutating in place. Add cases as the format evolves:
 //   case 1: do_v1_to_v2 (root); ++v; break;
@@ -951,6 +988,13 @@ bool migrateSession (nlohmann::json& root, int from)
                 // Earlier readers drop the mark on a take recorded with PRINT.
                 // Older files carry none, so their takes load unmarked.
                 if (root.is_object()) root["version"] = 18;
+                ++v;
+                break;
+
+            case 18:
+                // Earlier readers infer the active insert and apply one
+                // plug-in parameter number to every MIDI bank.
+                if (root.is_object()) root["version"] = 19;
                 ++v;
                 break;
 
@@ -1256,14 +1300,14 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
         obj["native_vst3_plugin"] = t.nativeVst3PluginId;
         obj["native_vst3_state"]  = t.nativeVst3StateBase64;
     }
-    if (t.nativeAuIdentifier.isNotEmpty())
+    if (const auto identifier = trackAudioUnitId (t); ! identifier.empty())
     {
-        obj["native_au_identifier"] = toStd (t.nativeAuIdentifier);
+        obj["native_au_identifier"] = identifier;
         obj["native_au_state"]      = t.nativeAuStateBase64;
     }
-    if (t.nativeMultisamplePath.isNotEmpty() || t.nativeMultisampleLocator)
+    if (const auto soundfont = trackSoundfontPath (t); ! soundfont.empty() || t.nativeMultisampleLocator)
     {
-        obj["native_multisample_path"]  = toStd (t.nativeMultisamplePath);
+        obj["native_multisample_path"]  = soundfont;
         obj["native_multisample_state"] = t.nativeMultisampleStateBase64;
         if (t.nativeMultisampleLocator)
             obj["native_multisample_managed"] = sfz::locatorToJson (*t.nativeMultisampleLocator);
@@ -1356,6 +1400,7 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     {
         JObj hwi;
         hwi["enabled"] = t.hardwareInsert.enabled.load();
+        writeInsertSelection (hwi, t.hardwareInsert.savedSelection);
         const auto& routing = t.hardwareInsert.routing.current();
         hwi["output_ch_l"]     = routing.outputChL;
         hwi["output_ch_r"]     = routing.outputChR;
@@ -1924,9 +1969,9 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     t.nativeVst3Path        = json::getString (v, "native_vst3_path");
     t.nativeVst3PluginId    = json::getString (v, "native_vst3_plugin");
     t.nativeVst3StateBase64 = json::getString (v, "native_vst3_state");
-    t.nativeAuIdentifier    = json::getString (v, "native_au_identifier");
+    setTrackAudioUnitId (t, json::getString (v, "native_au_identifier"));
     t.nativeAuStateBase64   = json::getString (v, "native_au_state");
-    t.nativeMultisamplePath        = json::getString (v, "native_multisample_path");
+    setTrackSoundfontPath (t, json::getString (v, "native_multisample_path"));
     t.nativeMultisampleStateBase64 = json::getString (v, "native_multisample_state");
     t.nativeMultisampleLocator = sfz::locatorFromJson (json::child (v, "native_multisample_managed"));
     t.builtinUnitId      = json::getString (v, "builtin_id");
@@ -2095,6 +2140,13 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     // the flag - inheriting the prior session's enabled insert would
     // route audio out to hardware this session never asked for.
     t.hardwareInsert.enabled.store (json::getBool (json::child (v, "hardware_insert"), "enabled", false));
+    t.hardwareInsert.savedSelection = readInsertSelection (json::child (v, "hardware_insert"));
+    if (! t.frozen.load (std::memory_order_relaxed)
+        && t.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Midi)
+    {
+        t.hardwareInsert.savedSelection = HardwareInsertParams::Selection::Automatic;
+        t.hardwareInsert.enabled.store (false, std::memory_order_relaxed);
+    }
     if (json::has (v, "hardware_insert"))
     {
         const auto& hwi = json::child (v, "hardware_insert");
@@ -2504,6 +2556,7 @@ juce::String SessionSerializer::serialize (const Session& s)
             JObj hwi;
             const auto& hw = lane.hardwareInserts[(size_t) p];
             hwi["enabled"] = hw.enabled.load();
+            writeInsertSelection (hwi, hw.savedSelection);
             const auto& routing = hw.routing.current();
             hwi["output_ch_l"]     = routing.outputChL;
             hwi["output_ch_r"]     = routing.outputChR;
@@ -3080,6 +3133,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
                     // Same default-off rationale as the track hardware_insert.
                     lane.hardwareInserts[(size_t) p].enabled.store (
                         json::getBool (json::child (sv, "hardware_insert"), "enabled", false));
+                    lane.hardwareInserts[(size_t) p].savedSelection = readInsertSelection (json::child (sv, "hardware_insert"));
                     if (json::has (sv, "hardware_insert"))
                     {
                         const auto& hwi = json::child (sv, "hardware_insert");
@@ -3641,7 +3695,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
                 if (json::has (v, "button_mode"))
                     b.buttonMode = (MidiButtonMode) jlimit (0, 1, json::getInt (v, "button_mode", 0));
                 if (! readControllerSource (v, b)) continue;
-                readVst3BindingParameters (v, b);
+                readPluginBindingParameters (v, b);
                 if (! b.isValid())
                     continue;
 #if DUSKSTUDIO_HAS_NATIVE_VST3

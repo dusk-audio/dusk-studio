@@ -170,6 +170,16 @@ struct HardwareInsertRouting
 // AtomicSnapshot acquire on routing.
 struct HardwareInsertParams
 {
+    // Session snapshot only. The live strip owns the crossfade and the requested mode.
+    enum class Selection { Automatic, Hardware, Plugin, Empty };
+    Selection savedSelection = Selection::Automatic;
+    Selection selectionForSave (bool hardware, bool empty) const noexcept
+    {
+        if (hardware) return Selection::Hardware;
+        if (empty && savedSelection == Selection::Empty) return Selection::Empty;
+        if (enabled.load (std::memory_order_relaxed)) return empty ? Selection::Empty : Selection::Plugin;
+        return Selection::Automatic;
+    }
     std::atomic<bool>                     enabled { false };
     AtomicSnapshot<HardwareInsertRouting> routing;
 
@@ -1201,8 +1211,6 @@ struct Track
     bool hasDefaultName (int slot) const;
     ChannelStripParams strip;
 
-    // The slot's audio mode (Plugin vs Hardware) lives on the strip;
-    // this is just the param state, zero-cost-when-idle.
     HardwareInsertParams hardwareInsert;
 
     std::atomic<int> mode { (int) Mode::Mono };
@@ -1509,8 +1517,7 @@ struct AuxLane
     std::uint32_t colour = 0;  // 0xAARRGGBB
     AuxLaneParams params;
 
-    // Per-slot plugin state. Slot's audio mode (Plugin vs Hardware)
-    // lives on the strip; Session just persists param values.
+    // Per-slot plugin state.
     std::array<std::optional<PluginDescriptor>, AuxLaneParams::kMaxLanePlugins> pluginDescriptor;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> pluginLegacyDescriptionXml;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> pluginStateBase64;

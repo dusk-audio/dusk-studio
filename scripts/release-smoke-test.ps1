@@ -105,13 +105,27 @@ try {
     if ($null -eq $exe) {
         Write-Fail 'no DuskStudio.exe in the extracted MSI'
     } else {
-        $reported = (& $exe.FullName --version 2>&1 | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0) {
-            Write-Fail "--version exited $LASTEXITCODE"
-        } elseif ($reported -like "*$ExpectedVersion*") {
-            Write-Pass "--version reports $ExpectedVersion"
-        } else {
-            Write-Fail "--version reported `"$reported`", expected $ExpectedVersion"
+        $startInfo = [System.Diagnostics.ProcessStartInfo]::new($exe.FullName, '--version')
+        $startInfo.UseShellExecute = $false
+        $startInfo.RedirectStandardOutput = $true
+        $app = [System.Diagnostics.Process]::Start($startInfo)
+        try {
+            $stdout = $app.StandardOutput.ReadToEndAsync()
+            if (-not $app.WaitForExit(30000)) {
+                $app.Kill()
+                [void]$app.WaitForExit(5000)
+                Write-Fail '--version did not terminate within 30s'
+            } elseif ($app.ExitCode -ne 0) {
+                Write-Fail "--version exited $($app.ExitCode)"
+            } elseif (-not $stdout.Wait(5000)) {
+                Write-Fail '--version output did not close'
+            } elseif (($stdout.Result -split '\r?\n') -ccontains "Dusk Studio $ExpectedVersion") {
+                Write-Pass "--version reports $ExpectedVersion"
+            } else {
+                Write-Fail "--version reported `"$($stdout.Result.Trim())`", expected $ExpectedVersion"
+            }
+        } finally {
+            $app.Dispose()
         }
     }
 }

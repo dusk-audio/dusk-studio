@@ -23,7 +23,7 @@ import base64
 import json
 import os
 from pathlib import Path
-import re
+import shlex
 import subprocess
 import sys
 import time
@@ -63,11 +63,10 @@ class MacDesktop:
     # Apple's "Your screen is being controlled" bubble covers the top right corner
     # for this long after a connection.
     BUBBLE_SECONDS = 25
-    ALLOW = (1019, 408)
 
     def __init__(self, host, pictures):
         import vnc
-        self.vnc, self.pictures = vnc, pictures
+        self.pictures = pictures
         self.ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host]
         user, _, name = host.rpartition("@")
         self.position, self.shifted, self.clipboard = (0, 0), False, None
@@ -95,46 +94,20 @@ class MacDesktop:
     def locked(self):
         return "yes" in self.remote('ioreg -n Root -d1 | grep -q "CGSSessionScreenIsLocked\\"=Yes" && echo yes')
 
-    def prepare(self, launcher, env):
-        """A new build asks for the microphone at its first start, over whatever is
-        under the pointer. That start happens here, and only that prompt is
-        answered, with Allow."""
-        app = subprocess.Popen([launcher], env=dict(os.environ, **env, DUSK_REAL_INPUT_PLAIN_START="1"),
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        try:
-            pid = app.stdout.readline().strip().removeprefix("pid ")
-            if not pid.isdigit():
-                raise Failure("the app did not start on the Mac")
-            clicks, deadline = 0, time.monotonic() + 60
-            while time.monotonic() < deadline:
-                log = self.remote(f"""log show --last 2m --style compact --predicate 'process == "tccd" AND """
-                                  f"""eventMessage CONTAINS "msgID={pid}."' 2>/dev/null | grep AUTHREQ_""")
-                asked = set(re.findall(r"AUTHREQ_(?:CTX|PROMPTING): msgID=([0-9.]+),.*service=kTCCServiceMicrophone", log))
-                # authValue 1 is "not decided yet": the prompt is what decides it.
-                answers = [value for msg, value in re.findall(r"AUTHREQ_RESULT: msgID=([0-9.]+), authValue=(\d+)", log)
-                           if msg in asked and value != "1"]
-                if answers:
-                    if answers[-1] != "2":
-                        raise Failure("the microphone is denied for this build: tccutil reset Microphone audio.dusk.studio")
-                    return
-                prompting = re.search(r"AUTHREQ_PROMPTING: msgID=[0-9.]+, service=kTCCServiceMicrophone,", log)
-                if prompting and clicks < 3 and self.press_allow():
-                    clicks += 1
-                time.sleep(1)
-            raise Failure("no microphone decision within 60 s; see the pictures")
-        finally:
-            app.terminate()
-            app.wait(timeout=30)
-
-    def press_allow(self):
-        from PIL import Image
-        shot = self.pictures.name("prompt")
-        self.client.captureScreen(str(shot))
-        with Image.open(shot) as image:
-            if self.vnc.check_allow(image.convert("RGB"), *self.ALLOW):
-                return False
-        self.vnc.press_prompt(self.client, *self.ALLOW)
-        return True
+    def prepare(self, env):
+        mac = HERE / "mac"
+        request = {"app": env["DUSK_REAL_INPUT_APP"], "launcher": (mac / "own-app.c").read_text(),
+                   "prompts": (mac / "allow-prompts.js").read_text()}
+        log = self.pictures.folder / "prompts.log"
+        command = shlex.join(["python3", "-c", (mac / "microphone.py").read_text()])
+        with log.open("w") as actions:
+            try:
+                response = subprocess.run([*self.ssh, command], input=json.dumps(request), text=True,
+                                          stdout=actions, stderr=subprocess.STDOUT, timeout=90)
+            except subprocess.TimeoutExpired as error:
+                raise Failure(f"microphone start exceeded 90 s, see {log}") from error
+        if response.returncode:
+            raise Failure(f"the Mac did not confirm microphone access, see {log}")
 
     def begin(self):
         self.client.mouseMove(960, 700)
@@ -208,7 +181,7 @@ class WindowsGuest:
         self.ssh = ["ssh", "-i", self.KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host]
         self.size, self.position, self.clips = None, (0, 0), 0
 
-    def prepare(self, launcher, env):
+    def prepare(self, env):
         pass
 
     def begin(self):
@@ -312,6 +285,16 @@ class Runner:
         except Failure as error:
             status, output = -1, (folder / self.args.system / "app.out").read_text(errors="replace")
             trouble = str(error)
+        finally:
+            if self.args.system == "mac":
+                errors = (folder / "mac/app.err").read_text(errors="replace")
+                events = [line.removeprefix("[mac-permission] ") for line in errors.splitlines()
+                          if line.startswith("[mac-permission] ")]
+                with (self.work / "prompts.log").open("a") as actions:
+                    for event in events:
+                        print(event, file=actions)
+                if not trouble and not any('"action":"watching"' in event for event in events):
+                    trouble = "no permission helper log for this app"
         done = gui_parts.Launch(cases, output, status, 0)
         if not trouble and not done.ended_well():
             trouble = f"the app ended with status {status}"
@@ -327,7 +310,7 @@ class Runner:
 
     def run_all(self, cases, skips):
         rows, unsteady, faults = {}, [], []
-        self.device.prepare(self.launcher, self.env)
+        self.device.prepare(self.env)
         for start in range(0, len(cases), self.args.group):
             names = cases[start:start + self.args.group]
             done, trouble = self.run(f"group{start // self.args.group + 1}", names)
@@ -375,17 +358,23 @@ def main(argv):
     parser.add_argument("--host", required=True, help="user@host for ssh")
     parser.add_argument("--group", type=int, default=8, help="cases to one app start")
     parser.add_argument("--pictures", action="store_true", help="a picture after every press and key")
+    parser.add_argument("--microphone-only", action="store_true",
+                        help="only answer the microphone prompt a new build raises on the Mac, and run no case")
     parser.add_argument("case", nargs="*")
     args = parser.parse_args(argv)
     needing = [case for case, reason in gui_parts.read_skips("windows").items() if reason == NEEDS_DRIVER]
     cases = args.case or needing
-    if not cases:
+    if not cases and not args.microphone_only:
         raise Failure("no case to run")
     # The app's own machine has a display; nothing here opens a window on this one.
     os.environ["DISPLAY"] = "none"
     os.environ.pop("WAYLAND_DISPLAY", None)
     runner = Runner(args)
     try:
+        if args.microphone_only:
+            runner.device.prepare(runner.env)
+            print("the app may use the microphone")
+            return 0
         return runner.run_all(cases, gui_parts.read_skips(args.system + "-real-input"))
     finally:
         runner.device.close()

@@ -5,7 +5,7 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.18.0] - 2026-12-27
+## [0.18.0] - 2026-12-28
 
 ### Added
 
@@ -192,9 +192,11 @@ canonical source.
 - **MIDI bindings.** Controller presets can select a source bank with CC 0,
   restrict a mapping to a MIDI input and adjust the response curve. The
   TASCAM DP-24 preset maps fader and pan for 24 tracks and the stereo master fader.
-- **Session format 18.** Saves and autosaves protect the mark on takes
-  recorded with PRINT, a track's recording and mixing settings, banked MIDI
-  bindings and Digital compressor settings from older readers. Sessions store
+  Export writes version 4 to keep plug-in mappings for each bank.
+  Presets from versions 1 through 3 still load.
+- **Session format 19.** Saves and autosaves protect the mark on takes
+  recorded with PRINT, a track's recording and mixing settings, the active insert,
+  banked MIDI bindings and Digital compressor settings from older readers. Sessions store
   Multi-Comp 2's settings for every compressor, the mastering multiband's
   band settings included, which were
   lost when a session was reopened before, along with the channel EQ's
@@ -458,6 +460,43 @@ canonical source.
 - **Changing sessions could leave an export open on a hidden page.** A
   finished export now closes when another session opens. A browser left
   open in the previous session can no longer load or render the new mix.
+- **A plug-in could take over a hardware insert.** Saving and reopening a
+  track or aux lane keeps the selected hardware route. Its label, menu and
+  controls follow that route even while the previous plug-in is loaded.
+  Removing the hardware leaves the track's slot empty. Switching back to
+  a plug-in stops the warning about that hardware on an offline bounce.
+- **Refusing an instrument could discard the previous effect.** The
+  picker keeps the previous insert when it can tell before loading that
+  the chosen plug-in is the wrong kind. Changing between audio and MIDI
+  cancels incompatible picks and protects inserts still being restored.
+- **Banked MIDI Learn could move the first knob on the plug-in.** It now
+  learns the control you touched on the track you clicked. Opening an old
+  built-in preset updates the knob assignment for its bank alone. If the
+  audio device has yet to start, a binding import or export that could mix
+  up the old and new knobs asks you to try again once it starts.
+  Moving tracks, Undo and Redo also wait if the move could change which
+  controls those bindings drive.
+- **Clone Track could bring back a previous insert.** Cloning before the
+  next save now keeps the plug-in you picked. If a new plug-in failed to
+  load and left the slot empty, the copy also leaves it empty. If a plug-in
+  is still loading, wait for it to finish and try the clone again.
+- **An insert could go missing before the audio device opened.** Save and
+  Autosave keep built-in units on tracks and aux lanes. Clone Track and
+  Undo keep the inserts that are waiting for the device. Opening an older
+  preset keeps its MIDI knobs on the same controls and leaves the session
+  clean until you make an edit.
+- **A soundfont could finish loading over a cloned insert.** Cloning onto
+  the track cancels that load. A pick refused because the track is not ready
+  or the plug-in is the wrong kind lets the soundfont finish loading.
+- **An old plug-in could return on another computer.** Choosing a new
+  plug-in on a track or aux lane could leave an unavailable effect in
+  the saved session, even if the slot appeared empty. Opening the session
+  on a computer that supported the old effect could bring it back.
+- **Clone Track could lose an insert when a session changed computers.** A
+  plug-in format unavailable on the second computer could leave the old insert
+  on the destination track. It could then play instead of the copy on the
+  first computer. A build without LV2 support now stops the clone if either
+  track has an LV2 insert, so it can keep the files needed for Undo.
 - **An LV2 plug-in could come back with another file.** Two files of one name
   from different folders could change places in it at the second save, and a
   duplicated track could take the wrong one of them. Cloning an offline

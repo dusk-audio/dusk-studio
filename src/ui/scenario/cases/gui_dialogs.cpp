@@ -8,6 +8,7 @@
 #include "../../../session/SessionSerializer.h"
 #include "../../PluginPickerModel.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -142,6 +143,16 @@ std::optional<ScenarioResult> runDialogRealPicks (GuiHost& host, ScenarioContext
    #endif
 }
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
+void keepHardwareMode (ScenarioContext& ctx, HardwareInsertParams& insert, std::atomic<int>& mode)
+{
+    ctx.keep (mode);
+    ctx.keep (insert.enabled);
+    // The autosave before cleanup also copies the live mode into the session.
+    ctx.cleanup ([&insert, selection = insert.savedSelection] { insert.savedSelection = selection; });
+}
+#endif
+
 // A hardware insert's panel, worked with real pointer and keyboard input as a strip's
 // dialog and inline in an aux lane. On the strip, a mono track: a drag sets the output
 // volume, the Output box's list picks the first pair, Mono turns the patch into single
@@ -176,11 +187,10 @@ std::optional<ScenarioResult> runHardwareInsertRealPicks (GuiHost& host, Scenari
     if (track.frozen.load()) return ScenarioResult::skip ("requires an unfrozen first track");
     auto& insert = track.hardwareInsert;
     auto& laneInsert = ctx.session().auxLane (0).hardwareInserts[0];
-    ctx.keep (ctx.engine().getChannelStrip (0).insertMode);
-    ctx.keep (ctx.engine().getAuxLaneStrip (0).insertMode[0]);
+    keepHardwareMode (ctx, insert, ctx.engine().getChannelStrip (0).insertMode);
+    keepHardwareMode (ctx, laneInsert, ctx.engine().getAuxLaneStrip (0).insertMode[0]);
     for (auto* params : { &insert, &laneInsert })
     {
-        ctx.keep (params->enabled);
         ctx.keep (params->outputGainDb);
         ctx.keep (params->inputGainDb);
         ctx.keep (params->dryWet);
@@ -928,13 +938,17 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     const auto held = std::make_shared<bool> (false);
     ctx.keep (keys.strip.mute);
     ctx.keep (keys.strip.compEnabled);
+    auto& auxRoute = session.auxLane (0).hardwareInserts[0];
+    auto& auxMode = engine.getAuxLaneStrip (0).insertMode[0];
+    keepHardwareMode (ctx, auxRoute, auxMode);
+    auxMode.store (AuxLaneStrip::kInsertHardware);
+    auxRoute.enabled.store (false);
     keys.strip.mute.store (false);
-    ctx.cleanup ([&host, &engine, &session, &keys, &pad, held, mode = pad.mode.load(), regions = pad.midiRegions.current()]
+    ctx.cleanup ([&host, &engine, &session, &pad, held, mode = pad.mode.load(), regions = pad.midiRegions.current()]
     {
         engine.cancelNativeMultisampleLoad (1);
         if (std::exchange (*held, false)) engine.setAssetRenderActive (false);
         session.setTrackKeySource (0, ChannelStripParams::kNoKeySource);
-        keys.hardwareInsert.enabled.store (false);
         pad.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (regions));
         if (auto* restored = host.strip (1)) restored->restoreTrackMode (mode);
     });
@@ -997,12 +1011,12 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     };
     // Nothing is known about a soundfont while another one loads, so the question about
     // hardware comes first, and the load ends under it.
-    const auto beginWhileLoading = [&ctx, &engine, &keys, steps, held, soundfont] (const std::function<void()>& start)
+    const auto beginWhileLoading = [&ctx, &engine, &auxRoute, steps, held, soundfont] (const std::function<void()>& start)
     {
-        steps->push_back ({ 300, [&ctx, &engine, &keys, held, soundfont, start]
+        steps->push_back ({ 300, [&ctx, &engine, &auxRoute, held, soundfont, start]
         {
             takeSoundfontOffline (engine, 0);
-            keys.hardwareInsert.enabled.store (true);
+            auxRoute.enabled.store (true);
             engine.setAssetRenderActive (true);
             *held = true;
             ctx.expect (engine.requestNativeMultisampleLoad (1, soundfont, {}, [&ctx] (bool ok, std::string error)
@@ -1052,10 +1066,10 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     answer ("Bounce stems with an answer about the hardware", offline (kKeys), "Cancel");
     leftAlone ("Bounce stems", stem);
 
-    steps->push_back ({ 0, [&host, &ctx, &keys]
+    steps->push_back ({ 0, [&host, &ctx, &keys, &auxRoute]
     {
         keys.strip.mute.store (true);
-        keys.hardwareInsert.enabled.store (false);
+        auxRoute.enabled.store (false);
         ctx.expect (host.pressPeerKey (commandChord ('b'), 'b'), "the window did not handle Cmd+B");
     } });
     steps->push_back ({ 700, [&host, &ctx]
@@ -1067,15 +1081,15 @@ std::optional<ScenarioResult> runBounceAsksAgain (GuiHost& host, ScenarioContext
     answer ("Bounce", { "Replace file?", "This file already exists and will be replaced:\n\nMix.wav\n\nContinue?" }, "Replace",
             [&keys] { keys.strip.mute.store (false); });
     answer ("Bounce with the track unmuted", offline (kKeys), "Render without them",
-            [&keys] { keys.hardwareInsert.enabled.store (true); });
+            [&auxRoute] { auxRoute.enabled.store (true); });
     answer ("Bounce with the insert switched on", hardware, "Offline");
     steps->push_back ({ 0, [&ctx, bounce]
     { ctx.expect (fileBytes (bounce) != kFinished, "Bounce with every question answered did not write Mix.wav"); },
        [&host] { return host.clickModalButton ("Close"); }, "Bounce with every question answered did not finish", {}, kFreezeBoundMs });
 
-    steps->push_back ({ 300, [&host, &keys, &engine, &ctx]
+    steps->push_back ({ 300, [&host, &auxRoute, &engine, &ctx]
     {
-        keys.hardwareInsert.enabled.store (false);
+        auxRoute.enabled.store (false);
         ctx.expect (takeSoundfontOffline (engine, 1), "Pad had no soundfont to take offline");
         host.pressStripPrint (0);
     } });
@@ -1112,8 +1126,7 @@ ScenarioResult runHardwareInsertCloseStopsFollowing (GuiHost& host, ScenarioCont
     if (strip == nullptr) return ScenarioResult::fail ("the first strip is unavailable");
     auto& engine = ctx.engine();
     auto& insert = ctx.session().track (0).hardwareInsert;
-    ctx.keep (engine.getChannelStrip (0).insertMode);
-    ctx.keep (insert.enabled);
+    keepHardwareMode (ctx, insert, engine.getChannelStrip (0).insertMode);
     keepStage (host, ctx);
     ctx.cleanup ([&host] { drainModals (host); });
     host.switchToStage (GuiHost::Stage::Recording);

@@ -29,7 +29,7 @@ cases.forEach(function ([text, names, expected]) {
     assert.equal(context.permissionService(text, names), expected, text);
 });
 
-function ownedRun(actualPath, bundle, extraApps = []) {
+function ownedRun(actualPath, bundle, extraApps = [], registeredAt = 0) {
     let clicks = 0, now = 0, inspections = 0;
     const expected = "/validation/DuskStudio.app/Contents/MacOS/DuskStudio";
     const app = {executableURL: {path: actualPath}, bundleIdentifier: bundle,
@@ -49,7 +49,9 @@ function ownedRun(actualPath, bundle, extraApps = []) {
         $: {AXIsProcessTrusted: () => true,
             NSString: {stringWithContentsOfFileEncodingError: () => "123"},
             NSRunningApplication: {runningApplicationWithProcessIdentifier: () => app},
-            NSWorkspace: {sharedWorkspace: {runningApplications: {js: [app, ...extraApps]}}}},
+            NSWorkspace: {sharedWorkspace: {runningApplications: {
+                get js() { return now >= registeredAt ? [app, ...extraApps] : []; }
+            }}}},
         Application: () => ({processes: {whose: () => () => [{windows: () => [window]}]}}),
         Date: {now: () => now}, delay: seconds => { now += seconds * 1000; }});
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../scripts/regress/mac/allow-prompts.js"), "utf8"), sandbox);
@@ -61,6 +63,13 @@ function ownedRun(actualPath, bundle, extraApps = []) {
 const owned = ownedRun("/validation/DuskStudio.app/Contents/MacOS/DuskStudio", "audio.dusk.studio");
 assert.equal(owned.error, undefined);
 assert.equal(owned.clicks, 1);
+const delayed = ownedRun("/validation/DuskStudio.app/Contents/MacOS/DuskStudio", "audio.dusk.studio", [], 50);
+assert.equal(delayed.error, undefined);
+assert.equal(delayed.clicks, 1);
+const absent = ownedRun("/validation/DuskStudio.app/Contents/MacOS/DuskStudio", "audio.dusk.studio", [], Infinity);
+assert.match(String(absent.error), /bounded lifetime/);
+assert.equal(absent.clicks, 0);
+assert.equal(absent.inspections, 0);
 for (const [actualPath, bundle] of [
     ["/other/DuskStudio.app/Contents/MacOS/DuskStudio", "audio.dusk.studio"],
     ["/validation/DuskStudio.app/Contents/MacOS/DuskStudio", "other.application"]
@@ -84,4 +93,4 @@ for (const missing of [undefined, {}]) {
     context.$ = {NSRunningApplication: {runningApplicationWithProcessIdentifier: () => missing}};
     assert.equal(context.validationApplication(123, "/validation/DuskStudio.app/Contents/MacOS/DuskStudio"), null);
 }
-console.log(cases.length + " permission scope, 5 process ownership and 2 process exit checks passed");
+console.log(cases.length + " permission scope, 7 process ownership and 2 process exit checks passed");

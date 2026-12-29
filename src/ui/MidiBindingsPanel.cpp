@@ -1,8 +1,10 @@
 #include "MidiBindingsPanel.h"
+#include "Alerts.h"
 #include "DuskAlerts.h"
 #include "DuskFileBrowser.h"
 #include "SaveTargetChecks.h"
 #include "../engine/AudioEngine.h"
+#include "../engine/MidiBindingMigration.h"
 #include "../session/Session.h"
 #include "../session/MidiBindings.h"
 #include "../foundation/Fs.h"
@@ -14,6 +16,13 @@ namespace
 {
 template <typename Target>
 auto safePointer (Target* target) { return juce::Component::SafePointer<Target> (target); }
+
+bool checkPresetBindings (const AudioEngine& engine, const std::vector<MidiBinding>& bindings, const char* title)
+{
+    if (canTransferMidiBindingsPreset (engine, bindings)) return true;
+    alerts::info (title, "An older built-in is waiting for the audio device to start. Try again after it starts.");
+    return false;
+}
 } // namespace
 
 MidiBindingsPanel::Row::Row()
@@ -201,7 +210,9 @@ void MidiBindingsPanel::exportPreset()
         {
             auto* panel = safe.getComponent();
             if (panel == nullptr) return;
-            const auto json = serializeBindingsPreset (panel->session.midiBindings.current());
+            const auto& bindings = panel->session.midiBindings.current();
+            if (! checkPresetBindings (panel->engine, bindings, "Export failed")) return;
+            const auto json = serializeBindingsPreset (bindings);
             if (! target.replaceWithText (json))
             {
                 if (auto* tlw = panel->getTopLevelComponent())
@@ -247,6 +258,7 @@ void MidiBindingsPanel::importPreset()
                                         "version of Dusk Studio.");
             return;
         }
+        if (! checkPresetBindings (self->engine, *parsed, "Import failed")) return;
         // An empty parsed vector is a valid "clear all bindings" preset.
         self->session.midiBindings.mutate (
             [&parsed] (std::vector<MidiBinding>& binds)

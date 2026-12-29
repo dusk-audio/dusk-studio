@@ -3,10 +3,11 @@
 # With --dmg or --release-run it hands over to mac-package.sh, which tests a
 # release disk image instead of a source build; --window-activation-only goes
 # there too, for those cases alone against the app already installed.
-# --hands-on is what GitHub's Macs cannot do: it builds the app only and runs the
-# real-input cases in the node's desktop session, with the node's own mouse and
-# keyboard through Screen Sharing. --gui-scenarios adds the window suite to the
-# source leg, for when GitHub has no Mac to run it on.
+# --report is the macOS check of a pull request: the source leg with the window suite,
+# and its result on GitHub as the check the branch rules ask for. GitHub's own Macs
+# run no checks, because it often had none free for hours.
+# --hands-on builds the app only and runs the real-input cases in the node's desktop
+# session, with the node's own mouse and keyboard through Screen Sharing.
 #
 # The node is key-auth only and never uses sudo. Its toolchain lives in ~/bin
 # and ~/tools. The configure helper supplies its build flags. There is no
@@ -45,6 +46,7 @@ FREE_WARM_GB="${DUSK_REGRESS_MAC_FREE_WARM_GB:-$(regress_floor_warm "$REGRESS_MA
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30)
 HANDS_ON=0
 GUI=0
+REPORT=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -56,6 +58,11 @@ while [[ $# -gt 0 ]]; do
             GUI=1
             shift
             ;;
+        --report)
+            REPORT=1
+            GUI=1
+            shift
+            ;;
         --host)
             [[ $# -ge 2 ]] || regress_die "--host needs user@host"
             MAC_HOST="$2"
@@ -64,17 +71,62 @@ while [[ $# -gt 0 ]]; do
         *) regress_die "unknown option '$1' for the mac target" ;;
     esac
 done
-((HANDS_ON == 0 || GUI == 0)) || regress_die "hands-on runs the real-input cases only; --gui-scenarios goes with the mac target"
+((HANDS_ON == 0 || GUI == 0)) || regress_die "hands-on runs the real-input cases only; --gui-scenarios and --report go with the mac target"
 
 [[ "$FREE_COLD_GB" =~ ^[0-9]+$ && "$FREE_WARM_GB" =~ ^[0-9]+$ ]] \
     || regress_die "DUSK_REGRESS_MAC_FREE_COLD_GB and DUSK_REGRESS_MAC_FREE_WARM_GB are whole numbers of GB"
 regress_require ssh git timeout flock
-regress_host_lock mac shared || regress_die "could not take the mac host lock"
+lock_mode=shared
+if ((REPORT)); then lock_mode=exclusive; fi
+regress_host_lock mac "$lock_mode" || regress_die "could not take the mac host lock"
 cd "$REPO_ROOT"
 
 HEAD_SHA="$(git rev-parse HEAD)"
-HEAD_SHORT="$(git rev-parse --short HEAD)"
+HEAD_SHORT="$(git rev-parse --short "$HEAD_SHA")"
 REMOTE_BRANCH="regress-${HEAD_SHORT}"
+
+# The commit a squash merge makes has the same files as the pull request's last one,
+# so the tree of a run that passed is kept and its next commit needs no run.
+MAC_REPORT_ID="${HEAD_SHA:0:12}-${EPOCHSECONDS}-$$"
+REPO_SLUG="${DUSK_REGRESS_REPO:-dusk-audio/dusk-studio}"
+for MAC_CHECK in "${REGRESS_REQUIRED_CHECKS[@]}"; do [[ "$MAC_CHECK" != *macOS* ]] || break; done
+[[ "$MAC_CHECK" == *macOS* ]] || regress_die "REGRESS_REQUIRED_CHECKS has no macOS check"
+# 0 while GitHub shows this run as going on.
+MAC_REPORTED=1
+mac_report() {
+    local description="Mac ${MAC_REPORT_ID}: $2"
+    [[ ! -f "$MAC_CLAIM_LOST" ]] || return 1
+    timeout --foreground -k 5 90 gh api --silent -X POST "repos/${REPO_SLUG}/statuses/${HEAD_SHA}" \
+        -f "state=$1" -f "context=${MAC_CHECK}" -f "description=${description:0:140}" || return 1
+    [[ "$1" == pending ]] || MAC_REPORTED=1
+}
+mac_latest() {
+    timeout --foreground -k 5 90 gh api --paginate "repos/${REPO_SLUG}/commits/$1/status?per_page=100" \
+        --jq '.statuses[] | [.context, .state, .description // ""] | @tsv' \
+        | awk -F'\t' -v name="$MAC_CHECK" '$1 == name { print $2, $3 }'
+}
+# A later result can have come from another machine. Only resume an unfinished
+# POST for the very run whose completed test results were saved here.
+mac_can_reuse() {
+    local tested="$1" run="$2" counts="$3" latest
+    [[ "$tested" =~ ^[a-f0-9]{40}$ && "$run" == "${tested:0:12}-"* && "$counts" == *" restarts" ]] || return 1
+    latest="$(mac_latest "$tested")" || regress_die "could not verify the last Mac result for $tested"
+    if [[ "$tested" == "$HEAD_SHA" ]]; then
+        [[ "$latest" == "success Mac $run: $counts;"* || "$latest" == "pending Mac $run: "* || "$latest" == "error Mac $run: "* ]]
+    else
+        [[ "$latest" == "success Mac $run: $counts;"* ]] || return 1
+        latest="$(mac_latest "$HEAD_SHA")" || regress_die "could not verify the last Mac result for $HEAD_SHORT"
+        [[ -z "$latest" || "$latest" == "success Mac $run: $counts;"* ]]
+    fi
+}
+if ((REPORT)); then
+    regress_require gh
+    dirty="$(git status --porcelain)" || regress_die "could not check the working tree"
+    [[ -z "$dirty" ]] || regress_die "GitHub gets the result of the commit, and these changes are not in it"
+    gh api --silent "repos/${REPO_SLUG}/commits/${HEAD_SHA}" || regress_die "GitHub does not have ${HEAD_SHORT}; push it first"
+    HEAD_TREE="$(git rev-parse "${HEAD_SHA}^{tree}")"
+    MAC_PASSED="${XDG_CACHE_HOME:-$HOME/.cache}/dusk-regress/mac-passed.d/$HEAD_TREE"
+fi
 MAC_PREV_BRANCH=""
 MAC_PREV_COMMIT=""
 MAC_PREV_SUBMODULES=""
@@ -105,6 +157,12 @@ MAC_CLAIMED=0
 # is no stale lock to break. claim_unlock removes the file while it still holds
 # it, so a run that opened the old file finds it gone and opens the new one.
 MAC_CLAIM_LOCK=$(cat <<'REMOTE'
+claim_path() {
+    local key
+    key="$(printf '%s' "$1" | cksum | awk '{ print $1 }')" || return 1
+    [[ -n "$key" ]] || return 1
+    printf '%s' "$HOME/.cache/dusk-regress/source-claim-$key"
+}
 claim_lock() {
     local lock="$HOME/.cache/dusk-regress/source-claim.lock" rc
     while :; do
@@ -134,6 +192,14 @@ REMOTE
 MAC_SUPERVISOR=$(cat <<'REMOTE'
 export -f claim_lock claim_unlock
 set -euo pipefail
+require_clean_dependency() {
+    local changes
+    if ! changes="$(git -C "$1" status --porcelain --untracked-files=all --ignore-submodules=none)" || [[ -n "$changes" ]]; then
+        echo "error: cannot verify a clean dependency at $1" >&2
+        return 1
+    fi
+}
+export -f require_clean_dependency
 token=$1
 for key in REGRESS_SOURCE REGRESS_DAF REGRESS_CONFIGURE; do
     value=${!key}
@@ -150,7 +216,7 @@ for key in REGRESS_BUILD REGRESS_TEST_BUILD; do
     export "$key"
 done
 umask 077
-REGRESS_CLAIM="$HOME/.cache/dusk-regress/source-claim-$(printf '%s' "$REGRESS_SOURCE" | cksum | awk '{ print $1 }')"
+REGRESS_CLAIM="$(claim_path "$REGRESS_SOURCE")"
 export REGRESS_CLAIM
 claim_locked=0
 if [[ "$REGRESS_CLAIMED" == 1 ]]; then
@@ -247,11 +313,11 @@ mac_interrupt() {
 }
 trap mac_interrupt INT TERM
 
-DONOR_REV="$(tr -d '[:space:]' < DONOR_REV)"
+DONOR_REV="$(git show "${HEAD_SHA}:DONOR_REV" | tr -d '[:space:]')"
 [[ "$DONOR_REV" =~ ^[0-9a-f]{40}$ ]] || regress_die "DONOR_REV does not hold a valid commit"
-MAC_DAF_REV="$(tr -d '[:space:]' < DAF_REV)"
+MAC_DAF_REV="$(git show "${HEAD_SHA}:DAF_REV" | tr -d '[:space:]')"
 [[ "$MAC_DAF_REV" =~ ^[0-9a-f]{40}$ ]] || regress_die "DAF_REV does not hold a valid commit"
-MAC_RUST="$(tr -d '[:space:]' < RUST_TOOLCHAIN)"
+MAC_RUST="$(git show "${HEAD_SHA}:RUST_TOOLCHAIN" | tr -d '[:space:]')"
 [[ "$MAC_RUST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || regress_die "RUST_TOOLCHAIN does not hold a Rust release"
 
 # mac_run <deadline seconds> <<'REMOTE' ... REMOTE
@@ -333,14 +399,22 @@ MAC_TORN_DOWN=0
 # too, which only the exit does: a restore retried there still needs it. The
 # status board calls the Air free once no claim is left.
 mac_teardown() {
-    local release="${1:-0}" command
+    local release="${1:-0}" command rc=0
     ((!MAC_TORN_DOWN || release)) || return 0
     if [[ -f "$MAC_RUN_BLOCKED" ]]; then
         echo "error: ~/.cache/dusk-regress/${MAC_RUN_TOKEN} stays on the node, and with it the run's claim on the checkout: a call there was never acknowledged" >&2
         return 1
     fi
-    printf -v command 'exec bash -c %q dusk-teardown %q %q' "${MAC_CLAIM_LOCK}"'
+    printf -v command 'exec bash -c %q dusk-teardown %q %q %q' "${MAC_CLAIM_LOCK}"'
 run="$HOME/.cache/dusk-regress/$1"
+if [[ "$2" == 0 && "$3" == 1 ]]; then
+    claim_lock || exit 1
+    trap claim_unlock EXIT
+    source_dir="$(cat "$run/source")" || exit 76
+    claim="$(claim_path "$source_dir")" || exit 76
+    read -r holder <"$claim" && [[ "$holder" == "$1" ]] || exit 76
+    echo reporting >>"$claim" || exit 1
+fi
 if [[ -d "$run" ]]; then
     [[ ! -e "$run/pid" ]] || { echo "error: $run has a pid file, so a call there may still run" >&2; exit 75; }
     rm -rf "$run"
@@ -357,8 +431,10 @@ for claim in "${claims[@]}"; do
     [[ "$holder" != "$1" ]] || rm -f "$claim"
 done
 claim_unlock
-' "$MAC_RUN_TOKEN" "$release"
-    timeout --foreground 120 ssh "${SSH_OPTS[@]}" "$MAC_HOST" "$command" </dev/null || return 1
+' "$MAC_RUN_TOKEN" "$release" "$REPORT"
+    timeout --foreground 120 ssh "${SSH_OPTS[@]}" "$MAC_HOST" "$command" </dev/null || rc=$?
+    if ((rc == 76)); then touch "$MAC_CLAIM_LOST"; fi
+    ((rc == 0)) || return 1
     MAC_TORN_DOWN=1
 }
 # While the checkout is not back, the run keeps its folder and claim, so no
@@ -388,6 +464,7 @@ mac_summary() {
 }
 mac_cleanup() {
     ((MAC_SUMMARISED)) || printf '\nregress mac: stopped\n'
+    ((MAC_REPORTED)) || mac_report error "The run on the Mac stopped before its end" || true
     if restore_pending; then
         restore_branch || true
         MAC_TORN_DOWN=0
@@ -416,6 +493,8 @@ trap mac_cleanup EXIT
 # -mmin rounds up. A run from an older runner writes no claim (nor a source
 # file in its folder) and counts only while a call of it is in flight.
 leg_preflight() {
+    local MAC_TEST_BUILD_DIR="$MAC_TEST_BUILD_DIR"
+    ((HANDS_ON == 0)) || MAC_TEST_BUILD_DIR="$MAC_BUILD_DIR"
     mac_run 180 <<'REMOTE'
 set -euo pipefail
 export PATH="$HOME/bin:$PATH"
@@ -450,8 +529,13 @@ holder=""
 if [[ -f "$REGRESS_CLAIM" ]]; then read -r holder <"$REGRESS_CLAIM" || true; fi
 if [[ -n "$holder" && "$holder" != "$REGRESS_TOKEN" ]]; then
     holder_age="$(age "$base/$holder" || echo 999999)"
+    # The final GitHub status follows the cleanup check, when the run folder
+    # is gone. Keep the claim until exit, with the same timeout on a crash.
+    if grep -qx reporting "$REGRESS_CLAIM"; then
+        holder_age="$(age "$REGRESS_CLAIM" || echo 999999)"
+    fi
     if pid="$(running_in "$base/$holder")" || ((holder_age <= 600)); then
-        echo "error: another source run holds $REGRESS_SOURCE: $holder (${pid:+process group $pid, }its folder written ${holder_age} s ago); this run leaves the checkout alone" >&2
+        echo "error: another source run holds $REGRESS_SOURCE: $holder (${pid:+process group $pid, }last active ${holder_age} s ago); this run leaves the checkout alone" >&2
         exit 1
     fi
     echo "taking over the claim of $holder, whose run is gone"
@@ -461,6 +545,11 @@ claim_unlock
 trap - EXIT
 echo "claimed $REGRESS_SOURCE for this run"
 cd "$REGRESS_SOURCE"
+require_clean_dependency "$REGRESS_DAF"
+for dir in "$REGRESS_BUILD" "$REGRESS_TEST_BUILD"; do
+    donor="$dir/_deps/dusk-plugins"
+    [[ ! -e "$donor/.git" ]] || require_clean_dependency "$donor"
+done
 if [[ "$REGRESS_DEDICATED" == 1 ]]; then
     [[ "$(git config --bool dusk.validationWorktree || true)" == true ]] || {
         echo "error: dedicated Mac source is not marked as a validation worktree" >&2
@@ -470,9 +559,8 @@ if [[ "$REGRESS_DEDICATED" == 1 ]]; then
         echo "error: dedicated configure helper is not executable: $REGRESS_CONFIGURE" >&2
         exit 1
     }
-    [[ -z "$(git -C "$REGRESS_DAF" status --porcelain --untracked-files=all)" &&
-       "$(git -C "$REGRESS_DAF" rev-parse HEAD)" == "$REGRESS_DAF_REV" ]] || {
-        echo "error: dedicated DAF is dirty or does not match $REGRESS_DAF_REV" >&2
+    [[ "$(git -C "$REGRESS_DAF" rev-parse HEAD)" == "$REGRESS_DAF_REV" ]] || {
+        echo "error: dedicated DAF does not match $REGRESS_DAF_REV" >&2
         exit 1
     }
 fi
@@ -519,7 +607,7 @@ REMOTE
 
 leg_push() {
     git push --force "ssh://${MAC_HOST}${MAC_REMOTE_REPO}" \
-        "HEAD:refs/heads/${REMOTE_BRANCH}"
+        "${HEAD_SHA}:refs/heads/${REMOTE_BRANCH}"
 }
 
 leg_checkout() {
@@ -541,6 +629,7 @@ leg_daf() {
     mac_run 900 <<'REMOTE'
 set -euo pipefail
 cd "$REGRESS_DAF"
+require_clean_dependency "$REGRESS_DAF"
 before="$(git rev-parse HEAD)"
 if [[ "$REGRESS_DEDICATED" != 1 && "$before" != "$REGRESS_DAF_REV" ]]; then
     git cat-file -e "$REGRESS_DAF_REV^{commit}" 2>/dev/null \
@@ -572,6 +661,7 @@ for dir in "${trees[@]}"; do
         rc=1
         continue
     fi
+    require_clean_dependency "$dir/_deps/dusk-plugins"
     head="$(git -C "$dir/_deps/dusk-plugins" rev-parse HEAD 2>/dev/null || true)"
     if [[ "$head" != "$REGRESS_DONOR" ]]; then
         echo "error: $dir/_deps/dusk-plugins is at '${head:-nothing}', DONOR_REV is $REGRESS_DONOR" >&2
@@ -585,25 +675,37 @@ REMOTE
 }
 
 leg_configure_app() {
-    mac_run 900 <<'REMOTE'
+    mac_run 1800 <<'REMOTE'
 set -euo pipefail
-"$REGRESS_CONFIGURE" "$REGRESS_BUILD" "-DDAF_PATH=$REGRESS_DAF" -UDUSK_PLUGINS_PATH -DDUSKSTUDIO_WITH_ACCESSKIT=ON
+bash "$REGRESS_SOURCE/scripts/regress/mac/configure.sh" "$REGRESS_BUILD" "-DDAF_PATH=$REGRESS_DAF" -UDUSK_PLUGINS_PATH
 REMOTE
 }
 
 leg_configure_tests() {
-    mac_run 900 <<'REMOTE'
+    mac_run 1800 <<'REMOTE'
 set -euo pipefail
-"$REGRESS_CONFIGURE" "$REGRESS_TEST_BUILD" "-DDAF_PATH=$REGRESS_DAF" -UDUSK_PLUGINS_PATH -DDUSKSTUDIO_BUILD_TESTS=ON -DDUSKSTUDIO_WITH_ACCESSKIT=ON
+bash "$REGRESS_SOURCE/scripts/regress/mac/configure.sh" "$REGRESS_TEST_BUILD" "-DDAF_PATH=$REGRESS_DAF" -UDUSK_PLUGINS_PATH -DDUSKSTUDIO_BUILD_TESTS=ON
 REMOTE
 }
 
 leg_build_app() {
-    mac_run 5400 <<'REMOTE'
+    mac_run 5400 <<'REMOTE' || return 1
 set -euo pipefail
 export PATH="$HOME/bin:$PATH"
 cd "$REGRESS_SOURCE"
 cmake --build "$REGRESS_BUILD" ${REGRESS_REBUILD:+--clean-first} -j"$REGRESS_JOBS"
+REMOTE
+    # Recheck the claim before launching anything the build produced.
+    mac_run 120 <<'REMOTE'
+set -euo pipefail
+export PATH="$HOME/bin:$PATH"
+cd "$REGRESS_SOURCE"
+app="$REGRESS_BUILD/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS"
+for binary in "$app/DuskStudio" "$app/dusk-studio-plugin-host"; do
+    otool -l "$binary" | grep -E 'minos +11\.0' >/dev/null || {
+        echo "error: $binary does not run on macOS 11" >&2; exit 1; }
+done
+"$app/DuskStudio" --version
 REMOTE
 }
 
@@ -622,7 +724,7 @@ leg_ctest() {
 set -euo pipefail
 export PATH="$HOME/bin:$PATH"
 cd "$REGRESS_SOURCE"
-ctest --test-dir "$REGRESS_TEST_BUILD" --output-on-failure
+ctest --test-dir "$REGRESS_TEST_BUILD" --no-tests=error --output-on-failure --parallel 4
 REMOTE
 }
 
@@ -632,6 +734,8 @@ leg_selftest() {
 set -euo pipefail
 BIN="$REGRESS_BUILD/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio"
 [[ -x "$BIN" ]] || { echo "error: self-test binary missing: $BIN" >&2; exit 1; }
+export DUSKSTUDIO_CLAP_STATE_FIXTURE="$REGRESS_TEST_BUILD/dusk-studio-multi-bus-clap-fixture.clap"
+[[ -f "$DUSKSTUDIO_CLAP_STATE_FIXTURE" ]] || { echo "error: missing Clone Track fixture" >&2; exit 1; }
 RC_FILE="$(mktemp -t duskstudio-selftest-rc)"
 LOG_FILE="$(mktemp -t duskstudio-selftest-log)"
 PID_FILE="$(mktemp -t duskstudio-selftest-pid)"
@@ -673,85 +777,14 @@ while [[ ! -f "$RC_FILE" ]]; do
 done
 wait "$CHILD" 2>/dev/null || true
 RC="$(cat "$RC_FILE")"
-grep -E '^\[(PASS|FAIL|SKIP)\]|^Total' "$LOG_FILE" || sed 's/^/  /' "$LOG_FILE"
+grep -E '^\[(PASS|FAIL|SKIP|OK)\]|^Total' "$LOG_FILE" || sed 's/^/  /' "$LOG_FILE"
+if [[ "$RC" == 0 ]]; then
+    grep -q '^\[OK\] Clone track native insert:' "$LOG_FILE" && grep -Fxq '=== End of Self-Test ===' "$LOG_FILE" || {
+        echo "error: incomplete self-test or no Clone Track result" >&2; exit 1; }
+    if grep -q '^\[FAIL\]' "$LOG_FILE"; then exit 1; fi
+fi
 exit "$RC"
 REMOTE
-}
-
-# The scenario suite uses the same marker-file deadline as the self-test. The
-# fixtures come out of the node's build-tests tree, which the tests build has
-# already produced - every fixture target is a dependency of dusk-studio-tests.
-leg_scenarios() {
-    mac_run 900 <<'REMOTE'
-set -euo pipefail
-REPO="$REGRESS_SOURCE"
-BIN="$REGRESS_BUILD/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio"
-[[ -x "$BIN" ]] || { echo "error: scenario binary missing: $BIN" >&2; exit 1; }
-SANDBOX_DIR="$(mktemp -d -t duskstudio-scenarios-env)"
-RC_FILE="$(mktemp -t duskstudio-scenarios-rc)"
-# In the run's folder, where the status board looks for it.
-LOG_FILE="$REGRESS_RUN/scenarios.log"
-PID_FILE="$(mktemp -t duskstudio-scenarios-pid)"
-CHILD=""
-cleanup() {
-    APP_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-    if [[ -n "$APP_PID" && ! -f "$RC_FILE" ]]; then kill -9 "$APP_PID" 2>/dev/null || true; fi
-    if [[ -n "$CHILD" ]]; then wait "$CHILD" 2>/dev/null || true; fi
-    rm -f "$RC_FILE" "$LOG_FILE" "$PID_FILE"
-    rm -rf "$SANDBOX_DIR"
-}
-trap cleanup EXIT
-trap 'exit 129' HUP INT TERM
-mkdir -m 700 "$SANDBOX_DIR"/{home,config,data,cache,state,runtime}
-rm -f "$RC_FILE"
-(
-    set +e
-    env HOME="$SANDBOX_DIR/home" \
-        XDG_CONFIG_HOME="$SANDBOX_DIR/config" \
-        XDG_DATA_HOME="$SANDBOX_DIR/data" \
-        XDG_CACHE_HOME="$SANDBOX_DIR/cache" \
-        XDG_STATE_HOME="$SANDBOX_DIR/state" \
-        XDG_RUNTIME_DIR="$SANDBOX_DIR/runtime" \
-        DUSKSTUDIO_RUN_SCENARIOS=all \
-        DUSKSTUDIO_FIXTURE_DIR="$REGRESS_TEST_BUILD:$REPO/tests/fixtures" \
-        "$BIN" >"$LOG_FILE" 2>&1 &
-    APP=$!
-    echo "$APP" >"$PID_FILE"
-    wait "$APP"
-    APP_RC=$?
-    echo "$APP_RC" >"$RC_FILE"
-) &
-CHILD=$!
-WAITED_FROM=$SECONDS
-while [[ ! -f "$RC_FILE" ]]; do
-    if (( SECONDS - WAITED_FROM >= 600 )); then
-        APP_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-        [[ -n "$APP_PID" ]] && kill -9 "$APP_PID" 2>/dev/null || true
-        wait "$CHILD" 2>/dev/null || true
-        echo "error: scenario suite still running after 600 s" >&2
-        sed 's/^/  /' "$LOG_FILE" >&2
-        exit 124
-    fi
-    sleep 0.2
-done
-wait "$CHILD" 2>/dev/null || true
-RC="$(cat "$RC_FILE")"
-grep -E '^\[(PASS|FAIL|SKIP)\]|^=== scenarios: ' "$LOG_FILE" || sed 's/^/  /' "$LOG_FILE"
-exit "$RC"
-REMOTE
-}
-
-# Skips carry their reasons into the leg note - several cases need LV2, which
-# this node does not build.
-mac_scenarios_leg() {
-    printf '\n--- scenarios ---\n'
-    local start=$SECONDS log rc=0
-    log="$(mktemp "${TMPDIR:-/tmp}/duskstudio-mac-scenarios.XXXXXX")"
-    leg_scenarios >"$log" 2>&1 || rc=$?
-    cat "$log"
-    regress_scenario_leg "scenarios" "$((SECONDS - start))" "$log" "$rc"
-    rm -f "$log"
-    return 0
 }
 
 leg_ipc_selftest() {
@@ -818,44 +851,91 @@ mac_board_start() {
     disown "$MAC_BOARD_PID" 2>/dev/null || true
 }
 
-# One app instance after another: a case needs the keyboard, and the desktop has one.
-leg_gui_scenarios() {
-    mac_unlock_screen || { echo "error: the Mac's screen is locked and did not unlock" >&2; return 1; }
-    mac_run 3000 <<'REMOTE'
+# leg_suite <window|engine> <seconds>. The fixtures come out of the test tree: every
+# fixture target is a dependency of dusk-studio-tests.
+leg_suite() {
+    local awake=""
+    if [[ "$1" == window ]]; then
+        mac_unlock_screen || { echo "error: the Mac's screen is locked and did not unlock" >&2; return 1; }
+        awake='caffeinate -d -i -u -s -w $$ &'
+    fi
+    mac_run "$(($2 + 300))" <<REMOTE
 set -euo pipefail
-export PATH="$HOME/bin:$PATH"
-cd "$REGRESS_SOURCE"
-caffeinate -d -i -u -s -w $$ &
-DUSK_REGRESS_GUI_BUDGET=2700 bash scripts/regress/mac-gui-part.sh \
-    "$REGRESS_BUILD/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio" \
-    "$REGRESS_TEST_BUILD:$REGRESS_SOURCE/tests/fixtures" 1/1 "$TMPDIR/window-suite"
+export PATH="\$HOME/bin:\$PATH"
+cd "\$REGRESS_SOURCE"
+${awake}
+DUSK_REGRESS_GUI_BUDGET=$2 bash scripts/regress/mac-suite.sh \\
+    "\$REGRESS_BUILD/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio" \\
+    "\$REGRESS_TEST_BUILD:\$REGRESS_SOURCE/tests/fixtures" $1 "\$REGRESS_RUN/$1-suite"
 REMOTE
 }
-mac_gui_scenarios_leg() {
-    printf '\n--- scenarios-gui ---\n'
-    local start=$SECONDS log rc=0 note
-    log="$(mktemp "${TMPDIR:-/tmp}/duskstudio-mac-window-suite.XXXXXX")"
-    leg_gui_scenarios 2>&1 | tee "$log" || rc=$?
+# The status holds 140 characters. Keep the details of both suites for release.
+MAC_RETRIES=0
+MAC_RESTARTS=0
+MAC_WARNINGS=()
+MAC_PROMPT_LOG=""
+# mac_suite_leg <leg> <window|engine> <seconds>
+mac_suite_leg() {
+    printf '\n--- %s ---\n' "$1"
+    local start=$SECONDS log rc=0 note line
+    log="$(mktemp "${TMPDIR:-/tmp}/duskstudio-mac-$2-suite.XXXXXX")"
+    leg_suite "$2" "$3" 2>&1 | tee "$log" || rc=$?
     note="$(sed -n 's/^=== scenarios: \(.*\) ===$/\1/p' "$log" | tail -1)"
-    note="${note:-no result}$(sed -n 's/^\[UNSTEADY\] \([^:]*\):.*/, \1 only on its second try/p' "$log" | tr -d '\n')"
+    if [[ -z "$note" ]]; then note="no result"; rc=1; fi
+    if [[ "$2" == window && -n "$MAC_PROMPT_LOG" ]]; then
+        sed -n 's/^\[PERMISSION\] //p' "$log" >>"$MAC_PROMPT_LOG" || rc=1
+    fi
+    while IFS= read -r line; do
+        case "$line" in
+            "[UNSTEADY] "*) ((++MAC_RETRIES)) ;;
+            "[RESTARTED] "*) ((++MAC_RESTARTS)) ;;
+            *) continue ;;
+        esac
+        MAC_WARNINGS+=("$2: $line")
+        note+=", $line"
+    done <"$log"
     if ((rc == 0)); then
         rm -f "$log"
-        regress_record scenarios-gui PASS "$((SECONDS - start))" "$note"
+        regress_record "$1" PASS "$((SECONDS - start))" "$note"
     else
-        regress_record scenarios-gui FAIL "$((SECONDS - start))" "${note}; kept in ${log}"
+        regress_record "$1" FAIL "$((SECONDS - start))" "${note}; kept in ${log}"
     fi
 }
 
 # shellcheck source=scripts/regress/real-input-host.sh
 source "${REPO_ROOT}/scripts/regress/real-input-host.sh"
-leg_real_input() {
+mac_desktop() {
+    [[ ! -e "$MAC_CLAIM_LOST" && ! -e "$MAC_RUN_BLOCKED" ]] || return 1
+    mac_run 45 <<'REMOTE' || return 1
+set -euo pipefail
+cd "$REGRESS_SOURCE"
+[[ "$(git rev-parse HEAD)" == "$REGRESS_COMMIT" ]]
+REMOTE
     local python="${DUSK_REGRESS_VNC_PYTHON:-${XDG_DATA_HOME:-$HOME/.local/share}/dusk-regress/vnc/bin/python}"
     [[ -x "$python" ]] || python=python3
     local build="$MAC_BUILD_DIR"
     [[ "$build" == /* ]] || build="${MAC_REMOTE_REPO}/${build}"
+    local rc=0 log
     real_input_host "$python" mac "$MAC_HOST" \
         "${build}/DuskStudio_artefacts/Release/DuskStudio.app" \
-        "${MAC_REMOTE_REPO}/tests/fixtures"
+        "${MAC_REMOTE_REPO}/tests/fixtures" "$@" || rc=$?
+    if [[ -s "$REAL_INPUT_WORK/prompts.log" ]]; then
+        log="$(mktemp "${TMPDIR:-/tmp}/dusk-mac-prompts.${HEAD_SHORT}.XXXXXX")" || return 1
+        cp "$REAL_INPUT_WORK/prompts.log" "$log" || return 1
+        MAC_PROMPT_LOG="$log"
+        echo "Mac permission log: $log"
+    elif ((rc == 0)); then
+        echo "error: missing Mac permission log" >&2
+        return 1
+    fi
+    return "$rc"
+}
+# macOS asks once for each build whether it may use the microphone, and without a yes
+# the cases that record have no input.
+leg_microphone() {
+    REAL_INPUT_WORK="$(mktemp -d "${TMPDIR:-/tmp}/dusk-mac-microphone.XXXXXX")"
+    mac_desktop --microphone-only || { echo "see ${REAL_INPUT_WORK}" >&2; return 1; }
+    rm -rf "$REAL_INPUT_WORK"
 }
 
 echo "Dusk Studio regression - mac"
@@ -871,10 +951,24 @@ preflight_rc=0
 preflight_out="$(leg_preflight)" || preflight_rc=$?
 # Not for a run that was refused the checkout: the board belongs to the run that has it.
 if grep -q '^claimed ' <<<"$preflight_out"; then
+    if ((REPORT)); then
+        if ((preflight_rc == 0)) && [[ -z "${DUSK_REGRESS_REBUILD:-}" && -f "$MAC_PASSED" ]] &&
+                read -r tested run counts <"$MAC_PASSED" && mac_can_reuse "$tested" "$run" "$counts"; then
+            mac_teardown || regress_die "could not retain the Mac checkout for the cached report"
+            MAC_REPORT_ID="$run"
+            mac_report success "${counts}; same files as ${tested:0:12}"
+            echo "regress mac: ${HEAD_SHORT} has the files of ${tested:0:12}, which passed; GitHub has the result"
+            MAC_SUMMARISED=1
+            exit 0
+        fi
+        MAC_REPORTED=0
+        rm -f "$MAC_PASSED"
+        mac_report pending "Running on the Mac"
+    fi
     if ((HANDS_ON)); then
         mac_board_start "push-head build-app real-input mac-restore"
     elif ((GUI)); then
-        mac_board_start "push-head build-app build-tests ctest selftest scenarios ipc-selftest scenarios-gui mac-restore"
+        mac_board_start "push-head build-app build-tests ctest selftest scenarios ipc-selftest microphone scenarios-gui mac-restore"
     else
         mac_board_start "push-head build-app build-tests ctest selftest scenarios mac-restore"
     fi
@@ -893,6 +987,7 @@ if ((preflight_rc == 0)); then
 else
     regress_record "mac-preflight" "FAIL" "$((SECONDS - preflight_start))" \
         "exit ${preflight_rc}"
+    ((MAC_REPORTED)) || mac_report failure "Did not pass on the Mac: mac-preflight"
     mac_summary || true
     exit 1
 fi
@@ -901,32 +996,42 @@ fi
 if ((HANDS_ON || GUI)); then mac_unlock_screen; else ! mac_screen_locked; fi \
     || regress_note "the Mac's screen is locked, so its status board stays hidden"
 
-regress_leg "push-head" leg_push
-regress_leg "mac-checkout" leg_checkout
-regress_leg "daf-revision" leg_daf
-
-regress_leg "configure-app" leg_configure_app
-((HANDS_ON)) || regress_leg "configure-tests" leg_configure_tests
-regress_leg "donor-check" leg_donor_check
-regress_leg "build-app" leg_build_app
-if ((HANDS_ON)); then
+# A failed checkout or build can leave a runnable binary from a different commit.
+build_leg() {
     if regress_failed; then
-        regress_skip "real-input" "the app was not built"
+        regress_skip "$1" "an earlier build step failed"
     else
-        real_input_leg leg_real_input
+        regress_leg "$@"
     fi
+}
+build_leg "push-head" leg_push
+build_leg "mac-checkout" leg_checkout
+build_leg "daf-revision" leg_daf
+build_leg "configure-app" leg_configure_app
+((HANDS_ON)) || build_leg "configure-tests" leg_configure_tests
+build_leg "donor-check" leg_donor_check
+build_leg "build-app" leg_build_app
+((HANDS_ON)) || build_leg "build-tests" leg_build_tests
+if regress_failed; then
+    regress_skip "tests" "the build of ${HEAD_SHORT} did not complete"
+elif ((HANDS_ON)); then
+    real_input_leg mac_desktop
 else
-    regress_leg "build-tests" leg_build_tests
     regress_leg "ctest" leg_ctest
     regress_leg "selftest" leg_selftest
-    mac_scenarios_leg
+    mac_suite_leg scenarios engine 900
 
     if ((GUI)); then
         regress_leg "ipc-selftest" leg_ipc_selftest
-        mac_gui_scenarios_leg
+        regress_leg "microphone" leg_microphone
+        if [[ "${REGRESS_LEG_STATUS[-1]}" == PASS ]]; then
+            mac_suite_leg scenarios-gui window 2700
+        else
+            regress_skip "scenarios-gui" "microphone access was not confirmed"
+        fi
     else
-        regress_skip "ipc-selftest" "GitHub runs it with every push; --gui-scenarios runs it here"
-        regress_skip "scenarios-gui" "GitHub runs it with every push; --gui-scenarios runs it here"
+        regress_skip "ipc-selftest" "--report and --gui-scenarios run it"
+        regress_skip "scenarios-gui" "--report and --gui-scenarios run it"
     fi
 fi
 
@@ -967,5 +1072,28 @@ mac_footprint_leg() {
     fi
 }
 mac_footprint_leg
+
+# A leg that was skipped proved nothing, so it does not count as passed here.
+leg_report() {
+    local i not_passed="" window=""
+    for i in "${!REGRESS_LEG_NAME[@]}"; do
+        [[ "${REGRESS_LEG_STATUS[$i]}" == PASS ]] || not_passed+="${not_passed:+, }${REGRESS_LEG_NAME[$i]}"
+        [[ "${REGRESS_LEG_NAME[$i]}" != scenarios-gui ]] || window="${REGRESS_LEG_NOTE[$i]%%, \[*}"
+    done
+    if [[ -n "$not_passed" ]]; then
+        mac_report failure "Did not pass on the Mac: ${not_passed}"
+        return
+    fi
+    local counts="$MAC_RETRIES on second try, $MAC_RESTARTS restarts" saved
+    mkdir -p "${MAC_PASSED%/*}" || return 1
+    saved="$(mktemp "${MAC_PASSED}.XXXXXX")" || return 1
+    if ! printf '%s\n' "$HEAD_SHA $MAC_REPORT_ID $counts" "${MAC_WARNINGS[@]}" >"$saved" || ! mv -f "$saved" "$MAC_PASSED"; then
+        rm -f "$saved"
+        return 1
+    fi
+    mac_report success "${counts}; $((SECONDS / 60)) min; window cases: ${window}" \
+        || { echo "error: GitHub did not take the result; run this again, it only sends it" >&2; return 1; }
+}
+if ((REPORT)); then regress_leg "report" leg_report; fi
 
 mac_summary

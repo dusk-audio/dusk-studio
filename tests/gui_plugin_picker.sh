@@ -46,6 +46,14 @@ fixtures = [
     ("clap-cache.json", "CLAP", "Window Pick", "Scenario Maker C", "Fx|Utility",
      root / "build-tests/dusk-studio-no-window-clap-fixture.clap", "studio.dusk.test.no-window"),
 ]
+for fmt, cache in (("CLAP", "clap-cache.json"), ("LV2", "lv2-native-cache.json"),
+                   ("VST3", "vst3-native-cache.json")):
+    broken = cache_dir / ("broken." + fmt.lower())
+    if fmt == "LV2":
+        broken.mkdir()
+    else:
+        broken.write_text("not a plugin")
+    fixtures.append((cache, fmt, "Broken " + fmt, "Bad bundle", "Fx|Utility", broken, "invalid"))
 caches = {}
 for cache, fmt, name, maker, category, location, plugin_id in fixtures:
     assert location.exists(), location

@@ -66,7 +66,7 @@ BounceDialog::BounceDialog (AudioEngine& e,
     // the warning row off isVisible().
     hwWarnLabel.setVisible (false);
     juce::String warn;
-    if (! realtime && BounceEngine::anyHardwareInsertActive (s))
+    if (! realtime && BounceEngine::anyHardwareInsertActive (e))
         warn = "Hardware inserts are bypassed in an offline render and will print dry.";
     else if (renderMode == BounceEngine::Mode::Stems && s.anyTrackSoloed())
         warn = "Solo is active - unsoloed tracks will print silent stems.";

@@ -41,6 +41,8 @@ function validationApplication(pid, executable) {
         return ObjC.unwrap(candidate.bundleIdentifier) === "audio.dusk.studio"
             || /^Dusk\s*Studio$/.test(String(ObjC.unwrap(candidate.localizedName)));
     });
+    // The PID lookup can succeed just before the workspace lists the app.
+    if (matches.length === 0) return null;
     if (matches.length !== 1 || Number(matches[0].processIdentifier) !== pid)
         throw new Error("Another Dusk Studio instance makes prompt ownership ambiguous");
     return app;
@@ -81,9 +83,11 @@ function run(argv) {
         const app = validationApplication(pid, executable);
         if (app === null) {
             if (seen) return;
-            delay(1);
+            delay(0.05);
             continue;
         }
+        if (!seen)
+            console.log(JSON.stringify({action: "watching", pid: pid, executable: executable}));
         seen = true;
         for (const center of centers()) {
             for (const window of center.windows()) {

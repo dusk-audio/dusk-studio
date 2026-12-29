@@ -3,10 +3,13 @@
 #include "../../AudioEngine.h"
 #include "../../PluginDescriptor.h"
 #include "../../PluginSlot.h"
+#include "../../builtin/BuiltinRegistry.h"
 #include "../../../dsp/AuxLaneStrip.h"
 #include "../../../dsp/ChannelStrip.h"
+#include "../../../foundation/Base64.h"
 #include "../../../foundation/Fs.h"
 #include "../../../foundation/Json.h"
+#include "../../../session/RegionEditActions.h"
 #include "../../../session/Session.h"
 #include "../../../session/SessionSerializer.h"
 #if DUSKSTUDIO_HAS_NATIVE_VST3
@@ -259,6 +262,25 @@ ScenarioResult runStandardSessionReopensNative (ScenarioContext& ctx)
     strip.resetPreparationForScenario();
     lane.resetPreparationForScenario();
     engine.resumeProcessing();
+    // The same binding also drives a later bank. The first bank resolves its
+    // VST3 identity before Sunset moves the second bank's oscillator control.
+    auto& synth = session.track (kTrack + Session::kBankSize);
+    auto& synthStrip = engine.getChannelStrip (kTrack + Session::kBankSize);
+    const bool hasSynth = builtin::findUnit ("dusk.builtin.synth") != nullptr;
+    if (hasSynth)
+    {
+        ctx.keep (synthStrip.insertMode);
+        ctx.cleanup ([&synth, &synthStrip, id = synth.builtinUnitId, state = synth.builtinStateBase64]
+        {
+            synthStrip.unloadBuiltin();
+            synth.builtinUnitId = id;
+            synth.builtinStateBase64 = state;
+        });
+        synthStrip.resetPreparationForScenario();
+        const std::string legacy = R"({"id":"dusk.builtin.synth","version":1,"params":{"osc1_wave":1}})";
+        synth.builtinUnitId = "dusk.builtin.synth";
+        synth.builtinStateBase64 = dusk::base64::encode ((const std::uint8_t*) legacy.data(), legacy.size());
+    }
     session.midiBindings.mutate ([&descriptor] (std::vector<MidiBinding>& bindings)
     {
         const auto defer = [&descriptor] (std::optional<Vst3BindingParameter>& value)
@@ -280,9 +302,44 @@ ScenarioResult runStandardSessionReopensNative (ScenarioContext& ctx)
     if (! ctx.expect (strip.hasPendingNativeVst3Restore() && lane.hasPendingNativeVst3Restore (0),
                       "the fixture did not defer both VST3 restores"))
         return ctx.verdict();
+    CloneTrackAction clone (session, engine, kTrack + 1, kTrack);
+    if (clone.perform())
+    {
+        ctx.expect (false, "Clone displaced a VST3 before its MIDI bindings could resolve");
+        clone.undo();
+    }
+    const auto pendingBindings = session.midiBindings.current();
+    if (! ctx.expect (pendingBindings.size() == 5 && pendingBindings.back().vst3BankParameters[0],
+                      "the pending VST3 bindings did not reopen"))
+        return ctx.verdict();
+    const auto move = planBlockMove ({ kTrack }, kTrack + 2);
+    const auto withBinding = [&] (const MidiBinding& binding)
+    {
+        session.midiBindings.mutate ([&] (std::vector<MidiBinding>& rows) { rows = { binding }; });
+        return trackMoveRefusalFor (session, engine, move).kind;
+    };
+    ctx.expect (withBinding (pendingBindings.front()) == TrackMoveRefusal::Kind::Loading,
+                "Move displaced a VST3 before its binding could resolve");
+    auto nextBank = pendingBindings.back();
+    nextBank.targetIndex = kTrack + 1;
+    ctx.expect (withBinding (nextBank) == TrackMoveRefusal::Kind::Loading,
+                "Move could resolve another track's banked VST3 binding");
+    nextBank.vst3BankParameters[0]->id = kGroupA2Id;
+    ctx.expect (withBinding (nextBank) == TrackMoveRefusal::Kind::None,
+                "an already resolved VST3 binding prevented a move");
+    session.midiBindings.mutate ([&] (std::vector<MidiBinding>& rows) { rows = pendingBindings; });
     auto baseline = engine.capturePluginNormalizationBaseline();
     auto baselineJson = dusk::fs::loadFileAsString (path);
     engine.prepareForSelfTest (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
+    if (hasSynth)
+    {
+        int index = -1;
+        for (const auto& binding : session.midiBindings.current())
+            if (binding.dataNumber == kBankCc) index = binding.paramIndexForBank (1);
+        const auto* info = synthStrip.getBuiltinSlot().paramInfo (index);
+        ctx.expect (info != nullptr && info->id != nullptr && std::string (info->id) == "osc1Wave",
+                    "the VST3 identity on the first bank prevented Sunset migration on the second");
+    }
     const auto checkRestoredGain = [&] (const char* where, const vst3::NativeVst3Slot& slot)
     {
         double gain = -1.0;

@@ -772,7 +772,9 @@ The copy carries everything the session saves for the track, so it sounds and be
 - The regions, the track's takes (with new ids of their own), and the MIDI regions with their take history.
 - The automation mode and every automation lane. The copy's lanes are its own, so editing them leaves the source's alone.
 
-A clone waits for the transport to stop, and a frozen track cannot be cloned or cloned onto. An undo also brings back an insert that was offline, with the settings the session holds for it. If a plug-in on either track cannot provide its current settings, or the session cannot keep the LV2 files needed for the copy or for Undo, the clone stops before changing the destination. See **Can't clone track** in *Messages*. Undo and redo of a clone still work during playback. One that cannot put those LV2 files back does nothing, and you can try it again once the session's folder can be written to.
+Stop the transport and unfreeze both tracks before cloning. If a plug-in is still loading or cannot supply its current settings, the clone stops before changing the destination. If a MIDI binding on the destination needs an older preset's parameter numbers, let the audio device start first. A clone also needs to keep the LV2 files for the copy and for Undo. On Windows and other builds without LV2 support, use a build with LV2 support if either track has an LV2 insert. See **Can't clone track** in *Messages*.
+
+Undo brings back an offline insert with the settings the session holds for it. Undo and Redo work during playback. If a plug-in is loading on the destination, you can retry once it finishes. If the session cannot put the LV2 files back, retry once its folder is writable.
 
 ## Input block (RECORDING stage)
 
@@ -782,7 +784,7 @@ Click a row to open its list, click a choice to pick it, and click the row again
 
 In the MIXING stage the button gives way to the four AUX send knobs. Switch back to RECORDING to change a track's inputs.
 
-- **Mode**: **Mono**, **Stereo**, or **MIDI**. Determines whether the track records one audio channel, two audio channels, or MIDI events.
+- **Mode**: **Mono**, **Stereo**, or **MIDI**. Determines whether the track records one audio channel, two audio channels, or MIDI events. Choosing **MIDI** turns off the hardware insert and keeps its routing for the next time you use it.
 - **Input** (Mono mode): the audio device input to record from. The default, shown as **In N (follow)** (e.g. `In 1 (follow)` on track 1), means track 1 reads device input 1, track 2 reads device input 2, and so on. Choose a specific input, shown as **In N (fixed)**, to override, or **None** for no input. An input the audio device does not have stays in the list, greyed, so a session made on a bigger interface still shows what it was set to.
 - **Input L / Input R** (Stereo mode): the left and right device inputs. **Input R**'s follow choice reads the input after the one **Input L** resolves to.
 - **MIDI port** (MIDI mode): which MIDI input to record from, or **None**.
@@ -802,11 +804,13 @@ A note you are holding ends when the track stops listening to it: choosing anoth
 - **FREEZE** (MIDI tracks, and audio tracks that hold a take and are not armed): the same button reads **FREEZE**. Click it to render the track to an audio file and bypass the DSP that produced it, to reclaim CPU — the frozen track plays back from the rendered audio with the fader, pan, and aux sends still live so you can keep mixing. While it renders, a panel shows its progress. **Cancel** stops the render and writes nothing; once the render has stopped the button reads **Close**, and a successful freeze is already in place when it does. Tab puts the keyboard on the button, Return or Space presses it, and Esc presses it from anywhere in the panel. A click outside the panel does not close it. The button turns to a snowflake while frozen; click it again to unfreeze (the rendered file is discarded). Frozen state is saved with the session, and every freeze renders to a file of its own, so a backup saved while the track was frozen opens with the audio it was saved with, or with the track live when that file has been discarded since. A frozen track is locked — unfreeze first to edit, re-record, or change its mode.
   - On a **MIDI track** freeze bakes the instrument plugin plus the channel gate, EQ, and compressor. This frees CPU once you're happy with a part.
   - On an **audio track** the PRINT button becomes FREEZE once the track holds a recorded take, and is PRINT again while the track is armed. Freeze bakes the recorded audio through its insert, gate, EQ, and compressor, and saves CPU by skipping these effects on playback. A take recorded with PRINT is baked past the ones it was printed through.
-  - A frozen track still accepts a **hardware insert**: the baked audio is a source like any other, so you can route it through outboard gear (its measured loop latency is compensated as usual). That insert keeps working on the frozen track, so takes that were printed through it would go through it twice: such a track refuses to freeze until you bypass the insert. The insert picker on a frozen MIDI track offers effects rather than instruments — the instrument is baked into the audio. A plugin insert added while frozen doesn't process until you unfreeze (the frozen audio plays through untouched).
+  - A frozen track still accepts a **hardware insert**: the baked audio is a source like any other, so you can route it through outboard gear (its measured loop latency is compensated as usual). That insert keeps working on the frozen track, so takes that were printed through it would go through it twice: such a track refuses to freeze until you bypass the insert. On a frozen MIDI track, the picker offers effects because the instrument is baked into the audio. If you use hardware while frozen, unfreezing or opening the session without the frozen file switches back to the live instrument and keeps the routing for later. Choosing another plugin in that slot changes which plugin will be available when you unfreeze. A plugin insert added while frozen doesn't process until you unfreeze (the frozen audio plays through untouched).
 
 ## Insert slot
 
 Each channel has one insert slot, which can hold either a plugin or a hardware insert (configured via the Settings or right-click menu). Switching between plugin and hardware uses a 20-millisecond crossfade, so the change is inaudible.
+
+Save and Autosave remember which insert you selected on a track or aux lane. When hardware is active, the slot label, click and menu follow the hardware routing even if a plugin is still loaded. **Remove hardware insert** leaves the track's slot empty when you reopen the session. Older sessions without a saved selection open with the plugin if one was saved, then fall back to enabled hardware if the slot has no plugin.
 
 - Click the empty slot (it reads **Insert**) and choose **Plugin (VST3 / CLAP / LV2 / AU)** to open the plugin picker.
 - Right-click an empty slot for **Add insert...**. A loaded plugin offers **Open editor** (or **Close editor**), **Replace insert...**, and **Remove plugin**. A hardware insert offers **Edit hardware insert...**, **Replace insert...**, and **Remove hardware insert**. Choose **Hardware Insert** in the Add or Replace chooser to configure outboard gear.
@@ -1153,7 +1157,7 @@ Each lane is divided into three columns:
 
 ### Plugin chain (centre column)
 
-Each aux lane has one insert slot. Click **Click to add an insert** and choose **Plugin (VST3 / CLAP / LV2 / AU)** to open the picker. Right-click for **Add / Replace / Remove / Edit / Configure as hardware insert**. The slot can hold a plugin or a hardware insert, mutually exclusive, with a 20 ms crossfade between modes.
+Each aux lane has one insert slot. Click **Click to add an insert** to open the picker, then choose a plugin or **Hardware Insert**. To change the insert, click **X** on its header first. Right-click a loaded plugin for MIDI Learn. The slot uses a 20 ms crossfade between modes.
 
 A plugin's own editor sits under the slot header. A built-in unit's controls fill that whole area instead; see *Editing a unit* under *Built-in insert units*.
 
@@ -1459,7 +1463,7 @@ With **MIDI Merge** off, a MIDI take replaces what it was recorded over. An olde
 
 MIDI tracks keep their own take history. Each MIDI region holds up to **8 previous takes**; see *Take count and MIDI take cycling* under The tape strip. Merging preserves that history while adding to the current performance.
 
-Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions and autosaves use format 18 to protect the mark on takes recorded with PRINT, a track's recording and mixing settings, banked MIDI bindings and Digital compressor settings. The six EQ filters keep their Digital controls. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that reads only format 17 or earlier.
+Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions and autosaves use format 19 to protect the choice of plug-in or hardware on each insert, the mark on takes recorded with PRINT, a track's recording and mixing settings, banked MIDI bindings and Digital compressor settings. The six EQ filters keep their Digital controls. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that reads only format 18 or earlier.
 
 Opening a newer format leaves the current session in place and raises the **Session needs a newer Dusk Studio** alert. The status bar reports **Session format [file version] is newer than supported format [supported version]. Upgrade Dusk Studio to open: [session name]**.
 
@@ -1945,7 +1949,7 @@ There is no VST2 support. See *Native plugin hosting (Linux, macOS, and Windows)
 
 ## Scanning
 
-Dusk Studio does not automatically scan plugins on first launch. Open any plugin picker (click an empty channel **Insert** slot, or an aux lane's **Click to add an insert**, and choose **Plugin (VST3 / CLAP / LV2 / AU)**) and click **Scan plugins**. Scanning takes 10–30 seconds for a large collection and runs behind a progress window naming the plugin being probed, so the app stays responsive rather than appearing to hang. Click **Cancel** there, or press Esc, to stop early. The plugin currently being probed is skipped and results from completed scans stay in the picker. CLAP, VST3, LV2, and Audio Unit passes can all stop early; an interrupted native-format pass is discarded rather than publishing a partial cache, so that format's earlier results stand until you run **Scan plugins** again. A pass that cannot read part of a plug-in folder, for example a drive that fails mid-scan, keeps the earlier results the same way and notes it in the session log. The LV2 and Audio Unit passes read manifests or registry metadata rather than plugin code, and check for cancellation between discovered entries.
+Dusk Studio does not automatically scan plugins on first launch. On a channel, click an empty **Insert** slot and choose **Plugin (VST3 / CLAP / LV2 / AU)**. On an aux lane, **Click to add an insert** opens the picker directly. In the picker, click **Scan plugins**. Scanning takes 10–30 seconds for a large collection and runs behind a progress window naming the plugin being probed, so the app stays responsive rather than appearing to hang. Click **Cancel** there, or press Esc, to stop early. The plugin currently being probed is skipped and results from completed scans stay in the picker. CLAP, VST3, LV2, and Audio Unit passes can all stop early; an interrupted native-format pass is discarded rather than publishing a partial cache, so that format's earlier results stand until you run **Scan plugins** again. A pass that cannot read part of a plug-in folder, for example a drive that fails mid-scan, keeps the earlier results the same way and notes it in the session log. The LV2 and Audio Unit passes read manifests or registry metadata rather than plugin code, and check for cancellation between discovered entries.
 
 Plugin scan results are cached in:
 
@@ -2195,6 +2199,8 @@ Click a track's **Insert** slot and choose **SFZ Manager...** to load an instrum
 - **Master tune**: −100 to +100 cents.
 - **Polyphony cap**: 1 to 256 voices.
 
+If you clone another track onto this one while a soundfont is loading, the clone cancels the load. If you pick a plug-in and the picker refuses it because the track is not ready or the plug-in is the wrong kind, the soundfont continues loading.
+
 During playback, long samples are read from disk as they play. An offline bounce, stem bounce or freeze waits for them, so every note sounds to its end however fast the render runs. **Cancel** ends such a wait at once. A realtime bounce plays at normal speed and does not wait.
 
 Click a loaded instrument’s **Insert** slot to open its Soundfont editor. The console stays visible and dimmed behind it. When the instrument supplies an ARIA skin, its artwork and controls appear in the editor. Use **Program** to switch between instruments in a multi-program ARIA bank.
@@ -2275,7 +2281,7 @@ A hardware insert routes a channel or aux's signal out through one of your audio
 
 ## Configuring an insert
 
-Right-click any insert slot (channel or aux) → **Configure as hardware insert**, or click **Hardware Insert** in the plugin picker.
+On a channel, right-click the slot, choose **Add insert...** or **Replace insert...**, then **Hardware Insert**. On an aux lane, click the empty slot and choose **Hardware Insert**. If a plugin occupies the aux slot, click its **X** first.
 
 On a channel the panel opens as a dialog over the window, with **Cancel**, which puts back everything you changed since it opened, and **Done**. **Escape** is **Cancel**; a click outside the dialog closes it as **Done** does. On an aux lane the panel sits in the lane's slot area instead, with no **Cancel** or **Done**, and Escape leaves it alone: the slot's remove button takes the insert out. Every control acts as you move it. The panel's controls:
 
@@ -2409,6 +2415,8 @@ A bound EQ or compressor control acts as its knob does. Moving a channel or bus 
 
 **Plugin parameters**: right-click a loaded insert slot and choose **MIDI Learn last-touched parameter**. Move the target knob in the plugin's own editor first, then trigger your controller — the binding targets whichever parameter you touched last. This works for standard-host plugins and for every native host (CLAP and VST3-Native on every OS, LV2-Native on Linux and macOS, and AudioUnit on macOS), including LV2 plugins whose parameters are atom "patch" properties (JUCE-built LV2s, notably).
 
+For **MIDI Learn (follow bank, position 1)...** through **position 8**, the parameter comes from the insert you clicked, even if you change banks before moving the controller. When an older built-in preset opens with a different knob order, the binding follows that knob in its bank. If that knob no longer exists, the binding stays inactive in that bank. The other banks keep their assignments.
+
 When a VST3 insert moves from the standard host to VST3-Native, its learned control follows the original parameter. A binding whose parameter cannot be identified stays inactive and can be learned again.
 
 A binding to an LV2 patch property saved by an earlier build may come back pointing at a different parameter of the same plugin, because the recorded parameter order was not stable between launches. Re-learn it once and it stays put.
@@ -2461,9 +2469,13 @@ At the bottom:
 - **Import...** loads a binding set from JSON (replaces the current set).
 - **Clear all** removes every binding (with confirmation).
 
+Export writes a version 4 preset so each bank keeps its own plug-in parameter mapping, including controls that are inactive in that bank. Import also reads versions 1 through 3. Keep the original preset if you need it in an older build.
+
+When you open a session with older built-in units, start the audio device before transferring their MIDI bindings. If a knob has moved, Dusk Studio waits for the unit to load before it can match that knob to the right control. You can still transfer presets that don't use those controls.
+
 ## Controllers with MIDI banks
 
-A controller can send Bank Select (CC 0) before a knob or fader value. A version 3 bindings preset can assign the same channel and CC to a different target in each bank. These banks belong to the sending MIDI port and are independent of the console page. A banked control waits for its first Bank Select after a preset change or reconnection. Mapped controller messages stay out of the recorded MIDI. Notes, timecode and unrelated controls still pass through. A button mapped in two banks is pressed in each of them on its own, and letting it go releases it in every bank.
+A controller can send Bank Select (CC 0) before a knob or fader value. A bindings preset can assign the same channel and CC to a different target in each bank. These banks belong to the sending MIDI port and are independent of the console page. A banked control waits for its first Bank Select after a preset change or reconnection. Mapped controller messages stay out of the recorded MIDI. Notes, timecode and unrelated controls still pass through. A button mapped in two banks is pressed in each of them on its own, and letting it go releases it in every bank.
 
 For a TASCAM DP-24, connect MIDI OUT to the interface's MIDI IN and enable control change transmission. Leave both MCU ports at **(none)** for the DP-24. Keep the interface as **MIDI Sync Source** if it also carries timecode.
 
@@ -3237,6 +3249,7 @@ Two variants:
 
 - **Export**: "Could not write to [path]" — disk full or permission denied.
 - **Import**: "Could not read bindings from [path]. File is missing, malformed, or written by a newer version of Dusk Studio." — bad JSON, a missing file, or a preset whose format version this build does not read.
+- **Import or export** may report "An older built-in is waiting for the audio device to start. Try again after it starts." Start the device, then retry the transfer. The failed attempt leaves your bindings and the file untouched.
 - **Buttons**: OK.
 
 ## Plugins
@@ -3244,7 +3257,7 @@ Two variants:
 ### Plugin kind mismatch
 
 - **When**: You try to drop an instrument plugin onto an effect slot or vice versa.
-- **Text**: "This slot expects an [instrument/effect] plugin but the chosen file is an [effect/instrument]. The slot was left empty. Use a MIDI track for instrument plugins and an audio track for effect plugins."
+- **Text**: "This slot expects an [instrument/effect] plugin but the chosen file is an [effect/instrument]. The chosen plugin was not loaded. Use a MIDI track for instrument plugins and an audio track for effect plugins."
 - **Buttons**: OK.
 
 ### Plugin load failed
@@ -3259,7 +3272,7 @@ Two variants:
 - **When**: What you picked for a channel insert or an aux slot could not be loaded. The title says what it was: "Couldn't load CLAP plugin", "Couldn't load LV2 plugin", "Couldn't load VST3 plugin", "Couldn't load Audio Unit", "Couldn't load built-in unit" or "Couldn't load soundfont".
 - **Text**: "[name]: [reason]", or the reason alone for a soundfont.
 - **Buttons**: OK.
-- **Action**: Fix what the reason names, or pick something else. The insert is empty now, whatever it held before; only a soundfont that fails leaves the instrument you had playing.
+- **Action**: Fix what the reason names, or pick something else. If the channel strip or aux lane is not prepared yet, it keeps the previous settings. A soundfont that fails to load leaves the old instrument playing. Other load failures clear the previous plug-in. If hardware was selected, it stays selected.
 
 ### Bank load failed
 
@@ -3326,6 +3339,12 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 - **Buttons**: OK, which opens the track's input settings.
 - **Action**: Pick an input the device has, then arm the track.
 
+### Insert still loading
+
+When you change between audio and MIDI, Dusk Studio may need to finish restoring a saved insert before it can tell whether that insert belongs in the new mode. The track stays in its current mode and keeps the saved settings.
+
+The message reads "Let the insert finish loading before switching between audio and MIDI. Start the audio device if it is stopped." Click **OK**, then try again once the insert has loaded.
+
 ### Track is frozen
 
 - **When**: You arm a frozen track, pick another mode for it, or open one of its regions in the audio editor or the piano roll.
@@ -3341,10 +3360,10 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 
 ### Can't clone track
 
-- **When**: You choose **Clone to track...** while the transport is playing or recording, a track is frozen, a plug-in cannot supply its settings or the session cannot keep the LV2 files needed for the copy or for Undo.
+- **When**: You choose **Clone to track...** while the transport is playing or recording, a track is frozen, a plug-in is still loading or cannot supply its settings, or the session cannot keep the LV2 files needed for the copy or for Undo.
 - **Text**: "Stop playback, then clone the track again.", "Unfreeze the track, then clone it again. A frozen track can't be cloned or cloned onto." or "A plug-in on one of these tracks could not provide its current settings. Check both inserts and try again."
 - **Buttons**: OK.
-- **Action**: Stop the transport, unfreeze the track or check the plug-ins on both tracks, then clone again. If the session's `state/` folder is read-only or links to another session, use **Save As…** to make a writable copy first. The destination track has not changed.
+- **Action**: Stop the transport, unfreeze the track or wait for the plug-ins on both tracks to finish loading and check their settings, then clone again. If you opened an older session with MIDI bindings, start the audio device first. If either track has an LV2 insert, clone it on a build with LV2 support. If the session's `state/` folder is read-only or links to another session, use **Save As…** to make a writable copy first. The destination track has not changed.
 
 ### Transport is rolling
 
@@ -3374,7 +3393,7 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 - **When**: You drop a dragged track name, or undo or redo a track move, while the transport is playing or recording, while a frozen track would move or shift, while a plug-in is still loading into a track that would move or shift, or while a render's dialog is open. Undo and redo of a move are also refused while a menu or any other dialog is open.
 - **Text**: "Stop playback, then move the tracks again." (Or "Unfreeze track [N], then move the tracks again. A frozen track can't be moved or shifted." when a frozen track is in the way, "Wait for the plug-in to finish loading, then move the tracks again." while a plug-in loads, or "Close the [render] dialog, then move the tracks again." while the bounce, stem bounce, mixdown, master export or freeze dialog is open, or "Close the open menu or dialog, then undo the move again." for an undo or a redo with a menu or another dialog open. For an undo or a redo, "move the tracks again" reads "undo the move again" or "redo the move again".)
 - **Buttons**: OK.
-- **Action**: Stop the transport, unfreeze the track, wait for the plug-in, or close the dialog or menu, then try again. Nothing moved, and the undo history is as it was.
+- **Action**: Stop the transport, unfreeze the track, wait for the plug-in, or close the dialog or menu, then try again. If an older plug-in needs to match its MIDI bindings to the current controls, start the audio device first. Nothing moved, and the undo history is as it was.
 
 ## Startup
 

@@ -329,6 +329,7 @@ public:
     // block's strip pass; read only inside that pass.
     void setTransport (const dusk::TransportPosition* position) noexcept { transport = position; }
     void setPendingBuiltin (std::string unitId, std::vector<uint8_t> state) noexcept;
+    bool hasPendingBuiltinRestore() const noexcept { return ! pendingBuiltinId.empty(); }
     bool builtinReloadFailed() const noexcept
         { return builtinRestoreFailed.load (std::memory_order_relaxed); }
     void markBuiltinRestoreFailed() noexcept

@@ -192,6 +192,32 @@ std::optional<ScenarioResult> runAuxAttachFailure (GuiHost& host, ScenarioContex
 
     auto steps = std::make_shared<std::vector<Step>>();
 
+    auto& saved = ctx.session().auxLane (kAuxLane);
+    keepCarriedInsert (ctx, saved, kAuxSlot);
+    ctx.keep (ctx.engine().getAuxLaneStrip (kAuxLane).insertMode[kAuxSlot]);
+    ctx.keep (saved.hardwareInserts[kAuxSlot].enabled);
+    ctx.cleanup ([&saved, path = saved.nativeLv2Path[kAuxSlot], id = saved.nativeLv2PluginId[kAuxSlot],
+                  state = saved.nativeLv2StateBase64[kAuxSlot]]
+    {
+        saved.nativeLv2Path[kAuxSlot] = path;
+        saved.nativeLv2PluginId[kAuxSlot] = id;
+        saved.nativeLv2StateBase64[kAuxSlot] = state;
+    });
+    steps->push_back ({ 300, [&ctx, &saved, lane, fixture]
+    {
+        // On a system without LV2, Save carries these fields unchanged.
+        saved.nativeLv2Path[kAuxSlot] = "missing.lv2";
+        saved.nativeLv2PluginId[kAuxSlot] = "urn:dusk:missing";
+        saved.nativeLv2StateBase64[kAuxSlot] = "AQID";
+        ctx.expect (! lane->loadNativeClap (kAuxSlot, *fixture, "studio.dusk.test.missing"),
+                    "the aux lane loaded a missing CLAP identifier");
+        ctx.expect (saved.nativeLv2Path[kAuxSlot].empty() && saved.nativeLv2PluginId[kAuxSlot].empty()
+                    && saved.nativeLv2StateBase64[kAuxSlot].empty(),
+                    "a failed CLAP pick kept the previous aux LV2 reference or state");
+    } });
+    steps->push_back ({ 100, [&host] { dismissAlert (host); }, [&host] { return ! host.modalStackEmpty(); },
+                        "the failed CLAP pick did not raise an alert", {}, kSettleBoundMs });
+
     steps->push_back ({ 300, [&ctx, lane, fixture]
     {
         ctx.expect (lane->loadNativeClap (kAuxSlot, *fixture, "studio.dusk.test.multi-bus"),
@@ -2657,6 +2683,7 @@ const ScenarioRegistrar nativeForeignEditors { Scenario {
         });
         ctx.keep (aux.insertMode[(std::size_t) kAuxSlot]);
         auto& laneParams = ctx.session().auxLane (kAuxLane);
+        keepCarriedInsert (ctx, laneParams, kAuxSlot);
         // The case ends on Mixing, where no lane component exists to unload through.
         ctx.cleanup ([&host, &engine, &aux, &laneParams]
         {

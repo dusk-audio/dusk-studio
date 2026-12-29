@@ -100,6 +100,14 @@ public:
             && asyncLoadEpoch == currentLoadEpoch.load (std::memory_order_relaxed);
     }
 
+    // A later routing choice supersedes the picker but must leave the
+    // offline state of a frozen instrument available on unfreeze.
+    void cancelPendingLoad() noexcept
+    {
+        if (isAsyncLoadPending())
+            currentLoadEpoch.fetch_add (1, std::memory_order_release);
+    }
+
     void unload();
 
     bool isLoaded() const noexcept;

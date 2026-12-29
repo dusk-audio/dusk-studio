@@ -108,6 +108,12 @@ TEST_CASE ("Learn menu: its actions arm a learn, set a button mode and forget a 
     REQUIRE (menu.trigger (midilearn::kLearnMenuLearnBanked));
     CHECK (session->midiLearnPending.load() == packLearnTarget (MidiBindingTarget::TrackFaderBank, fader % 8));
 
+    // The slot that owns the last touch is needed until the controller moves.
+    menu = midilearn::buildLearnMenu (*session, MidiBindingTarget::TrackPluginParam, 10);
+    REQUIRE (menu.findText ("MIDI Learn (follow bank, position 3)...") != nullptr);
+    REQUIRE (menu.trigger (midilearn::kLearnMenuLearnBanked));
+    CHECK (session->midiLearnPending.load() == packLearnTarget (MidiBindingTarget::TrackPluginParamBank, 10));
+
     MidiBinding mute;
     mute.channel = 3;
     mute.dataNumber = 64;

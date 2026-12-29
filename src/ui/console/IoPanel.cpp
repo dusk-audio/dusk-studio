@@ -4,6 +4,7 @@
 #include "../imgui/DuskPanelWindow.h"
 #include "../imgui/IoConfigView.h"
 #include "../../engine/AudioEngine.h"
+#include "../../engine/builtin/BuiltinRegistry.h"
 #include "../../foundation/MessageThread.h"
 #include "../../session/Session.h"
 
@@ -38,6 +39,24 @@ std::vector<std::string> identifiersOf (const std::vector<midi::MidiDeviceInfo>&
 bool validTrack (int track) noexcept
 {
     return track >= 0 && track < Session::kNumTracks;
+}
+
+// A saved plug-in ID alone does not tell us whether the insert is an instrument.
+bool waitingForPluginKind ([[maybe_unused]] const ChannelStrip& strip)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_CLAP
+    if (strip.hasPendingNativeClapRestore()) return true;
+   #endif
+   #if DUSKSTUDIO_HAS_NATIVE_LV2
+    if (strip.hasPendingNativeLv2Restore()) return true;
+   #endif
+   #if DUSKSTUDIO_HAS_NATIVE_VST3
+    if (strip.hasPendingNativeVst3Restore()) return true;
+   #endif
+   #if DUSKSTUDIO_HAS_NATIVE_AU
+    if (strip.hasPendingNativeAuRestore()) return true;
+   #endif
+    return false;
 }
 } // namespace
 
@@ -297,8 +316,44 @@ void IoPanel::chooseMode (int track, int chosen)
     // would leave an insert that plays silence.
     bool loaded = false;
     const bool instrument = insertIsInstrument (track, loaded);
+    auto& strip = engine.getChannelStrip (track);
+    if ((mode == ioconfig::kMidi) != (current == ioconfig::kMidi))
+    {
+        const bool pendingBuiltin = ! loaded && strip.hasPendingBuiltinRestore();
+        const auto* unit = pendingBuiltin ? builtin::findUnit (target.builtinUnitId) : nullptr;
+        bool waitForRestore = (! loaded && waitingForPluginKind (strip)) || (pendingBuiltin && unit == nullptr);
+       #if DUSKSTUDIO_HAS_MULTISAMPLE
+        const bool pendingSoundfont = mode != ioconfig::kMidi && engine.hasPendingMultisampleLoad (track);
+        waitForRestore = waitForRestore || (pendingSoundfont && strip.nativeMultisampleReloadFailed());
+       #endif
+        if (waitForRestore)
+        {
+            if (shell.alert)
+                shell.alert ("Insert still loading",
+                             "Let the insert finish loading before switching between audio and MIDI. "
+                             "Start the audio device if it is stopped.");
+            return;
+        }
+        if (unit != nullptr && ioconfig::modeUnloadsInsert (mode, unit->isInstrument))
+        {
+            strip.unloadBuiltin();
+            target.builtinUnitId.clear();
+            target.builtinStateBase64.clear();
+        }
+       #if DUSKSTUDIO_HAS_MULTISAMPLE
+        if (pendingSoundfont) engine.cancelNativeMultisampleLoad (track);
+       #endif
+        strip.getPluginSlot().cancelPendingLoad();
+    }
     if (loaded && ioconfig::modeUnloadsInsert (mode, instrument) && hooks.unloadInsert)
         hooks.unloadInsert (track);
+
+    if (mode == ioconfig::kMidi && mode != current)
+    {
+        target.hardwareInsert.savedSelection = HardwareInsertParams::Selection::Automatic;
+        target.hardwareInsert.enabled.store (false, std::memory_order_relaxed);
+        strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
+    }
 
     target.mode.store (mode, std::memory_order_relaxed);
     // A list open for a row the new mode may not have closes.

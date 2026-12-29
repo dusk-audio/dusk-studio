@@ -1,9 +1,12 @@
 #include "../GuiScenarioSupport.h"
 #include "../../../foundation/Base64.h"
 #include "../../../foundation/Fs.h"
+#include "../../../foundation/Json.h"
 #include "../../../engine/builtin/BuiltinRegistry.h"
 #include "../../../engine/PluginSlot.h"
+#include "../../../engine/scenario/cases/OopStubHarness.h"
 #include "../../../dsp/ChannelStrip.h"
+#include "../../../session/RegionEditActions.h"
 #include "../../../session/SessionSerializer.h"
 
 #include <algorithm>
@@ -112,46 +115,52 @@ std::optional<ScenarioResult> runBuiltinMidiLearn (GuiHost& host, ScenarioContex
         ctx.expect (strip.insertLastTouchedParamIndex() == paramIndex, control + " was not tracked as last touched");
         host.closeBuiltin (0);
     } });
-    steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickInsert (0, true), "insert context menu unavailable"); },
-        [&host] { return host.hoverConsoleControl ("track.0.insert"); },
-        "the insert did not accept pointer input after the built-in editor closed" });
-    steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn last-touched parameter"); },
-                       "last-touched Learn action unavailable", {}, kSettleBoundMs });
-    steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn (this track)..."); },
-                       "track Learn action unavailable", {}, kSettleBoundMs });
-    steps->push_back ({ 150, [&engine, &session, &ctx]
+    const auto learnParameter = [&] (MidiBindingTarget target, std::string label, std::uint8_t number)
     {
-        const auto pending = session.midiLearnPending.load();
-        ctx.expect (pending >= 0 && unpackLearnTargetKind (pending) == MidiBindingTarget::TrackPluginParam
-                    && unpackLearnTargetIndex (pending) == 0, "Learn did not target the first insert");
-        dusk::MidiBuffer midi;
-        const std::uint8_t cc[] = { 0xb2, 74, 96 };
-        midi.addEvent (cc, 3, 0);
-        engine.stageTestMidiInjection (0, std::move (midi));
-    } });
-    runSteps (ctx, steps, [&ctx, &session, control, paramIndex]
-    {
-        ctx.waitUntil ([&session] { return session.midiLearnPending.load() < 0; }, 3000,
-            [&ctx, &session, control, paramIndex]
+        steps->push_back ({ 0, [&host, &ctx]
+        { ctx.expect (host.clickInsert (0, true), "insert context menu unavailable"); },
+            [&host] { return host.hoverConsoleControl ("track.0.insert"); },
+            "the insert did not accept pointer input after the built-in editor closed" });
+        steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn last-touched parameter"); },
+                           "last-touched Learn action unavailable", {}, kSettleBoundMs });
+        steps->push_back ({ 0, [] {}, [&host, label] { return host.clickContextMenuItem (label); },
+                           "Learn action unavailable: " + label, {}, kSettleBoundMs });
+        steps->push_back ({ 150, [&engine, &session, &ctx, target, number]
+        {
+            const auto pending = session.midiLearnPending.load();
+            ctx.expect (pending >= 0 && unpackLearnTargetKind (pending) == target
+                        && unpackLearnTargetIndex (pending) == 0, "Learn did not target the first insert");
+            if (target == MidiBindingTarget::TrackPluginParamBank) session.activeBank.store (1);
+            dusk::MidiBuffer midi;
+            const std::uint8_t cc[] = { 0xb2, number, 96 };
+            midi.addEvent (cc, 3, 0);
+            engine.stageTestMidiInjection (0, std::move (midi));
+        } });
+        steps->push_back ({ 0, [&ctx, &session, control, paramIndex, target, number, label]
+        {
+            const auto& bindingsNow = session.midiBindings.current();
+            ctx.expect (std::any_of (bindingsNow.begin(), bindingsNow.end(), [=] (const MidiBinding& binding)
             {
-                const auto& bindingsNow = session.midiBindings.current();
-                ctx.expect (std::any_of (bindingsNow.begin(), bindingsNow.end(), [paramIndex] (const MidiBinding& binding)
-                {
-                    return binding.channel == 3 && binding.dataNumber == 74 && binding.trigger == MidiBindingTrigger::CC
-                        && binding.target == MidiBindingTarget::TrackPluginParam && binding.targetIndex == 0
-                        && binding.paramIndex == paramIndex;
-                }), "captured CC did not bind the last-touched " + control + " parameter");
-                ctx.complete (ctx.verdict());
-            }, "MIDI Learn did not consume the injected CC");
-    });
+                return binding.channel == 3 && binding.dataNumber == number && binding.trigger == MidiBindingTrigger::CC
+                    && binding.target == target && binding.targetIndex == 0 && binding.paramIndex == paramIndex;
+            }), label + " did not bind the last-touched " + control + " parameter");
+        }, [&session] { return session.midiLearnPending.load() < 0; }, "MIDI Learn did not consume the injected CC", {}, 3000 });
+    };
+    learnParameter (MidiBindingTarget::TrackPluginParam, "MIDI Learn (this track)...", 74);
+    if (unitId == "dusk.builtin.utility")
+    {
+        ctx.keep (session.activeBank);
+        ctx.expect (paramIndex > 0, "banked Learn needs a non-default parameter index");
+        learnParameter (MidiBindingTarget::TrackPluginParamBank, "MIDI Learn (follow bank, position 1)...", 75);
+    }
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
 
 const ScenarioRegistrar builtinMidiLearn { Scenario {
     "gui.builtin_midi_learn", { "gui", "midi" }, Needs::Engine | Needs::Gui,
     {}, {}, 15000,
-    [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinMidiLearn (host, ctx, "dusk.builtin.utility", "gain_db", 0.25f); }
+    [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinMidiLearn (host, ctx, "dusk.builtin.utility", "width", 0.25f); }
 } };
 
 // DuskVerb 2 brings an editor of its own, so the touch comes through the
@@ -579,7 +588,7 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
     {
         steps->push_back ({ 0, [&host, &ctx, &engine]
         {
-            ctx.expect (engine.hasPendingMultisampleLoads(), "the SFZ request was not pending before replacement");
+            ctx.expect (engine.hasPendingMultisampleLoad (0), "the SFZ request was not pending before replacement");
             host.closeSfzLibrary (0);
         }, [&host]
         {
@@ -587,10 +596,28 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
             const auto label = component != nullptr ? component->insertLabel() : std::string {};
             return label.rfind ("Conversion fixture", 0) == 0 && label.find ("(loading)") != std::string::npos;
         }, "the pending soundfont was not labelled with its own name" });
+        steps->push_back ({ 0, [&host, &ctx, &engine, &strip]
+        {
+            const double rate = engine.getCurrentSampleRate();
+            const int block = engine.getCurrentBlockSize();
+            auto* component = host.strip (0);
+            if (! ctx.expect (component != nullptr && rate > 0.0 && block > 0, "no prepared strip to restore")) return;
+            strip.resetPreparationForScenario();
+            component->loadBuiltin ("no.such.unit");
+            const bool pending = engine.hasPendingMultisampleLoad (0);
+            engine.prepareForSelfTest (rate, block);
+            ctx.expect (pending, "an unprepared strip cancelled the pending soundfont");
+        }, [&host] { return ! host.sfzLibraryOpen (0) && host.modalStackEmpty(); },
+            "closing SFZ Manager did not restore the strip controls" });
+        steps->push_back ({ 0, [&host, &ctx]
+        {
+            ctx.expect (host.modalText().find ("channel strip not prepared") != std::string::npos,
+                        "wrong reason for the refused pick: " + host.modalText());
+            ctx.expect (host.clickModalButton ("OK"), "could not dismiss the refused pick");
+        }, [&host] { return ! host.modalStackEmpty(); }, "the unprepared strip did not refuse the pick" });
         steps->push_back ({ 0, [&host, &ctx]
         { ctx.expect (host.clickInsert (0), "the pending SFZ load blocked the insert chooser"); },
-        [&host] { return ! host.sfzLibraryOpen (0) && host.modalStackEmpty(); },
-        "closing SFZ Manager did not restore the strip controls" });
+        [&host] { return host.modalStackEmpty(); }, "the refused pick left an alert up" });
         steps->push_back ({ 0, [&host, &ctx]
         { ctx.expect (host.clickModalButton ("Hardware Insert"), "the insert chooser did not offer hardware"); },
         [&host] { return ! host.modalStackEmpty(); }, "the insert chooser did not open" });
@@ -796,6 +823,30 @@ const ScenarioRegistrar loadFailureAlerts { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runLoadFailureAlerts (host, ctx); }
 } };
 
+void pushBrowseFromPicker (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
+                           const std::filesystem::path& fixture)
+{
+    steps.push_back ({ 150, [] {}, [&host] { return host.panelClick ("plugin-picker", "browse"); },
+                       "picker did not offer Browse file", {}, kSettleBoundMs });
+    steps.push_back ({ 150, [&host, &ctx, fixture]
+    {
+        ctx.expect (host.focusFileName(), "file browser filename entry was not available");
+        typeReplacing (host, fixture.string());
+    } });
+    steps.push_back ({ 200, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                       "Open did not accept the fixture path", {}, kSettleBoundMs });
+}
+
+void pushPluginBrowse (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
+                       const std::filesystem::path& fixture)
+{
+    steps.push_back ({ 150, [] {}, [&host] { return host.clickInsert (0); },
+                       "insert button did not receive a click", {}, kSettleBoundMs });
+    steps.push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
+                       "insert chooser did not open", {}, kSettleBoundMs });
+    pushBrowseFromPicker (host, ctx, steps, fixture);
+}
+
 std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContext& ctx)
 {
     const auto fixture = ctx.fixture ("relayout.vst3");
@@ -822,25 +873,7 @@ std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContex
     });
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 150, [] {}, [&host] { return host.clickInsert (0); },
-                        "insert button did not receive a click", {}, kSettleBoundMs });
-    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
-                        "insert chooser did not open", {}, kSettleBoundMs });
-    steps->push_back ({ 150, [] {}, [&host] { return host.panelClick ("plugin-picker", "browse"); },
-                        "picker did not offer Browse file", {}, kSettleBoundMs });
-    steps->push_back ({ 150, [&host, &ctx, fixture]
-    {
-        ctx.expect (host.focusFileName(), "file browser filename entry was not available");
-       #if defined (__APPLE__)
-        host.pressPeerKey ("command + A", 'a');
-       #else
-        host.pressPeerKey ("ctrl + A", 'a');
-       #endif
-        for (const char ch : fixture->string())
-            host.pressPeerKey (ch == ' ' ? "Space" : std::string (1, ch), ch);
-    } });
-    steps->push_back ({ 200, [] {}, [&host] { return host.clickModalButton ("Open"); },
-                        "Open did not accept the fixture path", {}, kSettleBoundMs });
+    pushPluginBrowse (host, ctx, *steps, *fixture);
     steps->push_back ({ 1200, [&host, &ctx, &slot, &channel, fixture]
     {
         ctx.expect (channel.isNativeVst3Loaded(), "Browse file did not load the VST3 through the native host");
@@ -886,9 +919,79 @@ std::optional<ScenarioResult> runPluginPicker (GuiHost& host, ScenarioContext& c
         applySessionDirectory (session, originalDir);
         host.switchToStage (guiStage (originalStage));
     });
+   #if defined (__linux__)
+    // tests/gui_plugin_picker.sh seeds the broken bundles on Linux.
+    const auto offline = ctx.tempDir() / "offline.json";
+    auto seed = dusk::json::Json::parse (dusk::fs::loadFileAsString (restore));
+    for (std::size_t index = 0; index < 3; ++index)
+    {
+        seed["tracks"][index]["native_au_identifier"] = "aufx:Test:Dusk";
+        seed["tracks"][index]["native_au_state"] = "QUJD";
+    }
+    if (! dusk::fs::writeStringToFile (offline, seed.dump()) || ! host.openSession (offline))
+        return ScenarioResult::fail ("could not open the session with offline Audio Units");
+   #endif
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     auto steps = std::make_shared<std::vector<Step>>();
     const auto filter = [&host, steps] (const std::string& value) { pushPickerFilter (host, *steps, value); };
+   #if defined (__linux__)
+    const auto badPick = [&] (int index, std::string format, std::string row)
+    {
+        steps->push_back ({ 150, [&session, &ctx, index]
+        {
+            ctx.expect (session.track (index).nativeAuStateBase64 == "QUJD", "the offline Audio Unit was lost before the pick");
+        }, [&host, index] { return host.clickInsert (index); }, "the insert did not take the click", {}, kSettleBoundMs });
+        steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
+                            "insert chooser did not open", {}, kSettleBoundMs });
+        filter ("Broken " + format);
+        steps->push_back ({ 150, [] {}, [&host, row] { return host.clickPickerRow (row); },
+                            "missing row for " + row, {}, kSettleBoundMs });
+        steps->push_back ({ 0, [&host, &ctx, &session, index, format]
+        {
+            ctx.expect (host.modalText().find ("Couldn't load " + format + " plugin") == 0,
+                        "wrong load failure alert for " + format);
+            ctx.expect (host.clickModalButton ("OK"), "could not dismiss the error for " + format);
+            const auto saved = ctx.tempDir() / "after-pick.json";
+            if (! ctx.expect (SessionSerializer::save (session, saved), "could not save after the pick")) return;
+            const auto model = dusk::json::Json::parse (dusk::fs::loadFileAsString (saved));
+            ctx.expect (session.track (index).nativeAuStateBase64.empty()
+                        && ! model.at ("tracks").at (static_cast<std::size_t> (index)).contains ("native_au_identifier"),
+                        "failed " + format + " pick left an Audio Unit on the track");
+        }, [&host] { return ! host.modalText().empty(); }, "no load failure alert for " + format });
+        steps->push_back ({ 0, [] {}, [&host] { return host.modalStackEmpty(); }, "OK left an alert up after " + format });
+    };
+    badPick (0, "CLAP", "Broken CLAP  (CLAP)");
+    #if DUSKSTUDIO_HAS_NATIVE_LV2
+    badPick (1, "LV2", "Broken LV2  (LV2-Native)");
+    #endif
+    #if DUSKSTUDIO_HAS_NATIVE_VST3
+    badPick (2, "VST3", "Broken VST3  (VST3-Native)");
+    #endif
+    #if DUSKSTUDIO_HAS_NATIVE_LV2
+    const auto lv2 = ctx.fixture ("file_state.lv2");
+    if (! lv2) return ScenarioResult::fail ("missing LV2 picker fixture");
+    steps->push_back ({ 0, [&host, &ctx, offline]
+    {
+        ctx.expect (host.openSession (offline), "could not reopen the offline Audio Unit");
+        host.switchToStage (GuiHost::Stage::Mixing);
+    } });
+    pushPluginBrowse (host, ctx, *steps, *lv2);
+    steps->push_back ({ 1200, [&host, &ctx, &session, offline]
+    {
+        ctx.expect (session.track (0).nativeAuStateBase64.empty(), "a standard pick kept the Audio Unit");
+        const auto saved = ctx.tempDir() / "after-browse.json";
+        if (! ctx.expect (SessionSerializer::save (session, saved), "could not save after Browse file")) return;
+        const auto model = dusk::json::Json::parse (dusk::fs::loadFileAsString (saved));
+        ctx.expect (! model.at ("tracks").at (0).contains ("native_au_identifier"),
+                    "the old Audio Unit is still in the saved session after Browse file");
+        if (auto* strip = host.strip (0)) strip->closeEditor();
+        drainModals (host);
+        ctx.expect (host.openSession (offline), "could not return to the offline Audio Unit");
+        host.switchToStage (GuiHost::Stage::Mixing);
+    }, [&engine] { return engine.getChannelStrip (0).getPluginSlot().isLoaded(); },
+        "Browse file did not load the LV2 into the standard host", {}, kSettleBoundMs });
+    #endif
+   #endif
     steps->push_back ({ 150, [] {}, [&host] { return host.clickInsert (0); },
                         "insert button did not receive a click", {}, kSettleBoundMs });
     steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
@@ -967,8 +1070,474 @@ std::optional<ScenarioResult> runPluginPicker (GuiHost& host, ScenarioContext& c
 
 const ScenarioRegistrar pluginPicker { Scenario {
     "gui.plugin_picker_filter_and_load", { "gui", "plugins" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+   #if defined (__linux__) && DUSKSTUDIO_HAS_NATIVE_LV2
+    { "multi_bus.clap", "file_state.lv2" },
+   #else
+    { "multi_bus.clap" },
+   #endif
+    {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runPluginPicker (host, ctx); }
+} };
+
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+// Register before the cleanup that cancels the request. The slot is free
+// immediately, but a subsequent render also needs the worker to be idle.
+void drainSoundfontsOnCleanup (ScenarioContext& ctx)
+{
+    ctx.cleanupOnceSettled ([&engine = ctx.engine()]
+    {
+        engine.serviceMultisampleLoads();
+        return ! engine.hasPendingMultisampleLoads();
+    }, kSettleBoundMs, "the cancelled soundfont request did not drain");
+}
+#endif
+
+ScenarioResult runHardwareInsertOverOffline (GuiHost& host, ScenarioContext& ctx)
+{
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    const double rate = engine.getCurrentSampleRate();
+    const int block = engine.getCurrentBlockSize();
+    const auto originalDir = currentSessionDirectory (session);
+    const auto restore = ctx.tempDir() / "restore.json";
+    const auto offline = ctx.tempDir() / "offline.json";
+    const auto saved = ctx.tempDir() / "hardware.json";
+    if (rate <= 0.0 || block <= 0 || ! SessionSerializer::save (session, restore))
+        return ScenarioResult::fail ("could not preserve the original session and audio settings");
+    keepStage (host, ctx);
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    drainSoundfontsOnCleanup (ctx);
+   #endif
+    ctx.cleanup ([&host, &engine, &session, originalDir, restore, rate, block]
+    {
+        drainModals (host);
+        reopenSavedSession (host, restore);
+        engine.prepareForSelfTest (rate, block);
+        applySessionDirectory (session, originalDir);
+    });
+
+    auto seed = dusk::json::Json::parse (fileBytes (restore));
+    seed["tracks"][0]["builtin_id"] = "dusk.builtin.reverb";
+    seed["aux_lanes"][0]["plugin_slots"][0]["builtin_id"] = "dusk.builtin.reverb";
+    seed["tracks"][2]["builtin_id"] = "dusk.builtin.utility";
+    seed["tracks"][2]["hardware_insert"]["selection"] = "hardware";
+    seed["tracks"][2]["hardware_insert"]["enabled"] = true;
+   #if DUSKSTUDIO_HAS_NATIVE_VST3
+    const auto effect = ctx.fixture ("relayout.vst3");
+    if (! effect) return ScenarioResult::fail ("the VST3 effect fixture is missing");
+    seed["tracks"][3]["native_vst3_path"] = effect->u8string();
+    auto& vst = engine.getChannelStrip (3);
+    vst.resetPreparationForScenario();
+   #endif
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    const auto sfz = ctx.tempDir() / "restore.sfz";
+    if (! dusk::fs::writeStringToFile (sfz, "<region> key=60 sample=*sine\n"))
+        return ScenarioResult::fail ("could not write the saved soundfont");
+    seed["tracks"][4]["track_mode"] = (int) Track::Mode::Midi;
+    seed["tracks"][4]["native_multisample_path"] = sfz.u8string();
+   #endif
+   #if ! DUSKSTUDIO_HAS_NATIVE_LV2 || ! DUSKSTUDIO_HAS_NATIVE_AU
+    static constexpr int kPairs = 2;
+    for (auto* slot : { &seed["tracks"][1], &seed["aux_lanes"][1]["plugin_slots"][0] })
+    {
+       #if ! DUSKSTUDIO_HAS_NATIVE_LV2
+        (*slot)["native_lv2_path"] = "/missing/effect.lv2";
+        (*slot)["native_lv2_state"] = "QUJD";
+       #else
+        (*slot)["native_au_identifier"] = "aufx:Test:Dusk";
+        (*slot)["native_au_state"] = "QUJD";
+       #endif
+    }
+   #else
+    static constexpr int kPairs = 1;
+   #endif
+    auto& strip = engine.getChannelStrip (0);
+    auto& lane = engine.getAuxLaneStrip (0);
+    auto& audio = engine.getChannelStrip (2);
+    audio.resetPreparationForScenario();
+    strip.resetPreparationForScenario();
+    lane.resetPreparationForScenario();
+    if (! dusk::fs::writeStringToFile (offline, seed.dump()) || ! host.openSession (offline)
+        || ! strip.hasPendingBuiltinRestore() || ! lane.hasPendingBuiltinRestore (0))
+        return ScenarioResult::fail ("the session did not queue both built-ins before audio started");
+   #if ! DUSKSTUDIO_HAS_NATIVE_LV2
+    ctx.expect (session.track (1).nativeLv2StateBase64 == "QUJD" && session.auxLane (1).nativeLv2StateBase64[0] == "QUJD",
+                "the session did not carry both LV2 settings");
+   #elif ! DUSKSTUDIO_HAS_NATIVE_AU
+    ctx.expect (session.track (1).nativeAuStateBase64 == "QUJD" && session.auxLane (1).nativeAuStateBase64[0] == "QUJD",
+                "the session did not carry both Audio Unit settings");
+   #endif
+
+    host.switchToStage (GuiHost::Stage::Recording);
+    auto* third = host.strip (2);
+    if (third == nullptr || ! audio.hasPendingBuiltinRestore() || audio.insertMode.load() != ChannelStrip::kInsertHardware)
+        return ScenarioResult::fail ("hardware did not reopen over the queued Utility");
+    third->restoreTrackMode ((int) Track::Mode::Midi);
+    ctx.expect (session.track (2).mode.load() == (int) Track::Mode::Midi && ! audio.hasPendingBuiltinRestore(),
+                "switching to MIDI kept the queued Utility");
+   #if DUSKSTUDIO_HAS_NATIVE_VST3
+    auto* fourth = host.strip (3);
+    if (fourth == nullptr || ! vst.hasPendingNativeVst3Restore())
+        return ScenarioResult::fail ("the session did not queue the VST3");
+    fourth->restoreTrackMode ((int) Track::Mode::Midi);
+    ctx.expect (session.track (3).mode.load() == (int) Track::Mode::Mono && vst.hasPendingNativeVst3Restore(),
+                "switching to MIDI did not wait for the VST3 restore");
+    ctx.expect (host.modalText().rfind ("Insert still loading", 0) == 0, "no VST3 restore warning");
+    dismissAlert (host);
+   #endif
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    auto* fifth = host.strip (4);
+    if (fifth == nullptr || ! engine.hasPendingMultisampleLoad (4))
+        return ScenarioResult::fail ("the session did not queue the soundfont");
+    fifth->restoreTrackMode ((int) Track::Mode::Mono);
+    ctx.expect (session.track (4).mode.load() == (int) Track::Mode::Midi && engine.hasPendingMultisampleLoad (4),
+                "switching to Mono did not wait for the soundfont restore");
+    ctx.expect (host.modalText().rfind ("Insert still loading", 0) == 0, "no soundfont restore warning");
+    dismissAlert (host);
+   #endif
+    for (int i = 0; i < kPairs; ++i)
+    {
+        auto* component = host.strip (i);
+        if (component == nullptr || ! component->openHardwareInsert())
+            return ScenarioResult::fail ("the hardware insert panel did not open");
+        host.closeTopModal();
+        ctx.expect (engine.getChannelStrip (i).insertMode.load() == ChannelStrip::kInsertHardware,
+                    "the track did not switch to hardware");
+    }
+    host.switchToStage (GuiHost::Stage::Aux);
+    for (int i = 0; i < kPairs; ++i)
+    {
+        auto* component = host.auxLane (i);
+        if (component == nullptr) return ScenarioResult::fail ("aux lane unavailable");
+        component->openHardwareInsert (0);
+        ctx.expect (engine.getAuxLaneStrip (i).insertMode[0].load() == AuxLaneStrip::kInsertHardware,
+                    "the aux slot did not switch to hardware");
+    }
+    ctx.expect (! strip.hasPendingBuiltinRestore(), "hardware kept the pending track built-in");
+    ctx.expect (! lane.hasPendingBuiltinRestore (0), "hardware kept the pending aux built-in");
+    if (! engine.publishPluginStateForSave() || ! SessionSerializer::save (session, saved))
+        return ScenarioResult::fail ("could not save the hardware inserts");
+    const auto result = dusk::json::Json::parse (fileBytes (saved));
+    const auto keptPlugin = [] (const dusk::json::Json& slot)
+    {
+        return slot.contains ("builtin_id") || slot.contains ("native_lv2_path") || slot.contains ("native_au_identifier");
+    };
+    for (std::size_t i = 0; i < kPairs; ++i)
+    {
+        ctx.expect (! keptPlugin (result["tracks"][i]), "hardware kept a saved plug-in on track " + std::to_string (i + 1));
+        ctx.expect (! keptPlugin (result["aux_lanes"][i]["plugin_slots"][0]),
+                    "hardware kept a saved plug-in on aux " + std::to_string (i + 1));
+    }
+    ctx.expect (! keptPlugin (result["tracks"][2]), "saving MIDI before audio started kept Utility");
+   #if DUSKSTUDIO_HAS_NATIVE_VST3
+    ctx.expect (result["tracks"][3].value ("native_vst3_path", "") == effect->u8string(), "Save lost the queued VST3");
+   #endif
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    ctx.expect (result["tracks"][4].value ("native_multisample_path", "") == sfz.u8string(), "Save lost the queued soundfont");
+   #endif
+    engine.prepareForSelfTest (rate, block);
+    ctx.expect (! audio.isBuiltinLoaded(), "starting audio brought Utility back on the MIDI track");
+    return ctx.verdict();
+}
+
+const ScenarioRegistrar hardwareInsertOverOffline { Scenario {
+    "gui.hardware_insert_over_offline", { "gui", "plugins", "hardware", "aux" }, Needs::Engine | Needs::Gui,
+   #if DUSKSTUDIO_HAS_NATIVE_VST3
+    { "relayout.vst3" },
+   #else
+    {},
+   #endif
+    {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runHardwareInsertOverOffline (host, ctx); }
+} };
+
+std::optional<ScenarioResult> runHardwareInsertOverUtility (GuiHost& host, ScenarioContext& ctx)
+{
+    static constexpr const char* kUnit = "dusk.builtin.utility";
+    const auto instrument = ctx.fixture ("panic_probe.vst3");
+    if (! instrument) return ScenarioResult::fail ("the instrument fixture is missing");
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    auto& strip = engine.getChannelStrip (0);
+    auto& lane = engine.getAuxLaneStrip (0);
+    auto& trackHw = session.track (0).hardwareInsert;
+    auto& auxHw = session.auxLane (0).hardwareInserts[0];
+    const int originalLane = host.activeAuxLane();
+    const auto originalDir = currentSessionDirectory (session);
+    const auto restore = ctx.tempDir() / "restore.json";
+    if (! SessionSerializer::save (session, restore))
+        return ScenarioResult::fail ("could not preserve the original session");
+    keepStage (host, ctx);
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    drainSoundfontsOnCleanup (ctx);
+   #endif
+    ctx.cleanup ([&host, &session, originalDir, originalLane, restore]
+    {
+        host.closeBuiltin (0);
+        drainModals (host);
+        if (originalLane >= 0 && host.activeAuxLane() != originalLane)
+        {
+            host.switchToStage (GuiHost::Stage::Aux);
+            host.clickAuxSelector (originalLane);
+        }
+        reopenSavedSession (host, restore);
+        applySessionDirectory (session, originalDir);
+    });
+    const auto roundTrip = [&host, &engine, &session, &ctx] (const std::string& name)
+    {
+        const auto file = ctx.tempDir() / (name + ".json");
+        return ctx.expect (engine.publishPluginStateForSave (true) && SessionSerializer::save (session, file)
+                           && host.openSession (file), "could not save and reopen " + name);
+    };
+    const auto pickUtility = [&]
+    {
+        host.switchToStage (GuiHost::Stage::Recording);
+        auto* channel = host.strip (0);
+        if (channel == nullptr) return false;
+        channel->loadBuiltin (kUnit);
+        host.switchToStage (GuiHost::Stage::Aux);
+        auto* aux = host.auxLane (0);
+        return aux != nullptr && aux->loadBuiltin (0, kUnit) && strip.isBuiltinLoaded()
+            && strip.insertMode.load() == ChannelStrip::kInsertPlugin && lane.insertMode[0].load() == AuxLaneStrip::kInsertPlugin;
+    };
+    const auto pickHardware = [&]
+    {
+        host.switchToStage (GuiHost::Stage::Aux);
+        auto* aux = host.auxLane (0);
+        if (aux == nullptr) return false;
+        aux->openHardwareInsert (0);
+        ctx.expect (aux->slotLabel (0) == "HW: out 1-2 / in 1-2", "the aux label hid the hardware route");
+        host.switchToStage (GuiHost::Stage::Recording);
+        auto* channel = host.strip (0);
+        if (channel == nullptr || ! channel->openHardwareInsert()) return false;
+        host.closeTopModal();
+        ctx.expect (channel->insertLabel() == "HW: out 1-2 / in 1-2", "the track label hid the hardware route");
+        ctx.expect (strip.isBuiltinLoaded() && lane.isBuiltinLoaded (0), "the crossfade lost its live plug-ins");
+        return strip.insertMode.load() == ChannelStrip::kInsertHardware && lane.insertMode[0].load() == AuxLaneStrip::kInsertHardware;
+    };
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    {
+        host.switchToStage (GuiHost::Stage::Recording);
+        auto* channel = host.strip (2);
+        const auto file = ctx.tempDir() / "frozen.sfz";
+        if (channel == nullptr || ! dusk::fs::writeStringToFile (file, "<region> key=60 sample=*sine\n"))
+            return ScenarioResult::fail ("could not set up the frozen instrument");
+        auto& midi = session.track (2);
+        const auto mode = midi.mode.exchange ((int) Track::Mode::Midi);
+        midi.frozen.store (true);
+        const bool queued = engine.requestNativeMultisampleLoad (2, file, {}, {}, -1, true);
+        const bool opened = queued && channel->openHardwareInsert();
+        ctx.expect (opened && engine.hasPendingMultisampleLoad (2), "hardware cancelled a frozen soundfont restore");
+        if (opened) host.closeTopModal();
+        engine.cancelNativeMultisampleLoad (2);
+        midi.frozen.store (false);
+        midi.mode.store (mode);
+        if (! opened) return ScenarioResult::fail ("could not pick hardware while restoring a frozen soundfont");
+    }
+   #endif
+    if (! pickUtility()) return ScenarioResult::fail ("could not pick Utility on both inserts");
+    for (auto* params : { &trackHw, &auxHw })
+    {
+        auto routing = std::make_unique<HardwareInsertRouting>();
+        routing->outputChL = routing->inputChL = 0;
+        routing->outputChR = routing->inputChR = 1;
+        params->routing.publish (std::move (routing));
+    }
+    if (! pickHardware()) return ScenarioResult::fail ("could not pick hardware on both inserts");
+    {
+        CloneTrackAction clone (session, engine, 0, 1);
+        ctx.expect (clone.perform() && engine.getChannelStrip (1).insertMode.load() == ChannelStrip::kInsertHardware,
+                    "the clone did not use hardware");
+    }
+    if (! roundTrip ("hardware")) return ctx.verdict();
+    for (int index : { 0, 1 })
+        ctx.expect (engine.getChannelStrip (index).insertMode.load() == ChannelStrip::kInsertHardware,
+                    "Utility took hardware routing back on track " + std::to_string (index + 1));
+    ctx.expect (lane.insertMode[0].load() == AuxLaneStrip::kInsertHardware, "Utility took the aux routing back");
+    if (! pickUtility()) return ScenarioResult::fail ("could not switch from hardware to Utility");
+    if (! roundTrip ("utility")) return ctx.verdict();
+    ctx.expect (trackHw.routing.current().outputChR == 1 && auxHw.routing.current().inputChR == 1,
+                "picking Utility discarded the hardware routing");
+    ctx.expect (strip.isBuiltinLoaded() && strip.insertMode.load() == ChannelStrip::kInsertPlugin,
+                "the track did not reopen on Utility");
+    ctx.expect (lane.isBuiltinLoaded (0) && lane.insertMode[0].load() == AuxLaneStrip::kInsertPlugin,
+                "the aux did not reopen on Utility");
+    host.switchToStage (GuiHost::Stage::Recording);
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickInsert (0, true); },
+                        "Utility took no right-click", {}, kSettleBoundMs });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Remove plugin"); },
+                        "Utility did not offer Remove plugin", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&ctx, &strip, &trackHw, roundTrip, pickUtility, pickHardware]
+    {
+        ctx.expect (trackHw.enabled.load() && trackHw.routing.current().outputChR == 1,
+                    "Utility removal did not leave a configured hardware insert to test");
+        if (! roundTrip ("without-utility")) return;
+        ctx.expect (strip.insertMode.load() != ChannelStrip::kInsertHardware && ! strip.isBuiltinLoaded(),
+                    "removing Utility brought back the parked hardware");
+        ctx.expect (pickUtility() && pickHardware(), "could not reselect Utility and hardware");
+    }, [&strip] { return ! strip.isBuiltinLoaded(); }, "Remove plugin left Utility loaded" });
+    const auto refuseInstrument = [&]
+    {
+        pushBrowseFromPicker (host, ctx, *steps, *instrument);
+        steps->push_back ({ 0, [&host, &ctx]
+        {
+            ctx.expect (host.clickModalButton ("OK"), "could not dismiss the kind mismatch");
+        }, [&host] { return host.modalText().rfind ("Plugin kind mismatch", 0) == 0; },
+        "the effects picker did not refuse the instrument", {}, kSettleBoundMs });
+    };
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        host.switchToStage (GuiHost::Stage::Aux);
+        if (host.activeAuxLane() != 0) ctx.expect (host.clickAuxSelector (0), "could not show the first aux lane");
+    } });
+    steps->push_back ({ 200, [] {}, [&host]
+    {
+        return host.activeAuxLane() == 0 && host.clickStripControl (GuiHost::StripKind::Aux, 0, "insert", 1, false);
+    }, "the aux hardware insert took no click", {}, kSettleBoundMs });
+    refuseInstrument();
+    steps->push_back ({ 0, [&host, &ctx, &lane]
+    {
+        ctx.expect (lane.insertMode[0].load() == AuxLaneStrip::kInsertHardware && lane.isBuiltinLoaded (0),
+                    "a refused instrument disturbed the aux hardware insert");
+        host.switchToStage (GuiHost::Stage::Recording);
+    }, [&host] { return host.modalStackEmpty(); }, "the aux refusal stayed up" });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickInsert (1, true); },
+                        "the clone took no right-click", {}, kSettleBoundMs });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Replace insert..."); },
+                        "the clone did not offer Replace insert", {}, kSettleBoundMs });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
+                        "the cloned track's insert chooser did not open", {}, kSettleBoundMs });
+    refuseInstrument();
+    steps->push_back ({ 0, [&engine, &ctx]
+    {
+        const auto& clone = engine.getChannelStrip (1);
+        ctx.expect (clone.insertMode.load() == ChannelStrip::kInsertHardware && clone.isBuiltinLoaded(),
+                    "a refused instrument disturbed the cloned hardware insert");
+    }, [&host] { return host.modalStackEmpty(); }, "the track refusal stayed up" });
+    steps->push_back ({ 0, [&session, &ctx]
+    {
+        auto& audio = session.track (1);
+        ctx.expect (audio.mode.load() != (int) Track::Mode::Midi, "the cloned track was not an audio track");
+        audio.frozen.store (true);
+    } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickInsert (1, true); },
+                        "the frozen clone took no right-click", {}, kSettleBoundMs });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Remove hardware insert"); },
+                        "the frozen clone did not offer hardware removal", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&engine, &ctx]
+    {
+        engine.unfreezeTrack (1);
+        ctx.expect (! engine.getChannelStrip (1).isBuiltinLoaded(), "hardware removal left Utility on frozen audio");
+    }, [&engine] { return engine.getChannelStrip (1).insertMode.load() == ChannelStrip::kInsertEmpty; },
+    "hardware removal did not empty the frozen slot" });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickInsert (0); },
+                        "the hardware insert took no click", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.strip (0)->hardwareInsertOpen(), "the track click opened Utility instead of hardware");
+        host.closeBuiltin (0);
+        drainModals (host);
+    }, [&host]
+    {
+        const auto* channel = host.strip (0);
+        return channel != nullptr && (channel->hardwareInsertOpen() || channel->hasOpenBuiltinEditor());
+    },
+    "the track click opened no editor", {}, kSettleBoundMs });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickInsert (0, true); },
+                        "the hardware insert took no right-click", {}, kSettleBoundMs });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Remove hardware insert"); },
+                        "the hardware insert menu did not offer removal", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx, &strip, &lane, roundTrip]
+    {
+        ctx.expect (! strip.isBuiltinLoaded(), "hardware removal left Utility loaded on the track");
+        if (! roundTrip ("empty")) return;
+        const auto saved = dusk::json::Json::parse (fileBytes (ctx.tempDir() / "empty.json"));
+        ctx.expect (! saved["tracks"][0].contains ("builtin_id") && ! saved["tracks"][0].contains ("builtin_state"),
+                    "the saved empty slot still contained Utility");
+        ctx.expect (strip.insertMode.load() == ChannelStrip::kInsertEmpty, "the track brought Utility back after removal");
+        ctx.expect (lane.insertMode[0].load() == AuxLaneStrip::kInsertHardware, "track removal changed the aux routing");
+        const auto* channel = host.strip (0);
+        ctx.expect (channel != nullptr && channel->insertLabel() == "Insert", "the empty track still shows a plug-in");
+    }, [&strip] { return strip.insertMode.load() == ChannelStrip::kInsertEmpty; },
+    "hardware removal did not empty the slot" });
+    PluginDescriptor missing;
+    missing.name = "Missing";
+    missing.formatName = "VST3";
+    missing.location = (ctx.tempDir() / "Missing.vst3").string();
+    steps->push_back ({ 0, [&host, &ctx, &session, &engine, roundTrip, missing]
+    {
+        oopstub::allowStandardVst3 (ctx, engine.getPluginManager());
+        for (const int index : { 0, 3 })
+        {
+            auto* channel = host.strip (index);
+            if (! ctx.expect (channel != nullptr, "the audio track has no strip")) return;
+            auto& insert = engine.getChannelStrip (index);
+            if (index == 0) channel->loadBuiltin (kUnit);
+            if (! ctx.expect (insert.isBuiltinLoaded() == (index == 0), "expected one parked Utility")) return;
+            if (! ctx.expect (channel->openHardwareInsert(), "could not engage hardware before MIDI")) return;
+            host.closeTopModal();
+            auto& track = session.track (index);
+            track.hardwareInsert.enabled.store (true);
+            if (index == 3)
+            {
+                insert.getPluginSlot().loadFromDescriptorAsync (missing, {});
+                ctx.expect (insert.getPluginSlot().isAsyncLoadPending(), "the effect returned before switching to MIDI");
+            }
+            channel->restoreTrackMode ((int) Track::Mode::Midi);
+            ctx.expect (! insert.getPluginSlot().isAsyncLoadPending(), "MIDI left an audio effect load pending");
+            ctx.expect (track.mode.load() == (int) Track::Mode::Midi && ! insert.isBuiltinLoaded(),
+                        "MIDI did not clear the audio effect");
+            ctx.expect (insert.insertMode.load() != ChannelStrip::kInsertHardware && ! track.hardwareInsert.enabled.load(),
+                        "MIDI left hardware active on track " + std::to_string (index + 1));
+        }
+        if (! roundTrip ("midi")) return;
+       #if DUSKSTUDIO_HAS_MULTISAMPLE
+        engine.setAssetRenderActive (true);
+        ctx.expect (engine.requestNativeMultisampleLoad (0, ctx.tempDir() / "frozen.sfz")
+                    && engine.hasPendingMultisampleLoad (0), "could not queue a soundfont before switching to Mono");
+       #endif
+        auto synth = missing;
+        synth.isInstrument = true;
+        auto& instrumentSlot = engine.getChannelStrip (3).getPluginSlot();
+        instrumentSlot.loadFromDescriptorAsync (synth, {});
+        ctx.expect (instrumentSlot.isAsyncLoadPending(), "the instrument returned before switching to Mono");
+        for (const int index : { 0, 3 })
+        {
+            ctx.expect (engine.getChannelStrip (index).insertMode.load() != ChannelStrip::kInsertHardware,
+                        "MIDI brought hardware back on track " + std::to_string (index + 1));
+            if (auto* channel = host.strip (index)) channel->restoreTrackMode ((int) Track::Mode::Mono);
+            ctx.expect (session.track (index).mode.load() == (int) Track::Mode::Mono, "the MIDI track did not switch to Mono");
+        }
+        ctx.expect (! instrumentSlot.isAsyncLoadPending(), "Mono left an instrument load pending");
+       #if DUSKSTUDIO_HAS_MULTISAMPLE
+        ctx.expect (! engine.hasPendingMultisampleLoad (0), "Mono left a soundfont load pending");
+        engine.cancelNativeMultisampleLoad (0);
+        engine.setAssetRenderActive (false);
+       #endif
+    } });
+    steps->push_back ({ 0, [&ctx, &strip, &lane, pickUtility, pickHardware, missing]
+    {
+        if (! ctx.expect (pickUtility() && pickHardware(), "could not set up hardware over Utility")) return;
+        // Re-select hardware in the same message turn, before either load can return.
+        auto& trackSlot = strip.getPluginSlot();
+        auto& auxSlot = lane.getPluginSlot (0);
+        trackSlot.loadFromDescriptorAsync (missing, {});
+        auxSlot.loadFromDescriptorAsync (missing, {});
+        ctx.expect (trackSlot.isAsyncLoadPending() && auxSlot.isAsyncLoadPending(),
+                    "the loads returned before hardware could be picked");
+        ctx.expect (pickHardware(), "could not reselect hardware on both inserts");
+        ctx.expect (! trackSlot.isAsyncLoadPending(), "the track hardware pick left a plug-in load pending");
+        ctx.expect (! auxSlot.isAsyncLoadPending(), "the aux hardware pick left a plug-in load pending");
+    } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+const ScenarioRegistrar hardwareInsertOverUtility { Scenario {
+    "gui.hardware_insert_over_utility", { "gui", "plugins", "hardware", "aux" }, Needs::Engine | Needs::Gui,
+    { "panic_probe.vst3" }, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runHardwareInsertOverUtility (host, ctx); }
 } };
 
 // ------------------------------------------------ a pick opens the editor
@@ -1279,7 +1848,7 @@ std::optional<ScenarioResult> runPickOpensNativeEditor (GuiHost& host, ScenarioC
 
 const ScenarioRegistrar pickOpensNativeEditor { Scenario {
     "gui.pick_opens_native_editor", { "gui", "plugins" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    { "no_window.clap" }, {}, 15000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runPickOpensNativeEditor (host, ctx); }
 } };
 
@@ -1360,6 +1929,20 @@ std::optional<ScenarioResult> runPluginKindMismatch (GuiHost& host, ScenarioCont
     });
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
 
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    const auto pending = ctx.tempDir() / "pending.sfz";
+    engine.setAssetRenderActive (true);
+    drainSoundfontsOnCleanup (ctx);
+    ctx.cleanup ([&engine]
+    {
+        engine.cancelNativeMultisampleLoad (0);
+        engine.setAssetRenderActive (false);
+    });
+    if (! dusk::fs::writeStringToFile (pending, "<region> key=60 sample=*sine\n")
+        || ! engine.requestNativeMultisampleLoad (0, pending))
+        return ScenarioResult::fail ("could not queue the pending soundfont");
+   #endif
+
     struct Leg
     {
         int trackMode;
@@ -1404,14 +1987,42 @@ std::optional<ScenarioResult> runPluginKindMismatch (GuiHost& host, ScenarioCont
             ctx.expect (host.modalText() ==
                 "Plugin kind mismatch\nThis slot expects an " + leg.wanted
                 + " plugin but the chosen file is an " + leg.got
-                + ". The slot was left empty. Use a MIDI track for instrument "
+                + ". The chosen plugin was not loaded. Use a MIDI track for instrument "
                   "plugins and an audio track for effect plugins.",
-                "the refusal did not name both kinds and the emptied slot: " + host.modalText());
+                "the refusal did not explain the kind mismatch: " + host.modalText());
             ctx.expect (! slot.isLoaded(), "the refused plugin stayed on the slot");
+           #if DUSKSTUDIO_HAS_MULTISAMPLE
+            ctx.expect (ctx.engine().hasPendingMultisampleLoad (0), "the kind mismatch cancelled the pending soundfont");
+           #endif
             ctx.expect (host.clickModalButton ("OK"), "the refusal has no usable OK button");
         }, [&host] { return host.fileBrowserPanels() == 0 && ! host.modalStackEmpty(); },
            "Open left the file browser up, or it closed without an alert", {}, 5000 });
     }
+   #if DUSKSTUDIO_HAS_NATIVE_VST3
+    PluginDescriptor offline;
+    offline.name = "Missing effect";
+    offline.formatName = "LV2";
+    offline.location = "urn:dusk:test:missing-effect";
+    steps->push_back ({ 0, [&host, &ctx, &engine, &track, &slot, offline]
+    {
+        track.mode.store ((int) Track::Mode::Mono);
+        track.pluginDescriptor = offline;
+        engine.consumePluginStateAfterLoad();
+        ctx.expect (slot.isOffline() && slot.getDescriptorForSave (0) == offline,
+                    "the missing effect did not leave its saved descriptor");
+        if (auto* strip = host.strip (0)) strip->refreshInsertButton();
+    }, [&host] { return host.modalStackEmpty(); }, "the previous refusal stayed up" });
+    pushPluginBrowse (host, ctx, *steps, *instrument);
+    steps->push_back ({ 0, [&host, &ctx, &engine, &track, &slot, offline]
+    {
+        ctx.expect (host.clickModalButton ("OK"), "the offline slot's refusal has no OK button");
+        ctx.expect (slot.isOffline() && slot.getDescriptorForSave (0) == offline,
+                    "refusing an instrument discarded the offline effect");
+        ctx.expect (engine.publishPluginStateForSave (true) && track.pluginDescriptor == offline,
+                    "Save lost the offline effect after refusing an instrument");
+    }, [&host] { return host.modalText().rfind ("Plugin kind mismatch", 0) == 0; },
+    "the offline effect slot did not refuse the instrument", {}, kSettleBoundMs });
+   #endif
     runSteps (ctx, steps, [&host, &ctx]
     {
         ctx.waitUntil ([&host] { return host.modalStackEmpty(); }, 3000,

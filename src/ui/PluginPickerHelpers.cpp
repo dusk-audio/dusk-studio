@@ -283,15 +283,14 @@ bool loadedKindMatches (PluginSlot& slot, PluginKind kind)
     return (kind == PluginKind::Instruments) ? isInstrument : ! isInstrument;
 }
 
-void rejectMismatchedKind (PluginSlot& slot, PluginKind kind)
+void reportKindMismatch (PluginKind kind)
 {
-    slot.unload();
     const juce::String wanted = (kind == PluginKind::Instruments)
                                   ? "instrument" : "effect";
     const juce::String got    = (kind == PluginKind::Instruments)
                                   ? "effect" : "instrument";
     const auto msg = "This slot expects an " + wanted + " plugin but the chosen file is an "
-                   + got + ". The slot was left empty. Use a MIDI track for instrument "
+                   + got + ". The chosen plugin was not loaded. Use a MIDI track for instrument "
                      "plugins and an audio track for effect plugins.";
     if (auto* tlw = juce::TopLevelWindow::getActiveTopLevelWindow())
         if (auto* dw = dynamic_cast<juce::DocumentWindow*> (tlw))
@@ -361,8 +360,7 @@ void openFileChooser (PluginSlot& slot,
             }
             if (! classes.empty())
             {
-                rejectMismatchedKind (slot, expectedKind);
-                if (onChange) onChange();
+                reportKindMismatch (expectedKind);
                 return;
             }
             const juce::String error = "No plugin descriptions found in " + file.getFullPathName();
@@ -388,7 +386,8 @@ void openFileChooser (PluginSlot& slot,
         }
         if (! loadedKindMatches (slot, expectedKind))
         {
-            rejectMismatchedKind (slot, expectedKind);
+            slot.unload();
+            reportKindMismatch (expectedKind);
             if (onChange) onChange();
             return;
         }
@@ -699,8 +698,7 @@ void openPickerMenu (PluginSlot& slot,
         const auto route = routeFor (desc, kind);
         if (route == Route::wrongKind)
         {
-            rejectMismatchedKind (*slotPtr, kind);
-            if (onChange) onChange();
+            reportKindMismatch (kind);
             return;
         }
         if (route != Route::hosted)
@@ -728,7 +726,8 @@ void openPickerMenu (PluginSlot& slot,
             // A plug-in can report itself differently hosted than it did scanned.
             if (! loadedKindMatches (*slotPtr, kind))
             {
-                rejectMismatchedKind (*slotPtr, kind);
+                slotPtr->unload();
+                reportKindMismatch (kind);
                 if (onChange) onChange();
                 return;
             }

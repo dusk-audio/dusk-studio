@@ -5,6 +5,12 @@
 
 namespace duskstudio::imgui
 {
+inline bool pumpDue (std::chrono::steady_clock::time_point now, std::chrono::steady_clock::time_point next,
+                     bool closing, bool shellInputPending) noexcept
+{
+    return closing || (now >= next && ! shellInputPending);
+}
+
 // An embedded view pumped from a message-thread timer draws inside the timer
 // callback, and the shell reads keys and clicks from the window system only
 // while that thread is idle. A frame that outlasts the pump interval would find

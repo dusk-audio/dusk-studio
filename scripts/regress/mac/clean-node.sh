@@ -35,50 +35,64 @@ remove() {
 }
 
 base="$HOME/.cache/dusk-regress"
-for run in "$base"/regress-*; do
-    [[ -d "$run" ]] || continue
-    token="${run##*/}"
-    pid=""
-    [[ -s "$run/pid" ]] && read -r pid <"$run/pid"
-    # A pid file weeks old may name a process that is someone else's by now:
-    # its group keeps the folder while its leader still runs this run's own
-    # command, or has gone while what it started runs on. No new process takes
-    # the pid of a group that still has members.
-    if [[ "$pid" =~ ^[0-9]+$ ]] && group_alive "$pid"; then
-        command="$(ps -ww -o command= -p "$pid" 2>/dev/null)"
-        if [[ -z "$command" ]]; then
-            echo "warn: left alone, its process group $pid still runs, with its leader gone: $run"
-            continue
-        elif [[ "$command" == *" dusk-regress $token" ]]; then
-            echo "warn: left alone, its run is still going (process group $pid): $run"
-            continue
-        fi
+if [[ -d "$base" ]]; then
+    # A different workstation can be handing the checkout to the status
+    # reporter. Check the lock's inode because the owner unlinks it on exit.
+    lock="$base/source-claim.lock"
+    stale=0
+    [[ ! -f "$lock" ]] || stale=1
+    exec 9>>"$lock" || exit 1
+    if ! perl -MFcntl=:flock -e '
+        open(my $fh, ">&=", 9) or exit 2;
+        flock($fh, LOCK_EX | LOCK_NB) or exit 1;
+        my @held = stat($fh);
+        my @named = stat($ARGV[0]);
+        exit(@named && $held[0] == $named[0] && $held[1] == $named[1] ? 0 : 1);
+    ' "$lock"; then
+        echo "warn: left alone, the claim lock $lock is busy or changed; retry cleanup later"
+        exit 0
     fi
-    remove "the run folder" "$run"
-done
 
-# A source run's claim on a checkout names its run folder; with the folder gone
-# the claim is a leftover. The lock around claims is held for a moment only, and
-# a run lets go of it with the process that took it, so a lock file no one
-# holds is a leftover too; it goes while this holds it.
-for claim in "$base"/source-claim-*; do
-    [[ -f "$claim" ]] || continue
-    holder=""
-    read -r holder <"$claim" || true
-    if [[ -n "$holder" && -d "$base/$holder" ]]; then
-        echo "warn: left alone, the claim $claim of $holder, whose run folder is still there"
-    else
-        remove "the source claim" "$claim"
-    fi
-done
-lock="$base/source-claim.lock"
-if [[ -f "$lock" ]]; then
-    if (exec 9>>"$lock" && perl -MFcntl=:flock -e 'open(my $fh, ">&=", 9) or exit 2; exit(flock($fh, LOCK_EX | LOCK_NB) ? 0 : 1)' \
-        && rm -f "$lock"); then
-        echo "removed the claim lock $lock"
-    else
-        echo "warn: left alone, the claim lock $lock, which a run holds"
-    fi
+    for run in "$base"/regress-*; do
+        [[ -d "$run" ]] || continue
+        token="${run##*/}"
+        pid=""
+        [[ -s "$run/pid" ]] && read -r pid <"$run/pid"
+        # A pid file weeks old may name a process that is someone else's by now:
+        # its group keeps the folder while its leader still runs this run's own
+        # command, or has gone while what it started runs on. No new process takes
+        # the pid of a group that still has members.
+        if [[ "$pid" =~ ^[0-9]+$ ]] && group_alive "$pid"; then
+            command="$(ps -ww -o command= -p "$pid" 2>/dev/null)"
+            if [[ -z "$command" ]]; then
+                echo "warn: left alone, its process group $pid still runs, with its leader gone: $run"
+                continue
+            elif [[ "$command" == *" dusk-regress $token" ]]; then
+                echo "warn: left alone, its run is still going (process group $pid): $run"
+                continue
+            fi
+        fi
+        remove "the run folder" "$run"
+    done
+
+    # The checkout can still be claimed for the final GitHub post after the
+    # footprint check has verified that the run folder is gone.
+    for claim in "$base"/source-claim-*; do
+        [[ -f "$claim" ]] || continue
+        holder=""
+        read -r holder <"$claim" || true
+        if [[ -n "$holder" && -d "$base/$holder" ]]; then
+            echo "warn: left alone, the claim $claim of $holder, whose run folder is still there"
+        elif grep -qx reporting "$claim" && perl -e 'exit(time - (stat $ARGV[0])[9] > 600 ? 1 : 0)' "$claim"; then
+            echo "warn: left alone, the claim $claim of $holder while it reports to GitHub"
+        else
+            remove "the source claim" "$claim"
+        fi
+    done
+
+    rm -f "$lock" || exit 1
+    exec 9>&-
+    if ((stale)); then echo "removed the claim lock $lock"; fi
 fi
 
 pkg="$HOME/dusk-regress-pkg"
