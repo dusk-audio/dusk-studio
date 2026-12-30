@@ -925,7 +925,6 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
         void onFocusChanged (const FocusEvent& event) override
         {
-            // Keys for the shell are replayed here only while this is not focused.
             if (! event.focus || ! owner.host.focusIsElsewhere())
                 applyFocus (event);
         }
@@ -2018,8 +2017,10 @@ bool DuskPanelWindow::takeKeptKey (const std::string& description, std::uint32_t
     const auto chord = parseKeyDescription (description);
     if (! chord || ! impl->view->keepsKey (*chord))
         return false;
-    if (chord->command() || ! impl->panelWidget->hasKeyboard())
-        impl->panelWidget->replayShellKey (description, character);
+   #if ! defined (__APPLE__)
+    if (! chord->command() && impl->panelWidget->hasKeyboard()) return true;
+   #endif
+    impl->panelWidget->replayShellKey (description, character);
     return true;
 }
 
