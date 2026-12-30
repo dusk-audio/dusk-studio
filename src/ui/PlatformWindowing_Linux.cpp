@@ -562,6 +562,41 @@ bool sendEscapeThroughDisplayServer (std::uintptr_t nativeWindow)
     return sent;
 }
 
+bool focusParentUnderPointerThroughDisplayServer (std::uintptr_t nativeChild)
+{
+    if (nativeChild == 0)
+        return false;
+    auto* display = ::XOpenDisplay (nullptr);
+    if (display == nullptr)
+        return false;
+
+    bool sent = false;
+    {
+        const std::lock_guard<std::mutex> lock (editorTeardownTrapMutex);
+        ScopedCaptureErrorTrap errors (display);
+        ::Window root = 0, parent = 0, *children = nullptr;
+        unsigned int count = 0;
+        if (::XQueryTree (display, (::Window) nativeChild, &root, &parent, &children, &count) != 0
+            && parent != 0 && parent != root)
+        {
+            ::XSetInputFocus (display, parent, RevertToParent, CurrentTime);
+            ::XFocusChangeEvent focus {};
+            focus.type = FocusIn;
+            focus.display = display;
+            focus.window = (::Window) nativeChild;
+            focus.mode = NotifyNormal;
+            focus.detail = NotifyPointer;
+            sent = ::XSendEvent (display, focus.window, False, NoEventMask,
+                                 reinterpret_cast<::XEvent*> (&focus)) != 0;
+            sent = sent && errors.ok();
+        }
+        if (children != nullptr)
+            ::XFree (children);
+    }
+    ::XCloseDisplay (display);
+    return sent;
+}
+
 bool sendPointerThroughDisplayServer (std::uintptr_t nativeWindow, int x, int y, int button, bool held)
 {
     if (nativeWindow == 0)

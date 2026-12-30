@@ -12,6 +12,7 @@
  #include "a11y/AccessibilityBridge.h"
  #include "imgui/DuskTheme.h"
  #include "imgui/MiniTimelineView.h"
+ #include "imgui/PanelCover.h"
 #endif
 
 #include <algorithm>
@@ -411,6 +412,9 @@ void MiniTimelineStrip::syncWindow (bool allowOpen)
                 }
         }
     };
+    // The strip lies under every cover, one that was up before this window opened
+    // included: at launch the startup dialog is.
+    callbacks.coverDim = [] { return imgui::PanelCover::darkest(); };
     const auto geometry = callbacks.geometry();
     window->setCallbacks (std::move (callbacks));
     auto content = std::make_unique<imgui::MiniTimelineView>();
@@ -430,7 +434,10 @@ void MiniTimelineStrip::syncWindow (bool allowOpen)
                 self->onMarkerEdit (index);
         });
     };
-    view->tooltip = [this] (const std::string& text, float x, float y) { showShellTooltip (text, x, y); };
+    view->tooltip = [this] (const std::string& text, float x, float y)
+    {
+        showShellTooltip (imgui::PanelCover::darkest() > 0.0f ? std::string {} : text, x, y);
+    };
     updateState();
     window->setView (std::move (content));
     latch.opening (live);

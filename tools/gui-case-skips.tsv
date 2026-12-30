@@ -40,6 +40,7 @@ linux	gui.plugin_picker_filter_and_load	requires the seeded plugin-picker cache
 linux	gui.plugin_picker_real_picks	requires a driver sending real pointer input
 linux	gui.settings_plugin_scan	requires an isolated profile with DUSKSTUDIO_SETTINGS_SCAN_TEST set
 linux	gui.settings_rescan_devices	ALSA sequencer is unavailable
+linux	gui.startup_real_keys	requires a driver sending real pointer input
 linux-engine	device.pipewire_deferred_rate_change_follows	requires the owned private PipeWire graph (DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE)
 linux-engine	device.pipewire_longer_cycle_keeps_mastering	requires the owned private PipeWire graph (DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE)
 linux-engine	device.pipewire_longer_cycle_keeps_playing	requires the owned private PipeWire graph (DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE)
@@ -101,6 +102,7 @@ mac	gui.plugin_picker_filter_and_load	requires the seeded plugin-picker cache
 mac	gui.plugin_picker_real_picks	requires a driver sending real pointer input
 mac	gui.settings_plugin_scan	requires an isolated profile with DUSKSTUDIO_SETTINGS_SCAN_TEST set
 mac	gui.settings_rescan_devices	requires native settings and ALSA sequencer
+mac	gui.startup_real_keys	requires a driver sending real pointer input
 mac	gui.timeline_light_theme	reads the window back through the X server
 mac-real-input	gui.hardware_insert_real_picks	requires at least two input and output channels
 mac-engine	device.pipewire_deferred_rate_change_follows	built without the native PipeWire backend

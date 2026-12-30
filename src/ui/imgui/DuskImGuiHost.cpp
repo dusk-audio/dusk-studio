@@ -748,6 +748,20 @@ DGL::Window* DuskImGuiHost::window() const noexcept
     return impl->window.get();
 }
 
+bool DuskImGuiHost::focusIsElsewhere() const
+{
+   #if defined (__linux__)
+    if (impl->x11Display != nullptr && impl->window != nullptr)
+    {
+        ::Window focused = 0;
+        int revertTo = 0;
+        ::XGetInputFocus (impl->x11Display, &focused, &revertTo);
+        return focused != impl->window->getNativeWindowHandle();
+    }
+   #endif
+    return false;
+}
+
 void DuskImGuiHost::log (const char* format, ...) const
 {
     char message[512] {};

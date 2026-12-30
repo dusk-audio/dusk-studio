@@ -119,6 +119,10 @@ public:
     // Null once the window is gone. For the things only the caller knows to ask for:
     // focus, the cursor, the portal parent handle.
     DGL::Window* window() const noexcept;
+    // X11: another window has the input focus. The window under the pointer is told it has
+    // it whenever a window above it gets it, and is not told when the pointer leaves.
+    // False on every other platform.
+    bool focusIsElsewhere() const;
 
     // Diagnostics, on stderr and on Windows the debugger channel too.
     void log (const char* format, ...) const;

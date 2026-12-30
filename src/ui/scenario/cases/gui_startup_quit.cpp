@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -1512,6 +1513,270 @@ std::optional<ScenarioResult> runStartupRtlNames (GuiHost& host, ScenarioContext
     return std::nullopt;
    #endif
 }
+
+// The mini timeline is a native panel of its own, so the overlay the dialog puts over
+// the window paints only around it: it has to dim itself, and take no press, both when
+// it was open before the dialog and when it opens under one, as it does at launch.
+std::optional<ScenarioResult> runStartupDimsMiniTimeline (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    static constexpr const char* kStrip = "mini-timeline";
+    auto& transport = ctx.engine().getTransport();
+    if (! transport.isStopped() || ! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a stopped transport and no dialog");
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Recording);
+    const bool expanded = host.setTimelineShown (false);
+    ctx.cleanup ([&host, &transport, expanded, playhead = transport.getPlayhead()]
+    {
+        host.closeStartupDialog();
+        transport.setPlayhead (playhead);
+        host.setTimelineShown (expanded);
+    });
+    transport.setPlayhead (0);
+    const auto recent = ctx.tempDir() / "Recent";
+    std::filesystem::create_directories (recent);
+
+    const auto drawn = [&host] { return host.panelFrames (kStrip).value_or (0) > 0; };
+    const auto dimmed = [&host, drawn] { return drawn() && host.panelCoverDim (kStrip) > 0.5f; };
+    const auto clear = [&host, drawn] { return drawn() && host.panelCoverDim (kStrip) <= 0.0f; };
+    const auto pressed = static_cast<std::int64_t> (ctx.engine().getTimelineSampleRate() * 10.0);
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto step = [&steps] (int delay, std::function<void()> run, std::function<bool()> ready = {}, std::string timeout = {})
+    { steps->push_back ({ delay, std::move (run), std::move (ready), std::move (timeout), {}, kSettleBoundMs }); };
+    const auto pressUnder = [&host, &ctx, &transport, &step, dimmed, pressed] (const std::string& what)
+    {
+        step (0, [&host, &ctx, pressed]
+        { ctx.expect (host.clickMiniSample (pressed), "the mini timeline took no press"); }, dimmed, what + " did not dim");
+        step (500, [&host, &ctx, &transport, what]
+        {
+            ctx.expect (transport.getPlayhead() == 0, "a press on " + what + " moved the playhead");
+            ctx.expect (host.startupDialogOpen() && host.startupChoice().empty(),
+                        "a press on " + what + " closed the startup dialog");
+            ctx.expect (host.panelInput (kStrip, "hover"), what + " took no pointer");
+        });
+        step (1500, [&host, &ctx, what]
+        {
+            ctx.expect (host.miniTimelineTooltip().empty(),
+                        what + " showed the tooltip '" + host.miniTimelineTooltip() + "'");
+        });
+    };
+
+    step (0, [&host, &ctx, recent]
+    { ctx.expect (host.openStartupDialog ({ recent }, false), "the startup dialog did not open"); },
+        clear, "the mini timeline was not up and undimmed before the startup dialog");
+    pressUnder ("the mini timeline under the startup dialog");
+
+    step (0, [&host] { host.setTimelineShown (true); });
+    step (0, [&host] { host.setTimelineShown (false); },
+        [&host] { return ! host.panelFrames (kStrip).has_value(); },
+        "the mini timeline stayed open under the expanded timeline");
+    pressUnder ("a mini timeline opened under the startup dialog");
+
+    // The same pointer reaches it once the dialog has gone.
+    step (0, [&host] { host.closeStartupDialog(); });
+    step (0, [&host, &ctx]
+    { ctx.expect (host.panelInput (kStrip, "hover"), "the undimmed mini timeline took no pointer"); },
+        clear, "the mini timeline stayed dimmed after the startup dialog");
+    step (0, [&host, &ctx, pressed]
+    { ctx.expect (host.clickMiniSample (pressed), "the undimmed mini timeline took no press"); },
+        [&host] { return ! host.miniTimelineTooltip().empty(); }, "the undimmed mini timeline showed no tooltip");
+    step (0, [] {}, [&transport] { return transport.getPlayhead() != 0; },
+        "a press on the undimmed mini timeline did not move the playhead");
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar startupDimsMiniTimeline { Scenario {
+    "gui.startup_dims_mini_timeline", { "gui", "startup" }, Needs::Engine | Needs::Gui,
+    {}, {}, 45000, runStartupDimsMiniTimeline
+} };
+
+// A press beside the startup dialog leaves the main window with the keyboard, and on
+// Windows it always has it, so the dialog's keys arrive there.
+std::optional<ScenarioResult> runStartupKeysFromWindow (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    static constexpr const char* kPicker = "startup";
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires no dialog");
+    ctx.cleanup ([&host]
+    {
+        host.releasePeerKey();
+        host.closeStartupDialog();
+    });
+    std::vector<std::filesystem::path> recents;
+    for (const auto* name : { "First", "Second", "Third", "Fourth", "Fifth" })
+    {
+        recents.push_back (ctx.tempDir() / name);
+        std::filesystem::create_directories (recents.back());
+    }
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto step = [&steps] (int delay, std::function<void()> run, std::function<bool()> ready = {}, std::string timeout = {})
+    { steps->push_back ({ delay, std::move (run), std::move (ready), std::move (timeout), {}, kSettleBoundMs }); };
+    const auto open = [&host, &ctx, recents]
+    { ctx.expect (host.openStartupDialog (recents, false), "the startup dialog did not open"); };
+    const auto drawn = [&host] { return host.panelFrames (kPicker).value_or (0) > 0; };
+    const auto onRow = [&host] (int row) { return [&host, row] { return host.startupSelectedRow() == row; }; };
+    const auto keyboardAt = [&host, &ctx] (bool dialog)
+    { ctx.expect (host.panelKeyboardFocus (kPicker, dialog), "the startup dialog took no focus change"); };
+    const auto key = [&host, &ctx] (const std::string& name)
+    { ctx.expect (host.pressPeerKey (name), "the window did not handle " + name); };
+
+    step (0, open);
+    step (400, [keyboardAt, key] { keyboardAt (false); key ("cursor down"); },
+        drawn, "the startup dialog drew no frame");
+    step (0, [key] { key ("cursor up"); }, onRow (1), "Down at the window did not move the selection");
+    // Three presses with no release between, as the platform repeats a held key.
+    const auto held = [&host, &ctx]
+    { ctx.expect (host.holdPeerKey ("cursor down"), "the window did not handle a held Down"); };
+    step (0, held, onRow (0), "Up at the window did not move the selection");
+    step (0, held, onRow (1), "Down held at the window did not move the selection");
+    step (0, held, onRow (2), "the first repeat of Down did not move the selection");
+    // The child already has a key it holds the keyboard for, so the window's copy is dropped.
+    step (0, [&host, keyboardAt, key] { host.releasePeerKey(); keyboardAt (true); key ("cursor down"); },
+        onRow (3), "the second repeat of Down did not move the selection");
+    step (300, [&host, &ctx, keyboardAt, key]
+    {
+        ctx.expect (host.startupSelectedRow() == 3, "a key the dialog already had moved the selection again");
+        keyboardAt (false);
+        key ("return");
+    });
+    step (0, [&host, &ctx, recents, open]
+    {
+        ctx.expect (host.startupChoice() == "recent:" + recents[3].u8string(),
+                    "Return at the window chose '" + host.startupChoice() + "'");
+        open();
+    }, [&host] { return ! host.startupDialogOpen(); }, "Return at the window did not open the selected session");
+    step (400, [&host, &ctx, keyboardAt]
+    {
+        const auto taken = host.focusWindowUnderPanelPointer (kPicker);
+        if (! taken) keyboardAt (false);
+        ctx.expect (taken.value_or (true), "the main window did not get the focus under the pointer");
+    }, drawn, "the reopened startup dialog drew no frame");
+    step (300, [key] { key ("cursor down"); });
+    step (0, [key] { key ("escape"); }, onRow (1),
+        "Down at the window did not move the selection once the pointer had rested over the dialog");
+    step (0, [&host, &ctx]
+    {
+        ctx.expect (host.startupChoice() == "skip", "Escape at the window chose '" + host.startupChoice() + "'");
+    }, [&host] { return ! host.startupDialogOpen(); }, "Escape at the window did not close the startup dialog");
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar startupKeysFromWindow { Scenario {
+    "gui.startup_keys_from_window", { "gui", "startup" }, Needs::Engine | Needs::Gui,
+    {}, {}, 20000, runStartupKeysFromWindow
+} };
+
+// The same keys and presses from the window system, which decides by itself which
+// window each key goes to. Under X11 another window also takes the keyboard and gives
+// it back. Runs only with a driver sending the input, which
+// DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+std::optional<ScenarioResult> runStartupRealKeys (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    const char* const driver = std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER");
+    if (driver == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires no dialog");
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    ctx.cleanup ([&host, size]
+    {
+        host.closeStartupDialog();
+        if (host.fullScreen()) host.pressKey ("F11");
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    goFullScreen (host);
+    std::vector<std::filesystem::path> recents;
+    for (const auto* name : { "First", "Second", "Third" })
+    {
+        recents.push_back (ctx.tempDir() / name);
+        std::filesystem::create_directories (recents.back());
+    }
+
+    static constexpr int kBoundMs = 30000;
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto input = [&ctx, steps] (std::string kind, std::function<std::vector<int>()> where,
+                                      std::string what, std::function<bool()> done)
+    { pushRealInput (ctx, *steps, kind, std::move (where), what, std::move (done), kBoundMs); };
+    const auto open = [&host, &ctx, steps, recents]
+    {
+        steps->push_back ({ 200, [&host, &ctx, recents]
+        { ctx.expect (host.openStartupDialog (recents, false), "the startup dialog did not open"); } });
+        steps->push_back ({ 0, [] {}, [&host] { return host.panelFrames ("startup").value_or (0) > 0; },
+                            "the startup dialog drew no frame", {}, kBoundMs });
+    };
+    // Below the three rows, where a press selects nothing.
+    const auto inside = [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] / 2, bounds[3] / 2 } : std::vector<int> {};
+    };
+    const auto beside = [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { 40, bounds[3] - 40 } : std::vector<int> {};
+    };
+    const auto onRow = [&host] (int row)
+    { return [&host, row] { return host.startupDialogOpen() && host.startupSelectedRow() == row; }; };
+    const auto chose = [&host] (std::string choice)
+    { return [&host, choice] { return ! host.startupDialogOpen() && host.startupChoice() == choice; }; };
+
+    steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host); }, "the window did not go full screen", {}, kBoundMs });
+    pushRealPointerAlignment (host, ctx, *steps, [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
+    }, kBoundMs);
+
+    open();
+    input ("click", inside, "press in the startup dialog", onRow (0));
+    input ("key", {}, "Down", onRow (1));
+    // The headless Mutter the driver runs gives a window opened over a native Wayland
+    // client no keyboard, even clicked.
+    if (std::string (driver) == "x11")
+    {
+        steps->push_back ({ 300, [] { requestRealInput ("cover", {}, ""); } });
+        steps->push_back ({ 300, [] { requestRealInput ("uncover", {}, ""); } });
+    }
+    input ("click", beside, "press beside the startup dialog", onRow (1));
+    input ("key", {}, "Down", onRow (2));
+    input ("key", {}, "Up", onRow (1));
+    input ("key", {}, "Return", chose ("recent:" + recents[1].u8string()));
+
+    open();
+    input ("click", beside, "press beside the startup dialog", onRow (0));
+    input ("key", {}, "Escape", chose ("skip"));
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar startupRealKeys { Scenario {
+    "gui.startup_real_keys", { "gui", "startup", "keyboard" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000, runStartupRealKeys
+} };
 
 const ScenarioRegistrar startupNameGlyphs { Scenario {
     "gui.startup_name_glyphs", { "gui", "startup" }, Needs::Engine | Needs::Gui,

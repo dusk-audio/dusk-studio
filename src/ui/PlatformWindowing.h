@@ -108,6 +108,15 @@ bool sendEscapeThroughDisplayServer (std::uintptr_t nativeWindow);
 // macOS / Windows: false, not implemented.
 bool sendPointerThroughDisplayServer (std::uintptr_t nativeWindow, int x, int y, int button, bool held);
 
+// Gives the focus to the window a native child sits in, then tells the child it has it,
+// as the X server tells the one under the pointer. GUI scenarios use it to check that a
+// panel does not take that for the keyboard.
+//
+// Linux: XSetInputFocus, then FocusIn with the detail NotifyPointer via XSendEvent, on a
+//        connection of its own. False when a window is gone or the server refused either.
+// macOS / Windows: false, no such event.
+bool focusParentUnderPointerThroughDisplayServer (std::uintptr_t nativeChild);
+
 // Bring the given window's native peer to the foreground and grant it
 // focus. Used after creating a fresh top-level window (main window,
 // plugin editor) so the WM doesn't bury it under existing windows or

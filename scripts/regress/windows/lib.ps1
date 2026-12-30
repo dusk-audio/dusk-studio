@@ -300,7 +300,7 @@ function Get-RegressGuiCatalog([string]$text, $exitCode) {
 # The ordinary GUI scenarios every build registers. Only a package run reaches
 # the phase that checks it, so the Linux windows-gui-catalog leg compares it
 # with the registry on every source run with GUI scenarios.
-function Get-RegressWindowsGuiCatalogCount { return 452 }
+function Get-RegressWindowsGuiCatalogCount { return 455 }
 
 # Windows has no LV2 host and no PipeWire. A scenario that says it skips for want of
 # one may, whatever its name, so a new one needs no place on a skip list.
@@ -357,6 +357,7 @@ function Get-RegressWindowsGuiSkips {
         'gui.plugin_picker_real_picks' = 'requires a driver sending real pointer input'
         'gui.settings_rescan_devices' = 'requires native settings and ALSA sequencer'
         'gui.slot_health_labels' = 'the sandbox stub children are driven on POSIX only'
+        'gui.startup_real_keys' = 'requires a driver sending real pointer input'
         'gui.timeline_light_theme' = 'reads the window back through the X server'
         'gui.unreadable_session_alert' = 'file permissions do not stop a read on Windows'
     }

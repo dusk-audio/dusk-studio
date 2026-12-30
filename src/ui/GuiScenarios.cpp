@@ -1267,6 +1267,10 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         return owner.miniTimeline != nullptr && owner.miniTimeline->clickSampleForScenario (sample);
     }
+    std::string miniTimelineTooltip() const override
+    {
+        return owner.miniTimeline != nullptr ? owner.miniTimeline->shellTooltipForScenario() : std::string {};
+    }
     bool clickMiniMarker (int index) override
     {
         return owner.miniTimeline != nullptr && owner.miniTimeline->clickMarkerForScenario (index);
@@ -1499,6 +1503,26 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return window != nullptr && window->hasKeyboardForScenario();
        #else
         (void) logTag; return false;
+       #endif
+    }
+    bool panelKeyboardFocus (const std::string& logTag, bool focused) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->keyboardFocusForScenario (focused);
+       #else
+        (void) logTag; (void) focused; return false;
+       #endif
+    }
+    std::optional<bool> focusWindowUnderPanelPointer (const std::string& logTag) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI && defined (__linux__)
+        if (nativeWaylandWindow()) return std::nullopt;
+        const auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr
+            && platform::focusParentUnderPointerThroughDisplayServer (window->nativeWindowHandleForScenario());
+       #else
+        (void) logTag; return std::nullopt;
        #endif
     }
     bool openAccessibilityFixture (const std::filesystem::path& directory) override

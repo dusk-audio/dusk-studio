@@ -343,6 +343,8 @@ public:
     // The sample the mini timeline's open view ends at; -1 without one.
     virtual std::int64_t miniTimelineEnd() const = 0;
     virtual bool clickMiniSample (std::int64_t sample) = 0;
+    // The tooltip the mini timeline has the window show; empty while none shows.
+    virtual std::string miniTimelineTooltip() const = 0;
     virtual bool clickMiniMarker (int index) = 0;
     // A key at the mini timeline's native child, as a focused child receives it.
     virtual bool pressMiniKey (const std::string& description) = 0;
@@ -402,6 +404,13 @@ public:
     virtual int panelShown (const std::string& logTag) const = 0;
     // Whether that panel's native window holds the keyboard.
     virtual bool panelHasKeyboard (const std::string& logTag) const = 0;
+    // Tells that panel it gained or lost the keyboard, as the platform does when the
+    // focus moves.
+    virtual bool panelKeyboardFocus (const std::string& logTag, bool focused) = 0;
+    // Gives the main window the focus with the pointer over that panel, whose window the
+    // X server then tells it has it. Empty where no X server draws the panel, else
+    // whether the server took it.
+    virtual std::optional<bool> focusWindowUnderPanelPointer (const std::string& logTag) = 0;
     // Whether a field in that panel is open for typing.
     virtual bool panelCapturesKeyboard (const std::string& logTag) const = 0;
     // The accessibility fixture (src/ui/a11y/AccessibilityFixture.h) centred over
