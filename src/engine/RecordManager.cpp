@@ -7,11 +7,11 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <new>
 #include <string>
 #include <thread>
-#include <unordered_map>
 #include <utility>
 
 namespace duskstudio
@@ -378,7 +378,6 @@ bool RecordManager::startRecording (double sampleRate, std::int64_t startSample,
         if (trackMode == (int) Track::Mode::Midi)
         {
             auto& cap = prepared.captures[(std::size_t) t];
-            cap->fifo.reset();
             cap->stream.configure ([this] (std::int64_t sample)
             {
                 return midiCaptureTicksAt (sample);
@@ -612,7 +611,15 @@ void RecordManager::collectMidiPasses (int trackIndex)
         static_cast<MidiCapturedPass&> (preview) = pass;
         preview.generation = cap->stream.preview().generation;
         lastMidiPreviews[index] = std::move (preview);
-        if (midiMergeCapture) pendingMidiPasses[index].push_back (std::move (pass));
+        auto& pending = pendingMidiPasses[index];
+        // Only the history window needs empty passes for controller chase.
+        // A carried note is already part of the decoded pass.
+        if (! midiMergeCapture && pending.size() >= kMidiLoopPassWindow)
+        {
+            const auto oldest = pending.end() - kMidiLoopPassWindow;
+            if (oldest->notes.empty() && oldest->ccs.empty()) pending.erase (oldest);
+        }
+        pending.push_back (std::move (pass));
     }
 }
 
@@ -636,6 +643,66 @@ void RecordManager::beginMidiJournals (midirecovery::Journal& journal, const std
         }
 }
 
+void RecordManager::PerTrackMidi::retain (const MidiCaptureStream::DrainView& drain)
+{
+    // A drain can include events published after its attempted-sequence
+    // snapshot. Progress names the next payload and consumes no sequence.
+    auto through = std::max (drainedThrough, drain.attemptedSequence);
+    const auto append = [&] (const MidiCaptureStream::Record* records, std::size_t count)
+    {
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const auto& record = records[i];
+            through = std::max (through, record.event.sequence - (record.progress ? 1u : 0u));
+            // Keep the last reliable position for closing notes at a gap,
+            // without accumulating a marker for every silent block.
+            if (record.progress && ! captured.empty() && captured.back().progress
+                && captured.back().event.sequence == record.event.sequence)
+                captured.back() = record;
+            else
+                captured.push_back (record);
+        }
+    };
+    append (drain.first, drain.firstCount);
+    append (drain.second, drain.secondCount);
+    if (through - drainedThrough > MidiCaptureStream::kDefaultCapacity)
+        overfull.push_back ({ drainedThrough + 1, through });
+    drainedThrough = through;
+}
+
+void RecordManager::PerTrackMidi::recoverOverflow()
+{
+    const auto retained = captured.size();
+    const auto available = std::min<std::uint64_t> (rejected.size(), lostEvents);
+    for (auto i = lostEvents - available; i < lostEvents; ++i)
+        captured.push_back ({ rejected[(size_t) (i % rejected.size())], false, false });
+    lostEvents -= available;
+    std::inplace_merge (captured.begin(), captured.begin() + (std::ptrdiff_t) retained, captured.end(),
+        [] (const auto& a, const auto& b) { return a.event.sequence < b.event.sequence; });
+
+    // Retain the newest payloads of each overfull drain. A progress marker
+    // can fill the stream but never displaces an event in the final take.
+    auto range = overfull.rbegin();
+    std::size_t count = 0;
+    auto output = captured.rbegin();
+    for (auto it = captured.rbegin(); it != captured.rend(); ++it)
+    {
+        while (range != overfull.rend() && it->event.sequence < range->first)
+        {
+            ++range;
+            count = 0;
+        }
+        if (! it->progress && range != overfull.rend() && it->event.sequence <= range->last
+            && ++count > MidiCaptureStream::kDefaultCapacity)
+        {
+            ++lostEvents;
+            continue;
+        }
+        *output++ = *it;
+    }
+    captured.erase (captured.begin(), output.base());
+}
+
 void RecordManager::serviceMidiCapture()
 {
     const auto linearLength = linearMidiCaptureLength.load (std::memory_order_relaxed);
@@ -646,6 +713,7 @@ void RecordManager::serviceMidiCapture()
             {
                 if (midiJournal != nullptr)
                     midiJournal->append (midiJournalHandles[(size_t) track], drain);
+                if (! midiMergeCapture) midiCaptures[(size_t) track]->retain (drain);
             });
             collectMidiPasses (track);
         }
@@ -757,9 +825,28 @@ void RecordManager::stopRecording (std::int64_t endSample)
     for (int track = 0; track < Session::kNumTracks; ++track)
         if (auto& cap = midiCaptures[(size_t) track])
         {
-            const auto& journal = midiJournalHandles[(size_t) track];
-            if (journal.id != 0 && ! midiJournal->finish (journal, finalMidiOrdinal, finalMidiEnd))
+            cap->lostEvents = cap->stream.overflowCount();
+            const bool retime = loopPlan.enabled && recordTempoMap.empty()
+                && std::islessgreater (captureTicksBpm, recordTempoBpm);
+            if (! midiMergeCapture && (cap->lostEvents != 0 || retime))
+            {
+                // A loop already decoded at the start tempo needs its original
+                // sample positions. The same decoder can also recover the newest
+                // events if input outran the message thread.
+                if (cap->lostEvents != 0) cap->recoverOverflow();
+                pendingMidiPasses[(size_t) track].clear();
+                cap->stream.configure ([this] (std::int64_t sample) { return midiCaptureTicksAt (sample); },
+                    loopPlan.enabled ? loopPlan.captureEndSample - loopPlan.captureStartSample : 0);
+                cap->stream.replay ({ cap->captured.data(), cap->captured.size(), nullptr, 0,
+                                      linearLength, cap->eventCount, 0 });
+            }
+            auto& journal = midiJournalHandles[(size_t) track];
+            const bool keepCheckpoints = ! midiMergeCapture && cap->lostEvents != 0;
+            if (journal.id != 0 && ! midiJournal->finish (journal, finalMidiOrdinal, finalMidiEnd, keepCheckpoints))
+            {
+                if (keepCheckpoints) journal.id = 0;
                 std::fprintf (stderr, "[Dusk Studio/RecordManager] track %d: live MIDI recovery could not finish.\n", track + 1);
+            }
             cap->stream.sealFinal (finalMidiOrdinal, finalMidiEnd);
             collectMidiPasses (track);
         }
@@ -776,8 +863,7 @@ void RecordManager::stopRecording (std::int64_t endSample)
         }
         if (auto& cap = midiCaptures[(size_t) t])
         {
-            const auto over = midiMergeCapture ? cap->stream.overflowCount()
-                : cap->overflowCount.load (std::memory_order_relaxed);
+            const auto over = cap->lostEvents;
             if (over > 0)
                 lastRecordErrors.push_back ({ t, RecordErrorKind::MidiOverflow, over });
         }
@@ -805,8 +891,6 @@ void RecordManager::stopRecording (std::int64_t endSample)
     // ordering doesn't matter, but doing MIDI first keeps the two paths
     // visibly separate and the failure cases isolated.
     const float bpm = captureTicksBpm;
-    const std::int64_t totalSamples = loopPlan.enabled
-        ? std::max<std::int64_t> (0, endSample - recordStartSample) : finalMidiEnd;
     const auto commitMidiTake = [this, bpm] (int track, MidiRegion take, std::int64_t coveredSamples)
     {
         session.track (track).midiRegions.mutate ([&] (std::vector<MidiRegion>& regions)
@@ -825,325 +909,72 @@ void RecordManager::stopRecording (std::int64_t endSample)
             continue;
         }
 
-        const int avail = cap->fifo.getNumReady();
-        std::vector<PerTrackMidi::RawEvent> drained;
-        drained.reserve ((size_t) avail);
-        int s1 = 0, sz1 = 0, s2 = 0, sz2 = 0;
-        cap->fifo.prepareToRead (avail, s1, sz1, s2, sz2);
-        for (int i = 0; i < sz1; ++i) drained.push_back (cap->events[(size_t) (s1 + i)]);
-        for (int i = 0; i < sz2; ++i) drained.push_back (cap->events[(size_t) (s2 + i)]);
-        cap->fifo.finishedRead (sz1 + sz2);
-
-        if (drained.empty())
-        {
-            if (! loopPlan.enabled)
-            {
-                cap.reset();
-                continue;
-            }
-        }
-
-        if (loopPlan.enabled)
-        {
-            struct ActiveNote
-            {
-                bool active = false;
-                int velocity = 0;
-                std::int64_t startSample = 0;
-            };
-            std::array<ActiveNote, 16 * 128> activeNotes {};
-            std::array<MidiCc, MidiCc::kLaneCount> controllerState {};
-            std::array<bool, MidiCc::kLaneCount> controllerValid {};
-            static_assert (kMidiLoopPassWindow == kMaxMidiTakesPerRegion + 1,
-                           "the MIDI pass window holds the current take plus the capped history");
-            std::vector<MidiRegion> nonemptyPasses;
-            nonemptyPasses.reserve ((size_t) kMidiLoopPassWindow);
-            const auto captureLength = loopPlan.captureEndSample
-                                     - loopPlan.captureStartSample;
-            size_t drainedIndex = 0;
-
-            auto seedState = [&] (const PerTrackMidi::RawEvent& ev) noexcept
-            {
-                const int channel = (ev.status & 0x0F) + 1;
-                const int statusType = ev.status & 0xF0;
-                const int noteKey = (channel - 1) * 128 + ev.data1;
-                if (statusType == 0x90 && ev.data2 > 0)
-                {
-                    auto& note = activeNotes[(size_t) noteKey];
-                    note.active = true;
-                    note.velocity = ev.data2;
-                    note.startSample = ev.samplePos;
-                }
-                else if (statusType == 0x80
-                         || (statusType == 0x90 && ev.data2 == 0))
-                {
-                    activeNotes[(size_t) noteKey].active = false;
-                }
-                else
-                {
-                    const std::uint8_t bytes[] { ev.status, ev.data1, ev.data2 };
-                    MidiCc control;
-                    if (MidiCc::fromMessage (bytes, statusType == 0xc0 || statusType == 0xd0 ? 2 : 3,
-                                             0, control))
-                    {
-                        const auto lane = (size_t) control.laneKey();
-                        controllerState[lane] = control;
-                        controllerValid[lane] = true;
-                    }
-                }
-            };
-
-            // One pass from its events in `drained`. A pass that carries state
-            // starts with the notes still held and the controls in force, and
-            // one that is followed lets its CCs go at its end.
-            auto buildPass = [&] (const PassDescriptor& pass, bool carriesState, bool followed)
-            {
-                MidiRegion passRegion;
-                passRegion.timelineStart = loopPlan.captureStartSample;
-                passRegion.lengthInSamples = pass.lengthInSamples;
-                passRegion.lengthInTicks = std::max<std::int64_t> (1, midiCaptureTicksAt (pass.lengthInSamples));
-                passRegion.recordedAtBPM = (double) bpm;
-                passRegion.provenance = {
-                    gestureCapturedAtMs, pass.passOrdinal,
-                    ! pass.endsPass || pass.lengthInSamples < captureLength
-                };
-
-                if (carriesState)
-                {
-                    for (int key = 0; key < (int) activeNotes.size(); ++key)
-                        if (activeNotes[(size_t) key].active)
-                            activeNotes[(size_t) key].startSample = 0;
-
-                    for (int key = 0; key < (int) controllerState.size(); ++key)
-                    {
-                        if (! controllerValid[(size_t) key]) continue;
-                        auto chased = controllerState[(size_t) key];
-                        chased.atTick = 0;
-                        passRegion.ccs.push_back (chased);
-                    }
-                }
-
-                while (drainedIndex < drained.size()
-                       && drained[drainedIndex].passOrdinal == pass.passOrdinal)
-                {
-                    const auto& ev = drained[drainedIndex++];
-                    if (ev.passOrdinal != pass.passOrdinal
-                        || ev.samplePos < 0
-                        || ev.samplePos >= pass.lengthInSamples)
-                        continue;
-
-                    const int channel = (ev.status & 0x0F) + 1;
-                    const int statusType = ev.status & 0xF0;
-                    const int noteKey = (channel - 1) * 128 + ev.data1;
-                    if (statusType == 0x90 && ev.data2 > 0)
-                    {
-                        auto& note = activeNotes[(size_t) noteKey];
-                        note.active = true;
-                        note.velocity = ev.data2;
-                        note.startSample = ev.samplePos;
-                    }
-                    else if (statusType == 0x80
-                             || (statusType == 0x90 && ev.data2 == 0))
-                    {
-                        auto& note = activeNotes[(size_t) noteKey];
-                        if (! note.active) continue;
-                        MidiNote committed;
-                        committed.channel = channel;
-                        committed.noteNumber = ev.data1;
-                        committed.velocity = note.velocity;
-                        committed.startTick = std::clamp<std::int64_t> (midiCaptureTicksAt (
-                            note.startSample), 0, passRegion.lengthInTicks - 1);
-                        const auto offTick = midiCaptureTicksAt (ev.samplePos);
-                        committed.lengthInTicks = std::clamp<std::int64_t> (
-                            offTick - committed.startTick, 1, passRegion.lengthInTicks - committed.startTick);
-                        passRegion.notes.push_back (committed);
-                        note.active = false;
-                    }
-                    else
-                    {
-                        const std::uint8_t bytes[] { ev.status, ev.data1, ev.data2 };
-                        MidiCc committed;
-                        if (MidiCc::fromMessage (bytes,
-                            statusType == 0xc0 || statusType == 0xd0 ? 2 : 3,
-                            std::clamp<std::int64_t> (midiCaptureTicksAt (ev.samplePos),
-                                                     0, passRegion.lengthInTicks - 1), committed))
-                        {
-                            passRegion.ccs.push_back (committed);
-                            const auto lane = (size_t) committed.laneKey();
-                            controllerState[lane] = committed;
-                            controllerValid[lane] = true;
-                        }
-                    }
-                }
-
-                // A held note is closed at every seam and remains active so
-                // the following pass begins with an implicit tick-zero
-                // retrigger. This keeps each take independently playable.
-                for (int key = 0; key < (int) activeNotes.size(); ++key)
-                {
-                    const auto& note = activeNotes[(size_t) key];
-                    if (! note.active) continue;
-                    MidiNote committed;
-                    committed.channel = key / 128 + 1;
-                    committed.noteNumber = key % 128;
-                    committed.velocity = note.velocity;
-                    committed.startTick = std::clamp<std::int64_t> (midiCaptureTicksAt (
-                        note.startSample), 0, passRegion.lengthInTicks - 1);
-                    committed.lengthInTicks = std::max<std::int64_t> (
-                        1, passRegion.lengthInTicks - committed.startTick);
-                    passRegion.notes.push_back (committed);
-                }
-
-                if (followed) returnControllers (passRegion.ccs, passRegion.lengthInTicks);
-                return passRegion;
-            };
-
-            // The window keeps the bounds of the newest passes only. A seek
-            // waits for the loop take to end, so every older pass covered the
-            // whole capture range, and the events it left in the queue are
-            // what was played in it. Building those passes, rather than only
-            // reading their events, leaves the notes and controls the first
-            // kept pass starts from unchanged.
-            if (midiLoopPassCount > 0)
-                while (drainedIndex < drained.size()
-                       && drained[drainedIndex].passOrdinal < midiLoopPasses[0].passOrdinal)
-                {
-                    PassDescriptor evicted;
-                    evicted.passOrdinal = drained[drainedIndex].passOrdinal;
-                    evicted.lengthInSamples = captureLength;
-                    evicted.endsPass = true;
-                    auto passRegion = buildPass (evicted, evicted.passOrdinal > 1, true);
-                    if (! passRegion.notes.empty() || ! passRegion.ccs.empty())
-                        recordedMidiPasses.push_back ({ t, std::move (passRegion), midiJournalHandles[(size_t) t].id, evicted.passOrdinal });
-                }
-
-            for (int passIndex = 0; passIndex < midiLoopPassCount; ++passIndex)
-            {
-                const auto& pass = midiLoopPasses[(size_t) passIndex];
-                if (pass.lengthInSamples <= 0) continue;
-
-                // An ordinal the window holds no bounds for only carries its
-                // held notes and controls on.
-                while (drainedIndex < drained.size()
-                       && drained[drainedIndex].passOrdinal < pass.passOrdinal)
-                    seedState (drained[drainedIndex++]);
-
-                auto passRegion = buildPass (pass, passIndex > 0 || pass.passOrdinal > 1,
-                                             passIndex + 1 < midiLoopPassCount);
-                if (! passRegion.notes.empty() || ! passRegion.ccs.empty())
-                    nonemptyPasses.push_back (std::move (passRegion));
-            }
-
-            if (nonemptyPasses.empty())
-            {
-                cap.reset();
-                continue;
-            }
-            for (const auto& pass : nonemptyPasses)
-                recordedMidiPasses.push_back ({ t, pass, midiJournalHandles[(size_t) t].id, pass.provenance.loopPassOrdinal });
-
-            // The older regions make room for the longest pass, so a pass picked
-            // later never plays over one of them.
-            std::int64_t coveredSamples = 0;
-            for (const auto& pass : nonemptyPasses)
-                coveredSamples = std::max (coveredSamples, pass.lengthInSamples);
-
-            MidiRegion region = std::move (nonemptyPasses.back());
-            for (auto it = nonemptyPasses.rbegin() + 1;
-                 it != nonemptyPasses.rend(); ++it)
-                region.previousTakes.push_back (makeMidiTakeRef (*it));
-
-            commitMidiTake (t, std::move (region), coveredSamples);
-            cap.reset();
-            continue;
-        }
-
-        MidiRegion region;
-        region.timelineStart   = recordStartSample;
-        region.lengthInSamples = totalSamples;
-        region.lengthInTicks   = totalSamples > 0 ? std::max<std::int64_t> (1,
-            midiCaptureTicksAt (totalSamples)) : 0;
-        region.recordedAtBPM   = (double) bpm;
-
-        // Pair Note On / Note Off into MidiNote entries. Pending map keyed
-        // on (channel, noteNumber) so concurrent notes on different keys
-        // don't collide. Vel-0 Note On counts as Note Off (running-status
-        // controllers use this convention to save bandwidth).
-        struct PendingNote { std::int64_t startSample; int velocity; };
-        std::unordered_map<int, PendingNote> pending;
-        auto noteKey = [] (int ch, int note) { return ch * 256 + note; };
-
-        for (const auto& ev : drained)
-        {
-            // Drop events captured before the take's logical start (count-in
-            // pre-roll fires the audio callback but the take begins at
-            // recordStartSample = activeRecordStart).
-            if (ev.samplePos < 0) continue;
-            if (ev.samplePos >= totalSamples) continue;
-
-            const int channel = (ev.status & 0x0F) + 1;     // 1..16
-            const int statusType = ev.status & 0xF0;
-
-            if (statusType == 0x90 && ev.data2 > 0)         // Note On
-            {
-                pending[noteKey (channel, ev.data1)] = { ev.samplePos, ev.data2 };
-            }
-            else if (statusType == 0x80                      // Note Off
-                     || (statusType == 0x90 && ev.data2 == 0))
-            {
-                const auto k = noteKey (channel, ev.data1);
-                auto it = pending.find (k);
-                if (it == pending.end()) continue;
-                MidiNote n;
-                n.channel    = channel;
-                n.noteNumber = ev.data1;
-                n.velocity   = it->second.velocity;
-                n.startTick  = std::clamp<std::int64_t> (midiCaptureTicksAt (
-                    it->second.startSample), 0, region.lengthInTicks - 1);
-                const auto offTick = midiCaptureTicksAt (ev.samplePos);
-                n.lengthInTicks = std::clamp<std::int64_t> (
-                    offTick - n.startTick, 1, region.lengthInTicks - n.startTick);
-                region.notes.push_back (n);
-                pending.erase (it);
-            }
-            else
-            {
-                const std::uint8_t bytes[] { ev.status, ev.data1, ev.data2 };
-                MidiCc c;
-                if (MidiCc::fromMessage (bytes, statusType == 0xc0 || statusType == 0xd0 ? 2 : 3,
-                    std::clamp<std::int64_t> (midiCaptureTicksAt (ev.samplePos),
-                                             0, region.lengthInTicks - 1), c))
-                    region.ccs.push_back (c);
-            }
-        }
-
-        // Hanging notes - any Note On still in `pending` had no matching
-        // Note Off in the captured stream. Truncate them to the end of
-        // the region so the saved data has no dangling state. Real DAWs
-        // also do this on punch-out / stop.
-        for (const auto& [key, pn] : pending)
-        {
-            MidiNote n;
-            n.channel    = (key / 256);
-            n.noteNumber = (key % 256);
-            n.velocity   = pn.velocity;
-            n.startTick  = std::clamp<std::int64_t> (midiCaptureTicksAt (
-                pn.startSample), 0, region.lengthInTicks - 1);
-            n.lengthInTicks = std::max ((std::int64_t) 1,
-                region.lengthInTicks - n.startTick);
-            region.notes.push_back (n);
-        }
-
-        if (region.notes.empty() && region.ccs.empty())
-        {
-            cap.reset();
-            continue;
-        }
-
-        recordedMidiPasses.push_back ({ t, region, midiJournalHandles[(size_t) t].id, 1 });
-        commitMidiTake (t, std::move (region), totalSamples);
-
+        const auto journalId = midiJournalHandles[(size_t) t].id;
         cap.reset();
+        auto& pending = pendingMidiPasses[(size_t) t];
+        std::array<MidiCc, MidiCc::kLaneCount> controllerState {};
+        std::array<bool, MidiCc::kLaneCount> controllerValid {};
+        static_assert (kMidiLoopPassWindow == kMaxMidiTakesPerRegion + 1,
+                       "the MIDI pass window holds the current take plus the capped history");
+        std::vector<MidiRegion> kept;
+        std::int64_t coveredSamples = 0;
+        int passIndex = 0;
+        while (! pending.empty())
+        {
+            auto pass = std::move (pending.front());
+            pending.pop_front();
+            if (pass.lengthInSamples <= 0) continue;
+            while (passIndex < midiLoopPassCount && midiLoopPasses[(size_t) passIndex].passOrdinal < pass.passOrdinal)
+                ++passIndex;
+            const auto* descriptor = passIndex < midiLoopPassCount
+                && midiLoopPasses[(size_t) passIndex].passOrdinal == pass.passOrdinal
+                ? &midiLoopPasses[(size_t) passIndex++] : nullptr;
+            if (loopPlan.enabled && ! descriptor && pass.notes.empty() && pass.ccs.empty()) continue;
+
+            MidiRegion region;
+            region.timelineStart = midiCaptureTimelineStart();
+            region.lengthInSamples = pass.lengthInSamples;
+            region.lengthInTicks = pass.lengthInTicks;
+            region.recordedAtBPM = (double) bpm;
+            region.notes = std::move (pass.notes);
+            if (loopPlan.enabled)
+            {
+                region.provenance = { gestureCapturedAtMs, pass.passOrdinal,
+                    descriptor && (! descriptor->endsPass
+                        || descriptor->lengthInSamples < loopPlan.captureEndSample - loopPlan.captureStartSample) };
+                for (size_t lane = 0; lane < controllerState.size(); ++lane)
+                    if (controllerValid[lane])
+                    {
+                        auto chased = controllerState[lane];
+                        chased.atTick = 0;
+                        region.ccs.push_back (chased);
+                    }
+                for (const auto& control : pass.ccs)
+                {
+                    const auto lane = (size_t) control.laneKey();
+                    controllerState[lane] = control;
+                    controllerValid[lane] = true;
+                    region.ccs.push_back (control);
+                }
+                if (! pending.empty()) returnControllers (region.ccs, region.lengthInTicks);
+            }
+            else region.ccs = std::move (pass.ccs);
+            if (region.notes.empty() && region.ccs.empty()) continue;
+
+            if (! loopPlan.enabled || descriptor)
+            {
+                coveredSamples = std::max (coveredSamples, region.lengthInSamples);
+                kept.push_back (region);
+            }
+            recordedMidiPasses.push_back ({ t, std::move (region), journalId, pass.passOrdinal });
+        }
+        if (kept.empty()) continue;
+
+        // Leave room for the longest pass if a different take is picked later.
+        MidiRegion region = std::move (kept.back());
+        for (auto it = kept.rbegin() + 1; it != kept.rend(); ++it)
+            region.previousTakes.push_back (makeMidiTakeRef (*it));
+        commitMidiTake (t, std::move (region), coveredSamples);
     }
 
     // Retries wait on the message thread, so a Stop gets one budget of them for
@@ -1396,47 +1227,16 @@ void RecordManager::writeMidiBlockImpl (int trackIndex,
             else
                 cap->pendingPlayback->recoverGap();
         }
-        if (midiMergeCapture) continue;
-
-        int needed = 1;
-        if (cap->fifo.getFreeSpace() < needed)
+        if (! midiMergeCapture)
         {
-            cap->overflowCount.fetch_add (1, std::memory_order_relaxed);
-            // stopRecording cannot consume until active is cleared and this
-            // AudioInFlightScope exits, so the producer may safely retire the
-            // oldest slot here. Keep the bounded capture biased toward the
-            // newest events and loop passes.
-            int r1 = 0, rsz1 = 0, r2 = 0, rsz2 = 0;
-            cap->fifo.prepareToRead (needed, r1, rsz1, r2, rsz2);
-            if (rsz1 + rsz2 < needed)
+            ++cap->eventCount;
+            if (! retained)
             {
-                cap->fifo.finishedRead (0);
-                continue;
+                const auto index = (size_t) ((cap->stream.overflowCount() - 1) % cap->rejected.size());
+                cap->rejected[index] = { samplePos, passOrdinal, status, (std::uint8_t) raw[1], second,
+                                         cap->eventCount };
             }
-            cap->fifo.finishedRead (needed);
         }
-        int s1 = 0, sz1 = 0, s2 = 0, sz2 = 0;
-        cap->fifo.prepareToWrite (needed, s1, sz1, s2, sz2);
-        if (sz1 + sz2 < needed)
-        {
-            cap->overflowCount.fetch_add (1, std::memory_order_relaxed);
-            // Don't advance the write pointer when we didn't write - calling
-            // finishedWrite(sz1+sz2) would expose stale/uninitialized slots
-            // to the reader on drain. finishedWrite(0) matches the actual
-            // bytes written. Rare today (the getFreeSpace guard above
-            // usually catches the no-room case first) but not strictly
-            // unreachable - getFreeSpace + prepareToWrite aren't atomic,
-            // a concurrent drain could shrink the window in between.
-            cap->fifo.finishedWrite (0);
-            continue;
-        }
-        auto& slot = cap->events[(size_t) s1];
-        slot.samplePos = samplePos;
-        slot.status = status;
-        slot.data1  = sz >= 2 ? (std::uint8_t) raw[1] : 0;
-        slot.data2  = sz >= 3 ? (std::uint8_t) raw[2] : 0;
-        slot.passOrdinal = loopPlan.enabled ? selectedLoopSpan.passOrdinal : 0;
-        cap->fifo.finishedWrite (needed);
     }
     auto end = loopPlan.enabled
         ? selectedLoopSpan.timelineStart - loopPlan.captureStartSample + selectedLoopSpan.numSamples
