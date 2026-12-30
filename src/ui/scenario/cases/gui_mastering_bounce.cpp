@@ -1,7 +1,6 @@
-#include "../GuiScenarioSupport.h"
+#include "../MasteringFixtures.h"
 #include "../../../engine/audiofile/FileWriter.h"
 #include "../../../engine/audiofile/FileReader.h"
-#include "../../../session/SessionSerializer.h"
 
 #include <algorithm>
 #include <array>
@@ -259,17 +258,15 @@ std::optional<ScenarioResult> runMasteringPhasePanel (GuiHost& host, ScenarioCon
         return ScenarioResult::fail ("could not widen the mastering workspace");
     const auto originalStage = engine.getStage();
     const auto originalFile = player.getLoadedFile();
-    const auto originalSource = params.sourceFile;
     const auto originalPosition = player.getPlayhead();
     const bool originalMono = engine.getMasteringMonoMonitor();
-    ctx.cleanup ([&host, &engine, &player, &params, originalStage, originalFile, originalSource, originalPosition, originalMono]
+    ctx.cleanup ([&host, &engine, &player, originalStage, originalFile, originalPosition, originalMono]
     {
         player.stop();
         host.resetMasteringPhasePanel();
         drainModals (host);
         player.loadFile (originalFile);
         player.setPlayhead (originalPosition);
-        params.sourceFile = originalSource;
         engine.setMasteringMonoMonitor (originalMono);
         host.refreshMasteringSource();
         host.switchToStage (guiStage (originalStage));
@@ -307,7 +304,8 @@ std::optional<ScenarioResult> runMasteringPhasePanel (GuiHost& host, ScenarioCon
         return ScenarioResult::fail ("could not write the inverted stereo mix");
     writer.reset();
     host.switchToStage (GuiHost::Stage::Mastering);
-    if (! host.loadMasteringFile (source)) return ScenarioResult::fail ("could not load the inverted stereo mix");
+    if (! player.loadFile (source)) return ScenarioResult::fail ("could not load the inverted stereo mix");
+    host.refreshMasteringSource();
     ctx.waitUntil ([&host]
     {
         if (host.masteringPanelsOpen() < 0) return true;
@@ -653,7 +651,7 @@ std::optional<ScenarioResult> runMasteringLoad (GuiHost& host, ScenarioContext& 
     const auto originalFile = player.getLoadedFile();
     const auto originalPosition = player.getPlayhead();
     const auto restore = ctx.tempDir() / "restore.json";
-    if (! SessionSerializer::save (session, restore))
+    if (! saveMasteringRestore (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
     ctx.cleanup ([&host, &session, &player, originalDir, originalStage, originalFile, originalPosition, restore]
     {
@@ -687,7 +685,7 @@ std::optional<ScenarioResult> runMasteringLoad (GuiHost& host, ScenarioContext& 
         ctx.expect (player.isLoaded(), "mastering player is not loaded");
         ctx.expect (player.getLoadedFile() == path,
                     "mastering player loaded the wrong file");
-        ctx.expect (session.mastering().sourceFile.getFullPathName().toStdString() == path.string(),
+        ctx.expect (savedMasteringSource (session) == path,
                     "session did not retain the loaded source path");
         ctx.expect (player.getLengthSamples() == frames, "mastering source length differs from fixture");
         ctx.expect (std::abs (player.getSourceSampleRate() - 48000.0) < 0.01,
@@ -731,7 +729,7 @@ std::optional<ScenarioResult> runMasteringLoad (GuiHost& host, ScenarioContext& 
     {
         check (mixdown, 14400);
         player.setPlayhead (7200);
-        *sessionJson = SessionSerializer::serialize (session).toStdString();
+        *sessionJson = SessionSerializer::serializeUtf8 (session);
         ctx.expect (host.clickMasteringButton ("Load mix..."), "Load mix button is unavailable");
     } });
     steps->push_back ({ 200, [&host, &ctx, broken]
@@ -745,7 +743,7 @@ std::optional<ScenarioResult> runMasteringLoad (GuiHost& host, ScenarioContext& 
     {
         check (mixdown, 14400);
         ctx.expect (player.getPlayhead() == 7200, "a mix that would not load reloaded the working one");
-        ctx.expect (SessionSerializer::serialize (session).toStdString() == *sessionJson,
+        ctx.expect (SessionSerializer::serializeUtf8 (session) == *sessionJson,
                     "a mix that would not load changed the session");
         const auto line = "Failed to load: " + broken.string();
         ctx.expect (host.masteringSourceText() == line,
@@ -785,27 +783,20 @@ const ScenarioRegistrar masteringLoad { Scenario {
 std::optional<ScenarioResult> runMasteringLoadPrompts (GuiHost& host, ScenarioContext& ctx)
 {
     auto& session = ctx.session();
-    auto& mastering = session.mastering();
     auto& player = ctx.engine().getMasteringPlayer();
     if (! ctx.engine().getTransport().isStopped() || player.isPlaying())
         return ScenarioResult::skip ("requires stopped transport and mastering player");
     const auto originalDir = currentSessionDirectory (session);
-    const juce::File originalSource = mastering.sourceFile;
     const auto originalMix = player.getLoadedFile();
     const auto originalPosition = player.getPlayhead();
     const auto restore = ctx.tempDir() / "restore.json";
-    mastering.sourceFile = juce::File();
-    const bool restoreSaved = SessionSerializer::save (session, restore);
-    mastering.sourceFile = originalSource;
-    if (! restoreSaved) return ScenarioResult::fail ("could not save the session");
+    if (! saveMasteringRestore (session, restore)) return ScenarioResult::fail ("could not save the session");
     keepStage (host, ctx);
-    ctx.cleanup ([&host, &session, &mastering, &player, originalDir, originalSource, originalMix, originalPosition,
-                  restore]
+    ctx.cleanup ([&host, &session, &player, originalDir, originalMix, originalPosition, restore]
     {
         drainModals (host);
         reopenSavedSession (host, restore);
         applySessionDirectory (session, originalDir);
-        mastering.sourceFile = originalSource;
         player.loadFile (originalMix);
         player.setPlayhead (originalPosition);
         host.refreshMasteringSource();
@@ -827,11 +818,9 @@ std::optional<ScenarioResult> runMasteringLoadPrompts (GuiHost& host, ScenarioCo
         if (! writer || ! writer->write (channels, 2, 4800) || ! writer->flush())
             return ScenarioResult::fail ("could not write the mix");
     }
-    applySessionDirectory (session, sessionDir);
-    mastering.sourceFile = juce::File();
-    player.unloadFile();
-    host.refreshMasteringSource();
-    host.switchToStage (GuiHost::Stage::Mastering);
+    if (! saveMasteringFixture (sessionDir, {}) || ! host.openSession (sessionDir / "session.json")
+        || ! std::filesystem::equivalent (currentSessionDirectory (session), sessionDir, error) || player.isLoaded())
+        return ScenarioResult::fail ("could not open the session without a mix");
 
     const auto sameFolder = [] (const std::filesystem::path& a, const std::filesystem::path& b)
     {
@@ -861,15 +850,8 @@ std::optional<ScenarioResult> runMasteringLoadPrompts (GuiHost& host, ScenarioCo
            "the Load mix browser did not open " + when });
     };
     browseFrom (sessionDir, "with no mix named");
-    steps->push_back ({ 0, [&host, &ctx, mix]
-    { ctx.expect (host.loadMasteringFile (mix), "the named mix did not load"); },
-       [&host] { return host.modalStackEmpty(); }, "the Load mix browser did not close" });
-    browseFrom (mixDir, "with a mix named");
-    steps->push_back ({ 0, [&host, &ctx, &mastering, &player]
+    steps->push_back ({ 0, [&host, &ctx]
     {
-        mastering.sourceFile = juce::File();
-        player.unloadFile();
-        host.refreshMasteringSource();
         ctx.expect (host.clickMasteringButton ("Export master..."), "Export master... is unavailable");
     }, pageClear, "the Load mix browser did not clear the page" });
     steps->push_back ({ 300, [&host, &ctx]
@@ -884,6 +866,16 @@ std::optional<ScenarioResult> runMasteringLoadPrompts (GuiHost& host, ScenarioCo
         ctx.expect (! player.isLoaded(), "Load latest mixdown with no file loaded something");
     }, [&host] { return host.masteringSourceText() == "No mixdown.wav or bounce.wav in session dir"; },
        "Load latest mixdown with no file did not say so" });
+    steps->push_back ({ 0, [&host, &ctx, mix]
+    { ctx.expect (host.loadMasteringFile (mix), "the named mix did not load"); },
+       pageClear, "the page did not clear before loading the named mix" });
+    browseFrom (mixDir, "with a mix named");
+    steps->push_back ({ 0, [&ctx, &player, mix]
+    {
+        std::error_code ignored;
+        ctx.expect (player.isLoaded() && std::filesystem::equivalent (player.getLoadedFile(), mix, ignored),
+                    "cancelling Load mix changed the loaded mix");
+    }, pageClear, "the Load mix browser did not clear the page" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -908,7 +900,7 @@ std::optional<ScenarioResult> runMasteringFollowsSession (GuiHost& host, Scenari
         return ScenarioResult::skip ("requires a stopped transport and mastering player and no modal");
     const auto originalDir = currentSessionDirectory (session);
     const auto restore = ctx.tempDir() / "restore.json";
-    if (! SessionSerializer::save (session, restore))
+    if (! saveMasteringRestore (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
     keepStage (host, ctx);
     ctx.cleanup ([&host, &session, originalDir, restore]
@@ -924,17 +916,14 @@ std::optional<ScenarioResult> runMasteringFollowsSession (GuiHost& host, Scenari
     {
         const auto folder = ctx.tempDir() / name;
         std::filesystem::create_directories (folder);
-        auto saved = std::make_unique<Session>();
-        applySessionDirectory (*saved, folder);
-        saved->uiStage.store ((int) AudioEngine::Stage::Mastering);
+        std::optional<AudioRegion> missingTake;
         if (! keepMix)
         {
             // A region whose take is gone too, so the alert has both kinds.
-            AudioRegion region;
-            region.file = decltype (region.file) ((folder / "audio" / "lost take.wav").u8string().c_str());
-            region.lengthInSamples = 4800;
-            saved->track (0).regions = { region };
+            missingTake = loadMonoFixtureRegion (ctx, folder / "audio" / "lost take.wav", 4800);
+            if (! missingTake) return std::filesystem::path();
         }
+        std::filesystem::path source;
         if (! mix.empty())
         {
             dusk::audio::WriteSpec spec;
@@ -946,13 +935,17 @@ std::optional<ScenarioResult> runMasteringFollowsSession (GuiHost& host, Scenari
             if (! ctx.expect (writer && writer->write (channels, 2, 4800) && writer->flush(),
                               "could not write the " + name + " mix"))
                 return std::filesystem::path();
-            writer.reset();
-            saved->mastering().sourceFile = decltype (saved->mastering().sourceFile) ((folder / mix).u8string().c_str());
+            source = folder / mix;
         }
-        if (! ctx.expect (SessionSerializer::save (*saved, folder / "session.json"),
+        if (! ctx.expect (saveMasteringFixture (folder, source, missingTake),
                           "could not write the " + name + " session"))
             return std::filesystem::path();
-        if (! keepMix) std::filesystem::remove (folder / mix);
+        if (! keepMix)
+        {
+            std::error_code ignored;
+            if (! ctx.expect (std::filesystem::remove (source, ignored), "could not make the saved mix go missing"))
+                return std::filesystem::path();
+        }
         return folder / "session.json";
     };
     const auto first = fixture ("Session A", "mixdown.wav", true);
@@ -1023,7 +1016,7 @@ std::optional<ScenarioResult> runMasteringFollowsSession (GuiHost& host, Scenari
     // The load posts its missing-audio alert for the next message-loop turn.
     steps->push_back ({ 0, [&host, &ctx, &session, same, showsNothing, missing]
     {
-        const auto saved = std::filesystem::u8path (session.mastering().sourceFile.getFullPathName().toStdString());
+        const auto saved = savedMasteringSource (session);
         ctx.expect (same (saved, missing.parent_path() / "gone.wav"),
                     "the session with a missing mix does not name it: '" + saved.string() + "'");
         showsNothing ("Failed to load: " + saved.u8string(), "switching to a session whose mix is missing");
@@ -1069,7 +1062,7 @@ std::optional<ScenarioResult> runMasteringMixFollowsSaveAs (GuiHost& host, Scena
         return ScenarioResult::skip ("requires a stopped transport and mastering player and no modal");
     const auto originalDir = currentSessionDirectory (session);
     const auto restore = ctx.tempDir() / "restore.json";
-    if (! SessionSerializer::save (session, restore))
+    if (! saveMasteringRestore (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
     keepStage (host, ctx);
     ctx.cleanup ([&host, &session, originalDir, restore]
@@ -1096,14 +1089,8 @@ std::optional<ScenarioResult> runMasteringMixFollowsSaveAs (GuiHost& host, Scena
         if (! writer || ! writer->write (channels, 2, kFrames) || ! writer->flush())
             return ScenarioResult::fail ("could not write the mix");
     }
-    {
-        auto saved = std::make_unique<Session>();
-        applySessionDirectory (*saved, folder);
-        saved->uiStage.store ((int) AudioEngine::Stage::Mastering);
-        saved->mastering().sourceFile = decltype (saved->mastering().sourceFile) (original.u8string().c_str());
-        if (! SessionSerializer::save (*saved, folder / "session.json"))
-            return ScenarioResult::fail ("could not write the session");
-    }
+    if (! saveMasteringFixture (folder, original))
+        return ScenarioResult::fail ("could not write the session");
     reopenSavedSession (host, folder / "session.json");
 
     const auto same = [] (const fs::path& a, const fs::path& b)
@@ -1113,13 +1100,12 @@ std::optional<ScenarioResult> runMasteringMixFollowsSaveAs (GuiHost& host, Scena
     };
     const auto held = [&player]
     { return player.getLoadedFile(); };
-    const auto named = [&session]
-    { return fs::u8path (session.mastering().sourceFile.getFullPathName().toStdString()); };
     if (! same (held(), original)) return ScenarioResult::fail ("could not open the session with its mix");
-    const auto holds = [&host, &ctx, same, held, named] (const fs::path& mix, const std::string& when)
+    const auto holds = [&host, &ctx, &session, same, held] (const fs::path& mix, const std::string& when)
     {
         ctx.expect (same (held(), mix), when + ": the mastering player holds '" + held().string() + "'");
-        ctx.expect (same (named(), mix), when + ": the session names '" + named().string() + "'");
+        const auto named = savedMasteringSource (session);
+        ctx.expect (same (named, mix), when + ": the session names '" + named.string() + "'");
         const auto line = mix.filename().string() + "  (" + mix.parent_path().filename().string() + "/)";
         ctx.expect (host.masteringSourceText() == line,
                     when + ": the page reads '" + host.masteringSourceText() + "', not '" + line + "'");
@@ -1208,7 +1194,7 @@ std::optional<ScenarioResult> runMasteringLoudnessSurvivesSave (GuiHost& host, S
     auto& devices = engine.getDeviceManager();
     const auto originalSetup = devices.getSetup();
     const auto restore = ctx.tempDir() / "restore.json";
-    if (! SessionSerializer::save (session, restore))
+    if (! saveMasteringRestore (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
     keepStage (host, ctx);
     auto registration = std::make_shared<std::vector<bool>>();
@@ -1249,14 +1235,8 @@ std::optional<ScenarioResult> runMasteringLoudnessSurvivesSave (GuiHost& host, S
         if (! writer || ! writer->write (channels, 2, kFrames) || ! writer->flush())
             return ScenarioResult::fail ("could not write the mix");
     }
-    {
-        auto saved = std::make_unique<Session>();
-        applySessionDirectory (*saved, folder);
-        saved->uiStage.store ((int) AudioEngine::Stage::Mastering);
-        saved->mastering().sourceFile = decltype (saved->mastering().sourceFile) (mix.u8string().c_str());
-        if (! SessionSerializer::save (*saved, folder / "session.json"))
-            return ScenarioResult::fail ("could not write the session");
-    }
+    if (! saveMasteringFixture (folder, mix))
+        return ScenarioResult::fail ("could not write the session");
     reopenSavedSession (host, folder / "session.json");
     if (! player.isLoaded()) return ScenarioResult::fail ("could not open the session with its mix");
 
@@ -1400,18 +1380,12 @@ std::optional<ScenarioResult> runMasteringTransport (GuiHost& host, ScenarioCont
         return ctx.verdict();
     writer.reset();
     const auto stage = ctx.engine().getStage();
-    ctx.cleanup ([&host, &ctx, &player, &transport, stage, source = ctx.session().mastering().sourceFile,
-                  state = transport.getState(), position = transport.getPlayhead()]
+    ctx.cleanup ([&host, &ctx, &player, &transport, stage, state = transport.getState(), position = transport.getPlayhead()]
     {
         drainModals (host);
         ctx.engine().stop();
         player.stop();
         player.unloadFile();
-        // unloadFile is only the player's half: the view wrote the path into
-        // the session too, and this one points inside a temp directory that
-        // dies with the case. Left behind it is saved into every later
-        // session and reloads as a missing file.
-        ctx.session().mastering().sourceFile = source;
         host.refreshMasteringSource();
         host.switchToStage (guiStage (stage));
         transport.setPlayhead (position);
@@ -1424,7 +1398,8 @@ std::optional<ScenarioResult> runMasteringTransport (GuiHost& host, ScenarioCont
     ctx.expect (host.pressKey ("command + 3") && host.stageViewMatches (GuiHost::Stage::Mastering),
                 "Cmd+3 did not select Mastering");
     ctx.expect (transport.isStopped(), "entering Mastering did not stop multitrack playback");
-    if (! ctx.expect (host.loadMasteringFile (path), "Load mix did not accept the fixture")) return ctx.verdict();
+    if (! ctx.expect (player.loadFile (path), "the mastering player did not load the fixture")) return ctx.verdict();
+    host.refreshMasteringSource();
     auto steps = std::make_shared<std::vector<Step>>();
     for (const float fraction : { 0.25f, 0.75f })
     {

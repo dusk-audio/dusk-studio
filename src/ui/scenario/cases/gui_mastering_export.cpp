@@ -1,8 +1,7 @@
-#include "../GuiScenarioSupport.h"
+#include "../MasteringFixtures.h"
 #include "../../../engine/BounceEngine.h"
 #include "../../../engine/audiofile/FileWriter.h"
 #include "../../../engine/audiofile/FileReader.h"
-#include "../../../session/SessionSerializer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -455,9 +454,17 @@ const ScenarioRegistrar masterExportOntoMixRefused { Scenario {
 
 // Opens a saved session whose track 1 holds a ten-minute MIDI region, so it
 // reads clean and a mixdown of it is still rendering when a quit comes.
-bool openLongSession (GuiHost& host, ScenarioContext& ctx, const std::filesystem::path& sessionJson)
+bool openLongSession (GuiHost& host, ScenarioContext& ctx, const std::filesystem::path& sessionJson,
+                      const std::filesystem::path& mix = {})
 {
     auto& session = ctx.session();
+    if (! mix.empty())
+    {
+        host.switchToStage (GuiHost::Stage::Mastering);
+        if (! host.stageViewMatches (GuiHost::Stage::Mastering) || ! host.loadMasteringFile (mix)) return false;
+        // The next open has to load the mix from the saved session.
+        ctx.engine().getMasteringPlayer().unloadFile();
+    }
     MidiRegion region;
     region.lengthInSamples = static_cast<std::int64_t> (ctx.engine().getCurrentSampleRate() * 600.0);
     region.lengthInTicks = 576000;
@@ -610,7 +617,7 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
         return ScenarioResult::skip ("requires a positive engine sample rate");
     const auto originalDir = currentSessionDirectory (session);
     const auto restore = ctx.tempDir() / "restore.json";
-    if (! SessionSerializer::save (session, restore))
+    if (! saveMasteringRestore (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
     keepStage (host, ctx);
     ctx.cleanup ([&host, &session, &engine, originalDir, restore]
@@ -628,9 +635,7 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
     static constexpr int kMixFrames = 48000;
     if (! writeSilence (mix, kMixFrames)) return ScenarioResult::fail ("could not write the mix");
     const auto mixBytes = fileBytes (mix);
-    session.mastering().sourceFile = juce::File (mix.u8string().c_str());
-    session.uiStage.store ((int) AudioEngine::Stage::Mastering);
-    if (! openLongSession (host, ctx, folder / "session.json"))
+    if (! openLongSession (host, ctx, folder / "session.json", mix))
         return ScenarioResult::fail ("could not open the session to mix down");
 
     const auto same = [] (const fs::path& a, const fs::path& b)
@@ -736,7 +741,7 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
                     ctx.expect (unfinishedRendersIn (mix.parent_path()) == 0, "the cancelled mixdown left its render behind");
                     ctx.expect (player.isLoaded() && same (held(), mix) && player.getLengthSamples() == kMixFrames,
                                 "after the cancelled mixdown the mastering player holds '" + held().string() + "'");
-                    const auto named = fs::u8path (session.mastering().sourceFile.getFullPathName().toStdString());
+                    const auto named = savedMasteringSource (session);
                     ctx.expect (same (named, mix), "the session no longer names its mix: '" + named.string() + "'");
                     const auto line = mix.filename().string() + "  (" + mix.parent_path().filename().string() + "/)";
                     ctx.expect (host.masteringSourceText() == line,
@@ -772,7 +777,7 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
         return ScenarioResult::skip ("requires a positive engine sample rate");
     const auto originalDir = currentSessionDirectory (session);
     const auto restore = ctx.tempDir() / "restore.json";
-    if (! SessionSerializer::save (session, restore))
+    if (! saveMasteringRestore (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
     keepStage (host, ctx);
     ctx.cleanup ([&host, &session, &engine, originalDir, restore]
@@ -792,9 +797,7 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
     if (! writeSilence (stem, kStemFrames)) return ScenarioResult::fail ("could not write the stem");
     const auto stemBytes = fileBytes (stem);
     session.track (0).name = "Kick";
-    session.mastering().sourceFile = juce::File (stem.u8string().c_str());
-    session.uiStage.store ((int) AudioEngine::Stage::Mastering);
-    if (! openLongSession (host, ctx, folder / "session.json"))
+    if (! openLongSession (host, ctx, folder / "session.json", stem))
         return ScenarioResult::fail ("could not open the session to bounce");
 
     const auto same = [] (const fs::path& a, const fs::path& b)
@@ -943,7 +946,7 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
                                 "the cancelled stems bounce left its render behind");
                     ctx.expect (player.isLoaded() && same (held(), stem) && player.getLengthSamples() == kStemFrames,
                                 "after the cancelled stems bounce the mastering player holds '" + held().string() + "'");
-                    const auto named = fs::u8path (session.mastering().sourceFile.getFullPathName().toStdString());
+                    const auto named = savedMasteringSource (session);
                     ctx.expect (same (named, stem), "the session no longer names its mix: '" + named.string() + "'");
                     const auto line = stem.filename().string() + "  (" + stem.parent_path().filename().string() + "/)";
                     ctx.expect (host.masteringSourceText() == line,
@@ -977,7 +980,7 @@ std::optional<ScenarioResult> runRefusedMixdownKeepsMix (GuiHost& host, Scenario
         return ScenarioResult::skip ("requires a positive engine sample rate");
     const auto originalDir = currentSessionDirectory (session);
     const auto restore = ctx.tempDir() / "restore.json";
-    if (! SessionSerializer::save (session, restore))
+    if (! saveMasteringRestore (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
     keepStage (host, ctx);
     ctx.cleanup ([&host, &session, &engine, originalDir, restore]
@@ -1003,9 +1006,7 @@ std::optional<ScenarioResult> runRefusedMixdownKeepsMix (GuiHost& host, Scenario
         if (! writer || ! writer->write (channels, 2, 480000) || ! writer->flush())
             return ScenarioResult::fail ("could not write the mix");
     }
-    session.mastering().sourceFile = juce::File (mix.u8string().c_str());
-    session.uiStage.store ((int) AudioEngine::Stage::Mastering);
-    if (! openLongSession (host, ctx, folder / "session.json"))
+    if (! openLongSession (host, ctx, folder / "session.json", mix))
         return ScenarioResult::fail ("could not open the session to mix down");
     auto& track = session.track (1);
     auto& strip = engine.getChannelStrip (1);
@@ -1100,7 +1101,7 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
         return ScenarioResult::skip ("requires a stopped transport and mastering player and no modal");
     const auto originalDir = currentSessionDirectory (session);
     const auto restore = ctx.tempDir() / "restore.json";
-    if (! SessionSerializer::save (session, restore))
+    if (! saveMasteringRestore (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
     keepStage (host, ctx);
     ctx.cleanup ([&host, &session, &engine, originalDir, restore]
@@ -1132,18 +1133,10 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
         if (! written || ! writer->flush())
             return ScenarioResult::fail ("could not write the mix");
     }
-    {
-        auto saved = std::make_unique<Session>();
-        applySessionDirectory (*saved, folder);
-        saved->uiStage.store ((int) AudioEngine::Stage::Mastering);
-        saved->mastering().sourceFile = juce::File (mix.u8string().c_str());
-        if (! SessionSerializer::save (*saved, folder / "session.json"))
-            return ScenarioResult::fail ("could not write the session");
-        saved->mastering().sourceFile = juce::File();
-        applySessionDirectory (*saved, other.parent_path());
-        if (! SessionSerializer::save (*saved, other))
-            return ScenarioResult::fail ("could not write the other session");
-    }
+    if (! saveMasteringFixture (folder, mix))
+        return ScenarioResult::fail ("could not write the session");
+    if (! saveMasteringFixture (other.parent_path(), {}))
+        return ScenarioResult::fail ("could not write the other session");
     reopenSavedSession (host, folder / "session.json");
     if (currentSessionDirectory (session) != folder || ! player.isLoaded())
         return ScenarioResult::fail ("could not open the session with its mix");
@@ -1442,15 +1435,14 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
     std::error_code error;
     if (! std::filesystem::create_directory (folder, error)) return ScenarioResult::fail ("could not make the mixdown folder");
     const auto originalDir = currentSessionDirectory (ctx.session());
-    ctx.keep (track.mode);
+    const auto restore = scratch / "restore.json";
+    if (! saveMasteringRestore (ctx.session(), restore)) return ScenarioResult::fail ("could not save the initial session");
     keepStage (host, ctx);
-    ctx.cleanup ([&host, &ctx, &track, &player, originalDir, regions = track.regions,
-                  source = ctx.session().mastering().sourceFile]
+    ctx.cleanup ([&host, &ctx, &player, originalDir, restore]
     {
         player.stop();
         player.unloadFile();
-        ctx.session().mastering().sourceFile = source;
-        track.regions = regions;
+        reopenSavedSession (host, restore);
         applySessionDirectory (ctx.session(), originalDir);
         host.refreshMasteringSource();
     });
@@ -1466,10 +1458,9 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
     const float* channels[] { silence.data() };
     if (! ctx.expect (writer->write (channels, 1, 4800), "could not write the bounce fixture")) return ctx.verdict();
     writer.reset();
-    AudioRegion region;
-    region.file = juce::File (input.u8string().c_str());
-    region.lengthInSamples = 4800;
-    track.regions = { region };
+    const auto region = loadMonoFixtureRegion (ctx, input, 4800);
+    if (! region) return ctx.verdict();
+    track.regions = { *region };
     track.mode.store ((int) Track::Mode::Mono);
     // The last Mixdown's file, which the next one replaces without a question.
     const auto earlier = folder / "mixdown.wav";
@@ -1485,25 +1476,27 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
                 [&host, &ctx, &player, folder]
                 {
                     std::error_code unknown;
-                    if (! ctx.expect (std::filesystem::equivalent (currentSessionDirectory (ctx.session()), folder, unknown),
+                    const auto directory = currentSessionDirectory (ctx.session());
+                    if (! ctx.expect (std::filesystem::equivalent (directory, folder, unknown),
                                       "the session moved out of the fixture during Mixdown"))
                     {
                         ctx.complete (ctx.verdict());
                         return;
                     }
-                    const auto expected = ctx.session().getSessionDirectory().getChildFile ("mixdown.wav");
-                    ctx.expect (player.getLoadedFile() == std::filesystem::u8path (expected.getFullPathName().toStdString()),
+                    const auto expected = directory / "mixdown.wav";
+                    ctx.expect (player.getLoadedFile() == expected,
                                 "Mastering loaded a different file than mixdown.wav");
-                    ctx.expect (ctx.session().mastering().sourceFile == expected, "the session did not retain the mixdown source");
-                    auto reader = dusk::audio::FileReader::open (expected.getFullPathName().toStdString());
+                    ctx.expect (savedMasteringSource (ctx.session()) == expected, "the session did not retain the mixdown source");
+                    auto reader = dusk::audio::FileReader::open (expected);
                     if (ctx.expect (reader != nullptr, "Mixdown did not write a readable WAV in the session folder"))
                     {
                         ctx.expect (reader->info().numChannels == 2 && reader->info().bitsPerSample == 24,
                                     "Mixdown did not write stereo 24-bit audio");
                         ctx.expect (reader->info().numFrames >= 4800, "Mixdown truncated the session");
                     }
-                    const auto fallback = expected.getSiblingFile ("bounce.wav");
-                    if (! ctx.expect (! fallback.existsAsFile(), "the fixture already has a fallback bounce"))
+                    const auto fallback = directory / "bounce.wav";
+                    if (! ctx.expect (! std::filesystem::exists (fallback, unknown) && ! unknown,
+                                      "the fixture already has a fallback bounce"))
                     {
                         ctx.complete (ctx.verdict());
                         return;
@@ -1512,27 +1505,31 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
                     steps->push_back ({ 100, [&host, &ctx, &player, expected, fallback]
                     {
                         player.unloadFile();
-                        ctx.expect (expected.moveFileTo (fallback), "could not prepare the fallback-only fixture");
+                        std::error_code moved;
+                        std::filesystem::rename (expected, fallback, moved);
+                        ctx.expect (! moved, "could not prepare the fallback-only fixture: " + moved.message());
                         ctx.expect (host.clickMasteringButton ("Load latest mixdown"), "Load latest mixdown is unavailable");
                     } });
                     steps->push_back ({ 200, [&ctx, &player, fallback]
                     {
-                        ctx.expect (player.isLoaded() && player.getLoadedFile() == std::filesystem::u8path (fallback.getFullPathName().toStdString()),
+                        ctx.expect (player.isLoaded() && player.getLoadedFile() == fallback,
                                     "Load latest mixdown did not fall back to bounce.wav");
-                        ctx.expect (ctx.session().mastering().sourceFile == fallback,
+                        ctx.expect (savedMasteringSource (ctx.session()) == fallback,
                                     "the session did not retain the fallback source");
                     } });
                     steps->push_back ({ 100, [&host, &ctx, &player, expected, fallback]
                     {
                         player.unloadFile();
-                        ctx.expect (fallback.copyFileTo (expected), "could not prepare both mix candidates");
+                        std::error_code copied;
+                        const bool ready = std::filesystem::copy_file (fallback, expected, copied);
+                        ctx.expect (ready, "could not prepare both mix candidates: " + copied.message());
                         ctx.expect (host.clickMasteringButton ("Load latest mixdown"), "Load latest mixdown is unavailable");
                     } });
                     steps->push_back ({ 200, [&ctx, &player, expected]
                     {
-                        ctx.expect (player.isLoaded() && player.getLoadedFile() == std::filesystem::u8path (expected.getFullPathName().toStdString()),
+                        ctx.expect (player.isLoaded() && player.getLoadedFile() == expected,
                                     "Load latest mixdown did not prefer mixdown.wav over bounce.wav");
-                        ctx.expect (ctx.session().mastering().sourceFile == expected,
+                        ctx.expect (savedMasteringSource (ctx.session()) == expected,
                                     "the session did not retain the preferred source");
                     } });
                     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
