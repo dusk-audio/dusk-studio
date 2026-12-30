@@ -41,6 +41,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -2486,6 +2487,11 @@ void restoreBus (Bus& a, const nlohmann::json& v, double defaultRecordBpm)
 
 juce::String SessionSerializer::serialize (const Session& s)
 {
+    return juce::String (serializeUtf8 (s));
+}
+
+std::string SessionSerializer::serializeUtf8 (const Session& s)
+{
     JObj root;
     root["version"] = kFormatVersion;
     if (s.sessionSampleRate > 0.0)
@@ -2834,11 +2840,11 @@ juce::String SessionSerializer::serialize (const Session& s)
     tport["oversampling_factor"] = s.oversamplingFactor.load();
     root["transport"] = std::move (tport);
 
-    return juce::String (root.dump (
-        2, ' ', false, JObj::error_handler_t::replace));
+    return root.dump (2, ' ', false, JObj::error_handler_t::replace);
 }
 
-bool SessionSerializer::writeAtomic (const juce::File& target, const juce::String& json)
+bool SessionSerializer::writeAtomic (const juce::File& target, const juce::String& json,
+                                     SaveAsOutput* output)
 {
     // Atomic write: temp file + atomic replace. replaceFileIn (NOT
     // moveFileTo, which deletes the target first and leaves a window with
@@ -2847,9 +2853,12 @@ bool SessionSerializer::writeAtomic (const juce::File& target, const juce::Strin
     // we crash mid-save.
     const auto parent = target.getParentDirectory();
     parent.createDirectory();
-    auto tmp = parent.getChildFile (target.getFileName() + ".tmp");
-    // Cleanup-on-failure: any early-return below leaves no junk *.tmp behind.
-    auto cleanupTmp = [&tmp] { if (tmp.existsAsFile()) tmp.deleteFile(); };
+    // Opening a shared .tmp even after claiming it can truncate a file
+    // another writer put there between the claim and the open.
+    std::string suffix = ".tmp";
+    if (output && ! output->prepareStage (suffix)) return false;
+    auto tmp = parent.getChildFile (target.getFileName() + suffix.c_str());
+    auto cleanupTmp = [&tmp, output] { if (! output && tmp.existsAsFile()) tmp.deleteFile(); };
     {
         juce::FileOutputStream out (tmp);
         if (! out.openedOk())                          { cleanupTmp(); return false; }
@@ -2864,10 +2873,13 @@ bool SessionSerializer::writeAtomic (const juce::File& target, const juce::Strin
     // rename and the next page-cache flush can leave the canonical
     // session.json renamed but with empty / partial content.
     fsyncFile (tmp);
-    // On replace failure, KEEP the tmp: it holds a complete, fsynced copy
-    // of the state being saved - the only one if the target was lost.
-    // The next successful save overwrites it.
-    if (! tmp.replaceFileIn (target)) return false;
+    // An in-place save keeps a complete temporary file on replace failure.
+    // Save As still has the original session and takes its own files back.
+    if (output)
+    {
+        if (! output->publish()) return false;
+    }
+    else if (! tmp.replaceFileIn (target)) return false;
     // POSIX rename() is atomic in-memory only; durability of the rename
     // itself requires fsync on the PARENT DIRECTORY. Without this a power
     // loss after moveFileTo can vanish the rename and leave neither tmp
@@ -2886,12 +2898,13 @@ bool SessionSerializer::save (const Session& s, const std::filesystem::path& tar
     return save (s, fileFromPath (target));
 }
 
-bool SessionSerializer::saveNotepad (const juce::File& sessionDir, const juce::String& text)
+bool SessionSerializer::saveNotepad (const juce::File& sessionDir, const juce::String& text,
+                                     SaveAsOutput* output)
 {
     if (sessionDir == juce::File()) return false;
     const auto target = sessionDir.getChildFile ("notepad.md");
     if (text.isEmpty() && ! target.existsAsFile()) return true;
-    return writeAtomic (target, text);
+    return writeAtomic (target, text, output);
 }
 
 juce::String SessionSerializer::loadNotepad (const juce::File& sessionDir)
@@ -3946,18 +3959,24 @@ bool mediaMatches (const std::filesystem::path& source, const std::filesystem::p
     return false;
 }
 
-bool stageSessionFile (const std::filesystem::path& source, const std::filesystem::path& target)
+using StatePathIdentity = std::array<std::uint64_t, 3>;
+std::optional<StatePathIdentity> publishStateLeaf (const std::filesystem::path& staged,
+                                                   const std::filesystem::path& target, std::error_code& ec);
+
+std::optional<StatePathIdentity> stageSessionFile (const std::filesystem::path& source,
+                                                   const std::filesystem::path& target)
 {
     namespace stdfs = std::filesystem;
     const auto input = dusk::fs::nativeIOPath (source);
     const auto parent = target.parent_path();
     std::error_code ec;
     const auto stage = dusk::fs::createUniqueTempDirectory (".dusk-media-", parent);
-    if (stage.empty()) return false;
+    if (stage.empty()) return {};
     const auto staged = stage / target.filename();
     const auto temporary = dusk::fs::nativeIOPath (staged);
-    const bool published = stdfs::copy_file (input, temporary, ec)
-                        && dusk::fs::publishNewFile (staged, target, ec);
+    std::optional<StatePathIdentity> published;
+    if (stdfs::copy_file (input, temporary, ec))
+        published = publishStateLeaf (staged, target, ec);
     std::error_code ignored;
     stdfs::remove (temporary, ignored);
     stdfs::remove (dusk::fs::nativeIOPath (stage), ignored);
@@ -3976,8 +3995,10 @@ bool copySessionFile (SessionSerializer::ConsolidationResult& res, const std::fi
         return mediaMatches (input, destination) || copyFailed (res, source, parent);
 
     stdfs::create_directories (dusk::fs::nativeIOPath (parent), ec);
-    if (ec || ! stageSessionFile (source, target)) return copyFailed (res, source, parent);
-    res.copiedFiles.push_back (target);
+    if (ec) return copyFailed (res, source, parent);
+    const auto identity = stageSessionFile (source, target);
+    if (! identity) return copyFailed (res, source, parent);
+    res.copiedFiles.emplace (target, *identity);
     return true;
 }
 
@@ -4039,8 +4060,6 @@ bool areStateDirectories (std::filesystem::path root, const std::filesystem::pat
     return true;
 }
 
-using StatePathIdentity = std::array<std::uint64_t, 3>;
-
 #if defined (_WIN32)
 constexpr DWORD kStateHandleShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 constexpr DWORD kStateHandleFlags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
@@ -4097,7 +4116,12 @@ std::optional<StatePathIdentity> publishStateLeaf (const std::filesystem::path& 
 {
    #if defined (_WIN32)
     const StatePathHandle handle (staged);
-    if (! stateHandleIdentity (handle.value) || ! dusk::fs::publishNewFile (staged, target, ec)) return {};
+    const auto identity = stateHandleIdentity (handle.value);
+   #else
+    const auto identity = statePathIdentity (staged);
+   #endif
+    if (! identity || ! dusk::fs::publishNewFile (staged, target, ec)) return {};
+   #if defined (_WIN32)
     // FAT IDs identify the directory entry, which can change when the file moves.
     if (const auto published = stateHandleIdentity (handle.value)) return published;
 
@@ -4110,8 +4134,6 @@ std::optional<StatePathIdentity> publishStateLeaf (const std::filesystem::path& 
     }
     return {};
    #else
-    const auto identity = statePathIdentity (staged);
-    if (! identity || ! dusk::fs::publishNewFile (staged, target, ec)) return {};
     return identity;
    #endif
 }
@@ -4274,6 +4296,69 @@ bool SessionSerializer::publishStateTree (ConsolidationResult& res)
     return true;
 }
 
+bool SessionSerializer::SaveAsOutput::prepareStage (std::string& suffix)
+{
+    const auto parent = path.parent_path();
+    if (! stage.empty() || ! isStateDirectory (parent)) return false;
+    const auto name = path.filename().u8string();
+    std::error_code error;
+    if (std::filesystem::symlink_status (dusk::fs::nativeIOPath (parent / (name + suffix)), error).type()
+        != std::filesystem::file_type::not_found)
+        return false;
+    // Keep the whole suffix within the old ".tmp" path budget on Windows.
+    // Only use a directory this writer created, even on a name collision.
+    for (const char letter : std::string_view ("0123456789abcdefghijklmnopqrstuvwxyz"))
+    {
+        const auto candidate = parent / (name + "." + letter);
+        if (std::filesystem::create_directory (dusk::fs::nativeIOPath (candidate), error))
+        {
+            stage = candidate;
+            break;
+        }
+        if (error && error != std::errc::file_exists) return false;
+    }
+    if (stage.empty()) return false;
+    stageIdentity = statePathIdentity (stage);
+    suffix = stage.filename().u8string().substr (name.size()) + "/p";
+    return ownsStage() && statePathIdentity (writerDirectory / stage.filename()) == stageIdentity;
+}
+
+bool SessionSerializer::SaveAsOutput::ownsStage() const
+{
+    return stageIdentity && isStateDirectory (path.parent_path()) && isStateDirectory (stage)
+           && statePathIdentity (stage) == stageIdentity;
+}
+
+void SessionSerializer::SaveAsOutput::clearStage() const
+{
+    if (! ownsStage()) return;
+    std::error_code ignored;
+    std::filesystem::remove (dusk::fs::nativeIOPath (stage / "p"), ignored);
+    std::filesystem::remove (dusk::fs::nativeIOPath (stage), ignored);
+}
+
+bool SessionSerializer::SaveAsOutput::ownsPath() const
+{
+    return identity && isStateDirectory (path.parent_path()) && statePathIdentity (path) == identity;
+}
+
+bool SessionSerializer::SaveAsOutput::publish()
+{
+    if (! ownsStage() || statePathIdentity (writerDirectory / stage.filename()) != stageIdentity) return false;
+    std::error_code error;
+    identity = publishStateLeaf (stage / "p", path, error);
+    clearStage();
+    stageIdentity.reset();
+    return identity.has_value();
+}
+
+const std::filesystem::path& SessionSerializer::ConsolidationResult::publicationRoot() const noexcept
+{
+    // The selected folder may itself be a link. Stay with the directory it
+    // pointed at when the save began, even if that link changes later.
+    return pluginStateStage && ! pluginStateStage->destination.empty() ? pluginStateStage->destination : destination;
+}
+
 SessionSerializer::ConsolidationResult::PluginStateStage::~PluginStateStage()
 {
     clear();
@@ -4302,7 +4387,7 @@ bool SessionSerializer::publishPluginState (ConsolidationResult& done)
     return done.ok;
 }
 
-void SessionSerializer::discardConsolidatedFiles (const ConsolidationResult& done, bool saveStarted)
+void SessionSerializer::discardConsolidatedFiles (const ConsolidationResult& done)
 {
     namespace stdfs = std::filesystem;
     std::error_code ignored;
@@ -4321,20 +4406,30 @@ void SessionSerializer::discardConsolidatedFiles (const ConsolidationResult& don
         for (auto it = stage.createdDirectories.rbegin(); it != stage.createdDirectories.rend(); ++it)
             removePublished (*it);
     }
-    for (const auto& f : done.copiedFiles)
-        stdfs::remove (dusk::fs::nativeIOPath (f), ignored);
-    if (saveStarted)
-        for (const auto& file : done.newSaveFiles)
-        {
-            const auto path = dusk::fs::nativeIOPath (file);
-            if (stdfs::is_regular_file (stdfs::symlink_status (path, ignored)))
-                stdfs::remove (path, ignored);
-        }
+    // Another writer may have claimed the name or redirected a whole folder
+    // after publication. The latter can still lead to the very same file.
+    const auto& root = done.publicationRoot();
+    for (const auto& [file, identity] : done.copiedFiles)
+    {
+        const auto relative = relativeWithin (file, done.destination);
+        if (relative.empty() || ! areStateDirectories (root, relative.parent_path())) continue;
+        const auto path = root / relative;
+        if (statePathIdentity (path) == identity)
+            stdfs::remove (dusk::fs::nativeIOPath (path), ignored);
+    }
+    for (const auto* output : { &done.notepadFile, &done.sessionFile })
+    {
+        output->clearStage();
+        if (output->ownsPath())
+            stdfs::remove (dusk::fs::nativeIOPath (output->path), ignored);
+    }
 
     // Another writer can put a file here between planning and publication.
     for (auto it = done.newDirectories.rbegin(); it != done.newDirectories.rend(); ++it)
     {
-        const auto path = dusk::fs::nativeIOPath (*it);
+        const auto relative = relativeWithin (*it, done.destination);
+        if (! relative.empty() && ! areStateDirectories (root, relative.parent_path())) continue;
+        const auto path = dusk::fs::nativeIOPath (relative.empty() ? *it : relative == "." ? root : root / relative);
         if (stdfs::is_directory (stdfs::symlink_status (path, ignored)))
             stdfs::remove (path, ignored);
     }
@@ -4353,6 +4448,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     // The session's own folder spelled another way (a link, a bind mount):
     // copying a file onto itself deletes it before the copy.
     const auto newPath = std::filesystem::u8path (newSessionDir.getFullPathName().toStdString());
+    res.destination = newPath;
     const auto oldPath = std::filesystem::u8path (oldDir.getFullPathName().toStdString());
     std::error_code sameDirError;
     const bool sameDirectory = newSessionDir == oldDir
@@ -4407,8 +4503,6 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     noteMissingDirs (newPath);
     for (const char* name : { "audio", "midi", "backups" })
         noteIfAbsent (newPath / name);
-    for (const char* name : { "notepad.md", "notepad.md.tmp", "session.json.tmp" })
-        if (isMissing (newPath / name)) res.newSaveFiles.push_back (newPath / name);
     const auto stateDirectory = newPath / "state";
     const bool deferState = statePublication == PluginStatePublication::Deferred;
 
@@ -4470,6 +4564,10 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
             return res;
         }
     }
+
+    res.notepadFile.writerDirectory = res.sessionFile.writerDirectory = newPath;
+    res.notepadFile.path = res.publicationRoot() / "notepad.md";
+    res.sessionFile.path = res.publicationRoot() / "session.json";
 
     std::map<stdfs::path, stdfs::path> remap;
     // Copy backup media first. The JSON gets copied verbatim, so its relative
@@ -4609,7 +4707,7 @@ void SessionSerializer::revertConsolidation (Session& s, const ConsolidationResu
             for (std::size_t slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
                 restoreLv2ModelFields (s.auxLane (lane), slot, before[next++]);
     }
-    discardConsolidatedFiles (done, true);
+    discardConsolidatedFiles (done);
 }
 
 void SessionSerializer::removeCopiedMidiSources (const ConsolidationResult& done,
@@ -4633,6 +4731,11 @@ void SessionSerializer::removeCopiedMidiSources (const ConsolidationResult& done
     {
         const auto relative = source.lexically_relative (oldSessionDir);
         if (relative.empty() || relative.is_absolute() || *relative.begin() != "midi") continue;
+        const auto published = done.copiedFiles.find (copy);
+        if (published == done.copiedFiles.end()
+            || relativeWithin (copy, done.destination) != relative
+            || ! areStateDirectories (done.publicationRoot(), relative.parent_path())
+            || ! areStateDirectories (oldSessionDir, relative.parent_path())) continue;
         // A source goes only once a power loss could no longer take its copy
         // back: the copy's bytes, and its name in each folder below the new
         // session folder, which the session.json write has synced.
@@ -4642,7 +4745,9 @@ void SessionSerializer::removeCopiedMidiSources (const ConsolidationResult& done
         for (auto rest = relative.parent_path(); lasting && ! rest.empty();
              rest = rest.parent_path(), folder = folder.parent_path())
             lasting = lasts (folder);
-        if (lasting) stdfs::remove (dusk::fs::nativeIOPath (source), ignored);
+        if (lasting && mediaMatches (source, copy) && statePathIdentity (copy) == published->second
+            && stdfs::is_regular_file (stdfs::symlink_status (dusk::fs::nativeIOPath (source), ignored)))
+            stdfs::remove (dusk::fs::nativeIOPath (source), ignored);
     }
     const auto midi = oldSessionDir / "midi";
     for (const auto& folder : { midi / "takes", midi / "tracks", midi / "recording", midi })

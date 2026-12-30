@@ -6,7 +6,9 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace duskstudio
@@ -46,15 +48,31 @@ public:
     // hash the serialised state to skip redundant writes when nothing has
     // changed since the last manual save / autosave tick.
     static juce::String serialize (const Session& session);
+    static std::string serializeUtf8 (const Session& session);
+
+    // A new folder's write keeps its work private until publication.
+    class SaveAsOutput
+    {
+        friend class SessionSerializer;
+        std::filesystem::path path, writerDirectory, stage;
+        std::optional<std::array<std::uint64_t, 3>> identity, stageIdentity;
+        bool prepareStage (std::string& suffix);
+        bool ownsStage() const;
+        void clearStage() const;
+        bool ownsPath() const;
+        bool publish();
+    };
 
     // Atomic write helper: tmp file + fsync + rename. Reused by save() and
     // the autosave path. Returns true on success.
-    static bool writeAtomic (const juce::File& target, const juce::String& json);
+    static bool writeAtomic (const juce::File& target, const juce::String& json,
+                             SaveAsOutput* output = nullptr);
 
     // Notepad sidecar: <sessionDir>/notepad.md, written atomically like
     // session.json. Empty text with no existing file is a no-op so untouched
     // sessions never grow an empty sidecar; load returns "" when absent.
-    static bool saveNotepad (const juce::File& sessionDir, const juce::String& text);
+    static bool saveNotepad (const juce::File& sessionDir, const juce::String& text,
+                             SaveAsOutput* output = nullptr);
     static juce::String loadNotepad (const juce::File& sessionDir);
 
     // Save As support: copy every session-owned audio file (regions, take
@@ -79,10 +97,9 @@ public:
         std::vector<juce::String> missingSources;
 
         std::vector<std::filesystem::path> pathsBefore;
-        std::vector<std::filesystem::path> copiedFiles;
+        std::map<std::filesystem::path, std::array<std::uint64_t, 3>> copiedFiles;
         std::vector<std::filesystem::path> newDirectories;
-        // Outputs the later save steps may write to previously absent paths.
-        std::vector<std::filesystem::path> newSaveFiles;
+        SaveAsOutput notepadFile, sessionFile;
         // The old folder's MIDI recovery files that were copied, each where it
         // was in the old folder and where its copy is. Its backups are not
         // among them.
@@ -95,6 +112,8 @@ public:
         const std::filesystem::path& pluginStateStagingRoot() const noexcept;
 
     private:
+        std::filesystem::path destination;
+        const std::filesystem::path& publicationRoot() const noexcept;
         struct PluginStateStage
         {
             struct PublishedPath
@@ -155,6 +174,6 @@ public:
 
 private:
     static bool publishStateTree (ConsolidationResult& done);
-    static void discardConsolidatedFiles (const ConsolidationResult& done, bool saveStarted = false);
+    static void discardConsolidatedFiles (const ConsolidationResult& done);
 };
 } // namespace duskstudio

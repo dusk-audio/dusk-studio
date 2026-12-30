@@ -4064,7 +4064,7 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // Not before the plug-ins are read, which can still end in a Cancel that saves
     // nothing.
     const auto notepadTarget = dir.getChildFile ("notepad.md");
-    if (! SessionSerializer::saveNotepad (dir, notepadText))
+    if (! SessionSerializer::saveNotepad (dir, notepadText, isSaveAs ? &consolidated.notepadFile : nullptr))
     {
         undoSaveAs();
         notepadDirty = true;
@@ -4107,7 +4107,8 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // Any other save replaces the state it goes on from. The first one of a recovered
     // autosave or backup replaces a file that nothing else may hold.
     const bool wouldLoseFile = ! savedBaselineOnDisk && replaced.unkept;
-    const bool saveOk = ! wouldLoseFile && SessionSerializer::writeAtomic (target, json);
+    const bool saveOk = ! wouldLoseFile
+        && SessionSerializer::writeAtomic (target, json, isSaveAs ? &consolidated.sessionFile : nullptr);
 
     if (saveOk)
     {

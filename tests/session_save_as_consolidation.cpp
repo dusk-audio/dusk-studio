@@ -494,21 +494,50 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
     const auto listingA = listing (dirA);
 
     const auto failedSaveAs = [&s, dirA] (const juce::File& dirB,
-                                         const std::filesystem::path& concurrentFile = {})
+                                         const std::filesystem::path& concurrentFile = {},
+                                         bool blockNotes = false)
     {
         auto res = SessionSerializer::consolidateInto (
             s, dirB, true, {}, {}, SessionSerializer::PluginStatePublication::Deferred);
         REQUIRE (res.ok);
         REQUIRE (res.filesCopied == 5);
         REQUIRE (s.track (0).regions[0].file.isAChildOf (dirB));
-        REQUIRE (SessionSerializer::saveNotepad (dirB, "notes"));
-        s.setSessionDirectory (dirB);
-        const auto generated = res.pluginStateStagingRoot() / "state/lv2/track01/cur/state.ttl";
-        REQUIRE (dusk::fs::writeStringToFile (generated, "generated state"));
-        REQUIRE (SessionSerializer::publishPluginState (res));
-        dirB.getChildFile ("session.json.tmp").replaceWithText ("{}");
-        if (!concurrentFile.empty())
-            REQUIRE (dusk::fs::writeStringToFile (concurrentFile, "other state"));
+        const auto notes = pathOf (dirB) / "notepad.md";
+        const auto temporary = pathOf (dirB) / "notepad.md.tmp";
+        if (concurrentFile == temporary)
+            REQUIRE (dusk::fs::writeStringToFile (temporary, "other state"));
+        if (blockNotes)
+        {
+            REQUIRE (std::filesystem::create_directory (notes));
+            REQUIRE (dusk::fs::writeStringToFile (notes / "keep", "blocked"));
+        }
+        const bool savedNotes = SessionSerializer::saveNotepad (dirB, "notes", &res.notepadFile);
+        if (blockNotes)
+        {
+            REQUIRE_FALSE (savedNotes);
+            REQUIRE_FALSE (std::filesystem::exists (temporary));
+            REQUIRE (std::filesystem::remove (notes / "keep"));
+            REQUIRE (std::filesystem::remove (notes));
+        }
+        else if (concurrentFile == temporary)
+        {
+            REQUIRE_FALSE (savedNotes);
+            REQUIRE_FALSE (std::filesystem::exists (notes));
+        }
+        else
+        {
+            REQUIRE (savedNotes);
+            s.setSessionDirectory (dirB);
+            const auto generated = res.pluginStateStagingRoot() / "state/lv2/track01/cur/state.ttl";
+            REQUIRE (dusk::fs::writeStringToFile (generated, "generated state"));
+            REQUIRE (SessionSerializer::publishPluginState (res));
+        }
+        if (! concurrentFile.empty() && concurrentFile != temporary)
+        {
+            const auto replacement = pathOf (dirB) / "replacement";
+            REQUIRE (dusk::fs::writeStringToFile (replacement, "other state"));
+            std::filesystem::rename (replacement, concurrentFile);
+        }
 
         SessionSerializer::revertConsolidation (s, res);
         s.setSessionDirectory (dirA);
@@ -529,7 +558,8 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
     SECTION ("into a folder that did not exist, which is removed")
     {
         const auto dirB = parent.getChildFile ("New Session");
-        failedSaveAs (dirB);
+        SECTION ("after publishing the notes") { failedSaveAs (dirB); }
+        SECTION ("after writing only the temporary notes") { failedSaveAs (dirB, {}, true); }
         restored();
         CHECK_FALSE (dirB.exists());
     }
@@ -540,22 +570,39 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
         dirB.getChildFile ("audio").createDirectory();
         dirB.getChildFile ("audio/take1.wav").replaceWithText ("theirs");
         dirB.getChildFile ("readme.txt").replaceWithText ("theirs");
+        const auto occupied = pathOf (dirB) / "notepad.md.0";
+        REQUIRE (std::filesystem::create_directory (occupied));
+        REQUIRE (dusk::fs::writeStringToFile (occupied / "p", "another writer"));
         const auto listingB = listing (dirB);
         failedSaveAs (dirB);
         restored();
         CHECK (listing (dirB) == listingB);
+        CHECK (dusk::fs::loadFileAsString (occupied / "p") == "another writer");
         CHECK (dirB.getChildFile ("audio/take1.wav").loadFileAsString() == "theirs");
     }
 
-    SECTION ("leaves a concurrent file beside copied plugin state")
+    SECTION ("leaves a file claimed by another writer after publication")
     {
         const auto dirB = parent.getChildFile ("Concurrent");
         const auto output = pathOf (dirB);
-        const auto concurrentFile = output / "state/concurrent.bin";
-        failedSaveAs (dirB, concurrentFile);
-        restored();
-        CHECK (dusk::fs::loadFileAsString (concurrentFile) == "other state");
-        CHECK_FALSE (std::filesystem::exists (output / "state/lv2"));
+        for (const char* name : { "state/concurrent.bin", "notepad.md", "notepad.md.tmp", "session.json.tmp" })
+        {
+            DYNAMIC_SECTION (name)
+            {
+                const auto concurrentFile = output / name;
+                if (concurrentFile.filename() == "concurrent.bin")
+                {
+                    const auto actual = output.parent_path() / "Actual";
+                    REQUIRE (std::filesystem::create_directory (actual));
+                    duskstudio::test::linkFolder (actual, output);
+                }
+                failedSaveAs (dirB, concurrentFile);
+                restored();
+                CHECK (dusk::fs::loadFileAsString (concurrentFile) == "other state");
+                CHECK_FALSE (std::filesystem::exists (output / "audio"));
+                CHECK_FALSE (std::filesystem::exists (output / "state/lv2"));
+            }
+        }
     }
 
     SECTION ("rolls back only the generated state this save owns")
@@ -863,7 +910,7 @@ TEST_CASE ("consolidateInto carries the midi folder of a session that owns its o
         for (const auto& [source, copy] : res.copiedMidiFiles)
             CHECK (copy == pathOf (dirB) / source.lexically_relative (pathOf (dirA)));
         for (const auto& copy : copies)
-            CHECK (std::find (res.copiedFiles.begin(), res.copiedFiles.end(), copy) != res.copiedFiles.end());
+            CHECK (res.copiedFiles.count (copy) == 1);
         CHECK (listing (dirA) == listingA);
 
         SECTION ("and a failed save takes them all back")
@@ -884,6 +931,24 @@ TEST_CASE ("consolidateInto carries the midi folder of a session that owns its o
             dirA.getChildFile ("midi/kept by hand").deleteRecursively();
             SessionSerializer::removeCopiedMidiSources (res, pathOf (dirA));
             CHECK (listing (dirA) == std::vector<std::string> { "audio", "audio/take.wav" });
+        }
+
+        SECTION ("a first save keeps the original when its copy changes")
+        {
+            const auto copy = copies.front();
+            SECTION ("a different file has taken the same name")
+            {
+                const auto replacement = copy.parent_path() / "another.mid";
+                REQUIRE (dusk::fs::writeStringToFile (replacement, "other MIDI"));
+                fs::rename (replacement, copy);
+            }
+            SECTION ("the same file has different contents")
+            {
+                REQUIRE (dusk::fs::writeStringToFile (copy, "other MIDI"));
+            }
+            SessionSerializer::removeCopiedMidiSources (res, pathOf (dirA));
+            CHECK (dusk::fs::loadFileAsString (pathOf (dirA) / midiFiles.front()) == midiFiles.front());
+            CHECK (dusk::fs::loadFileAsString (copy) == "other MIDI");
         }
 
         SECTION ("and a first save keeps a source whose copy cannot reach the disk")
@@ -1095,9 +1160,26 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         const auto concurrentFile = destination / "audio" / "concurrent.wav";
         REQUIRE (dusk::fs::writeStringToFile (concurrentFile, "other audio"));
 
-        SessionSerializer::revertConsolidation (s, res);
-        CHECK (dusk::fs::loadFileAsString (concurrentFile) == "other audio");
-        CHECK_FALSE (std::filesystem::exists (destination / relativeTake.parent_path()));
+        SECTION ("a new name beside the copy")
+        {
+            SessionSerializer::revertConsolidation (s, res);
+            CHECK (dusk::fs::loadFileAsString (concurrentFile) == "other audio");
+            CHECK_FALSE (std::filesystem::exists (destination / relativeTake.parent_path()));
+        }
+        SECTION ("a different file published under the name of the copy")
+        {
+            std::filesystem::rename (concurrentFile, destination / relativeTake);
+            SessionSerializer::revertConsolidation (s, res);
+            CHECK (dusk::fs::loadFileAsString (destination / relativeTake) == "other audio");
+        }
+        SECTION ("a link to the same file now outside the destination")
+        {
+            const auto other = destination.parent_path() / "Other";
+            std::filesystem::rename (destination / "audio", other);
+            duskstudio::test::linkFolder (other, destination / "audio");
+            SessionSerializer::revertConsolidation (s, res);
+            CHECK (dusk::fs::loadFileAsString (other / "earlier/take.wav") == "archived audio");
+        }
         CHECK_FALSE (std::filesystem::exists (destination / "backups"));
     }
 
@@ -1302,9 +1384,9 @@ TEST_CASE ("consolidateInto leaves what it copies into the old midi or backups f
             CHECK_FALSE (dirB.getChildFile ("midi/takes/Inside").exists());
             CHECK_FALSE (dirB.getChildFile ("backups/Inside").exists());
             CHECK (res.filesCopied == 3);
-            auto copies = res.copiedFiles;
-            std::sort (copies.begin(), copies.end());
-            CHECK (std::adjacent_find (copies.begin(), copies.end()) == copies.end());
+            for (const char* copy : { "audio/take.wav", "midi/takes/20261108-143005Z_track01_Keys.mid",
+                                      "backups/20261108-143005Z_session.json" })
+                CHECK (res.copiedFiles.count (pathOf (dirB) / copy) == 1);
             for (const char* tree : { "midi", "backups" })
                 for (const char* copied : { "audio", "state", "midi", "backups" })
                 {
