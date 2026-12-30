@@ -2,6 +2,7 @@
 
 #include "../GuiHost.h"
 #include "../../engine/AudioEngine.h"
+#include "../../engine/scenario/AudioRegionFixture.h"
 #include "../../engine/scenario/Scenario.h"
 #include "../../engine/scenario/ScenarioContext.h"
 #include "../../session/Session.h"
@@ -215,11 +216,6 @@ bool expectBrowserInHome (GuiHost& host, ScenarioContext& ctx, const std::string
 
 // A rising mono ramp, so a reversed copy reads back in the opposite order.
 bool writeRampFixture (const std::filesystem::path& path, double sampleRate, std::int64_t frames);
-
-// Load a mono region through the session reader using the case's scratch directory.
-std::optional<AudioRegion> loadMonoFixtureRegion (ScenarioContext& ctx,
-                                                  const std::filesystem::path& audio,
-                                                  std::int64_t frames);
 
 // The tape-strip region cases start alike: stopped transport, the timeline
 // shown and fitted, snap off, no markers, a session folder under the case's

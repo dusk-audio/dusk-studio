@@ -1,10 +1,13 @@
 #include "ScenarioContext.h"
+#include "AudioRegionFixture.h"
 
 #include "../AudioEngine.h"
 #include "../device/IODeviceCallback.h"
 #include "../../foundation/Fs.h"
+#include "../../foundation/Json.h"
 #include "../../foundation/MessageThread.h"
 #include "../../session/Session.h"
+#include "../../session/SessionSerializer.h"
 
 #include <algorithm>
 #include <chrono>
@@ -29,6 +32,26 @@ std::filesystem::path currentSessionDirectory (const Session& session)
 {
     return std::filesystem::u8path (
         session.getSessionDirectory().getFullPathName().toStdString());
+}
+
+std::optional<AudioRegion> loadMonoFixtureRegion (ScenarioContext& ctx,
+                                                  const std::filesystem::path& audio,
+                                                  std::int64_t frames)
+{
+    using dusk::json::Json;
+    const Json region { { "file", audio.u8string() }, { "length", frames }, { "num_channels", 1 } };
+    const Json track { { "regions", Json::array ({ region }) } };
+    const Json fixture { { "tracks", Json::array ({ track }) } };
+    const auto path = ctx.tempDir() / "audio-region.json";
+    if (! ctx.expect (dusk::fs::writeStringToFile (path, fixture.dump()), "could not write the audio region fixture"))
+        return std::nullopt;
+
+    auto session = std::make_unique<Session>();
+    auto& regions = session->track (0).regions;
+    if (! ctx.expect (SessionSerializer::load (*session, path) && regions.size() == 1
+                      && regions.front().lengthInSamples == frames && regions.front().filePath() == audio,
+                      "could not load the audio region fixture")) return std::nullopt;
+    return std::move (regions.front());
 }
 
 bool linkFolder (std::filesystem::path target, std::filesystem::path link)

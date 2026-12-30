@@ -1,4 +1,5 @@
 #include "OopStubHarness.h"
+#include "../AudioRegionFixture.h"
 #include "../RecordingMidiBackend.h"
 #include "../Scenario.h"
 #include "../ScenarioContext.h"
@@ -33,7 +34,6 @@
 #include <optional>
 #include <string>
 #include <system_error>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -55,13 +55,6 @@ namespace
 constexpr double kRate = ScenarioContext::kSampleRate;
 constexpr int kRenderTimeoutMs = 90000;
 constexpr float kPi = 3.14159265358979f;
-
-using SessionFile = std::decay_t<decltype (std::declval<const Session&>().getSessionDirectory())>;
-
-SessionFile sessionFile (const std::filesystem::path& path)
-{
-    return SessionFile (path.u8string().c_str());
-}
 
 bool writeMono (const std::filesystem::path& path, const std::vector<float>& samples)
 {
@@ -158,13 +151,11 @@ constexpr std::int64_t kFractionalSlack = 1;
 void placeRegion (ScenarioContext& ctx, int track, const std::filesystem::path& file,
                   std::int64_t start, std::int64_t length)
 {
-    AudioRegion region;
-    region.file = sessionFile (file);
-    region.timelineStart = start;
-    region.lengthInSamples = length;
-    region.numChannels = 1;
+    auto region = loadMonoFixtureRegion (ctx, file, length);
+    if (! region) return;
+    region->timelineStart = start;
     ctx.session().track (track).mode.store ((int) Track::Mode::Mono, std::memory_order_relaxed);
-    ctx.session().track (track).regions.push_back (region);
+    ctx.session().track (track).regions.push_back (std::move (*region));
 }
 
 struct Render
