@@ -52,18 +52,12 @@ bool absent (const fs::path& path)
 
 // A session of the folder with track 1's fader at faderDb, saved to target.
 bool saveFixture (const fs::path& sessionDir, const fs::path& target, float faderDb,
-                  const fs::path& audio = {})
+                  const std::optional<AudioRegion>& region = {})
 {
     auto fixture = std::make_unique<Session>();
     applySessionDirectory (*fixture, sessionDir);
     fixture->track (0).strip.faderDb.store (faderDb);
-    if (! audio.empty())
-    {
-        AudioRegion region;
-        region.lengthInSamples = 4800;
-        region.file = decltype (region.file) (audio.u8string().c_str());
-        fixture->track (1).regions = { region };
-    }
+    if (region) fixture->track (1).regions = { *region };
     std::error_code error;
     fs::create_directories (target.parent_path(), error);
     return SessionSerializer::save (*fixture, target);
@@ -365,6 +359,215 @@ const ScenarioRegistrar damagedSessionOpensBackup { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runDamagedSessionOpensBackup (host, ctx); }
 } };
 
+std::optional<ScenarioResult> runRecoveryChoicePreservesNewWork (GuiHost& host, ScenarioContext& ctx)
+{
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    auto& transport = engine.getTransport();
+    if (! engine.isAudioCallbackRegistered() || session.deviceCaptureChannels.load() <= 0)
+        return ScenarioResult::skip ("requires a running audio device with an input to record from");
+    if (auto early = beginBackupCase (host, ctx)) return early;
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Recording);
+    for (int index = 0; index < Session::kNumTracks; ++index)
+    {
+        const bool armed = session.track (index).recordArmed.load();
+        ctx.cleanup ([&session, index, armed] { session.setTrackArmed (index, armed); });
+        session.setTrackArmed (index, false);
+    }
+    ctx.cleanup ([&engine, &session]
+    {
+        session.pendingTransportAction.store ((int) PendingTransportAction::None, std::memory_order_release);
+        engine.stop();
+    });
+
+    const auto original = ctx.tempDir() / "Original";
+    const auto damaged = ctx.tempDir() / "Damaged";
+    const auto newer = ctx.tempDir() / "Newer";
+    const auto autosave = newer / "session.json.autosave";
+    if (! saveFixture (original, original / "session.json", -6.0f)
+        || ! writeText (damaged / "session.json", "{ broken")
+        || ! saveFixture (damaged, damaged / "backups" / "20261101-090000Z_session.json", -9.0f)
+        || ! saveFixture (newer, newer / "session.json", -8.0f)
+        || ! saveFixture (newer, autosave, -7.0f))
+        return ScenarioResult::fail ("could not write the recovery fixtures");
+    reopenSavedSession (host, original / "session.json");
+    transport.setPlayhead (0);
+    session.track (0).inputSource.store (0);
+    session.setTrackArmed (0, true);
+    if (! session.track (0).recordArmed.load()) return ScenarioResult::fail ("track 1 would not arm");
+
+    const auto savePrompt = [&host]
+    { return host.modalText().find ("Save changes before opening another session?") != std::string::npos; };
+    const auto recoverPrompt = [&host] { return host.modalText().rfind ("Recover from autosave?", 0) == 0; };
+    const auto discard = [&host, &ctx]
+    { ctx.expect (host.clickModalButton ("Don't Save"), "the save prompt did not offer Don't Save"); };
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &session, damaged]
+    {
+        session.track (0).strip.faderDb.store (-3.0f);
+        host.requestSessionSwitch (damaged);
+    } });
+    steps->push_back ({ 0, discard, savePrompt, "the first edit raised no save prompt" });
+    steps->push_back ({ 0, [&session]
+    {
+        session.pendingTransportAction.store ((int) PendingTransportAction::Record, std::memory_order_release);
+    }, [&host] { return host.modalText().rfind (openalert::kWontOpenTitle, 0) == 0; },
+    "the damaged session raised no backup offer" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.clickModalButton (openalert::kOpenNewestBackup), "the backup could not be chosen");
+    }, [&transport] { return transport.isRecording() && transport.getPlayhead() >= 4096; },
+    "the control surface could not record under the backup offer" });
+    steps->push_back ({ 0, [&host, &ctx, &transport, &session, original]
+    {
+        ctx.expect (transport.isStopped() && currentSessionDirectory (session) == original
+                        && ! session.track (0).takes.empty(), "the outgoing take was not committed before asking");
+        ctx.expect (host.clickModalButton ("Save"), "the take could not be saved");
+    }, savePrompt, "opening the backup discarded a take recorded after Don't Save" });
+    steps->push_back ({ 0, [&host, &ctx, original, newer]
+    {
+        auto saved = std::make_unique<Session>();
+        applySessionDirectory (*saved, original);
+        ctx.expect (SessionSerializer::load (*saved, original / "session.json")
+                        && ! saved->track (0).takes.empty() && ! saved->track (0).regions.empty(),
+                    "the saved session has no take or region");
+        host.requestSessionSwitch (newer);
+    }, [&host, &session, damaged] { return host.modalStackEmpty() && currentSessionDirectory (session) == damaged; },
+    "Save did not continue opening the chosen backup" });
+    steps->push_back ({ 0, [&host, &ctx, &session]
+    {
+        session.track (0).strip.faderDb.store (-2.0f);
+        ctx.expect (host.answerRecovery (GuiHost::Recovery::LoadSaved), "the saved version could not be chosen");
+    }, recoverPrompt, "the autosave was not offered" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.clickModalButton ("Cancel"), "the new edit could not be kept");
+    }, savePrompt, "Load saved session discarded a new edit" });
+    steps->push_back ({ 0, [&host, &ctx, &session, damaged, newer, autosave]
+    {
+        ctx.expect (currentSessionDirectory (session) == damaged && faderIs (autosave, -7.0f)
+                        && std::abs (session.track (0).strip.faderDb.load() + 2.0f) < 1.0e-4f,
+                    "Cancel lost the new edit or the offered autosave");
+        host.requestSessionSwitch (newer);
+    }, [&host] { return host.modalStackEmpty(); }, "Cancel left a prompt up" });
+    steps->push_back ({ 0, discard, savePrompt, "the cancelled switch forgot the new edit" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.answerRecovery (GuiHost::Recovery::Recover), "the autosave could not be chosen");
+    }, recoverPrompt, "the autosave was not offered again" });
+    steps->push_back ({ 0, [&ctx, newer]
+    { ctx.expect (faderIs (newer / "session.json", -7.0f), "the autosave was not recovered"); },
+    [&host, &session, newer] { return host.modalStackEmpty() && currentSessionDirectory (session) == newer; },
+    "the unchanged edit was not covered by Don't Save" });
+    steps->push_back ({ 0, [&host, &ctx, newer, autosave]
+    {
+        ctx.expect (saveFixture (newer, autosave, -10.0f), "could not write a second recovery file");
+        host.openSession (newer / "session.json");
+    } });
+    steps->push_back ({ 0, [&host, &ctx, &session, autosave]
+    {
+        session.track (0).strip.faderDb.store (-4.0f);
+        host.autosaveTick();
+        ctx.expect (faderIs (autosave, -10.0f), "an autosave overwrote the offered recovery file");
+        ctx.expect (host.answerRecovery (GuiHost::Recovery::Recover), "could not choose the current folder's autosave");
+    }, recoverPrompt, "the current folder's autosave was not offered" });
+    steps->push_back ({ 0, [&host, &ctx, &session, autosave]
+    {
+        host.autosaveTick();
+        ctx.expect (faderIs (autosave, -10.0f)
+                        && std::abs (session.track (0).strip.faderDb.load() + 4.0f) < 1.0e-4f,
+                    "a same-folder switch lost the edit or the chosen autosave");
+    }, [&host] { return host.modalStackEmpty(); }, "same-folder recovery offered to overwrite the autosave" });
+    auto alternate = ctx.tempDir() / "Alternate";
+   #if defined (_WIN32)
+    if (ctx.tempDir().native().size() < 220)
+        alternate = ctx.tempDir() / std::string (229 - ctx.tempDir().native().size(), 'a');
+   #endif
+    pushSaveAsSteps (host, ctx, *steps, alternate);
+    steps->push_back ({ 0, [&ctx, alternate, autosave]
+    {
+        ctx.expect (faderIs (alternate / "session.json", -4.0f) && faderIs (autosave, -10.0f),
+                    "Save As did not keep the edits and the original recovery file separately");
+    }, [&host, &session, alternate] { return host.modalStackEmpty() && currentSessionDirectory (session) == alternate; },
+    "Save As after a same-folder recovery choice failed" });
+    steps->push_back ({ 0, [&host, original] { reopenSavedSession (host, original / "session.json"); } });
+    steps->push_back ({ 0, [&host, &ctx, original]
+    {
+        ctx.expect (writeText (original / "session.json", "{ broken"), "could not damage the current session");
+        host.openSession (original / "session.json");
+    }, [&host, &session, original] { return host.modalStackEmpty() && currentSessionDirectory (session) == original; },
+    "could not reopen the original session" });
+    steps->push_back ({ 0, [&host, &ctx, &session]
+    {
+        session.track (0).strip.faderDb.store (-8.0f);
+        ctx.expect (host.clickModalButton (openalert::kOpenNewestBackup), "the current folder's backup was missing");
+    }, [&host] { return host.modalText().rfind (openalert::kWontOpenTitle, 0) == 0; },
+    "the damaged current session raised no offer" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.clickModalButton ("Cancel"), "could not keep the edit made under the backup offer");
+    }, savePrompt, "a backup without an autosave did not ask about new work" });
+    steps->push_back ({ 0, [&host, &ctx, original]
+    {
+        host.autosaveTick();
+        ctx.expect (faderIs (original / "session.json.autosave", -8.0f), "a backup alone paused autosave");
+    }, [&host] { return host.modalStackEmpty(); }, "the backup offer did not close" });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+const ScenarioRegistrar recoveryChoicePreservesNewWork { Scenario {
+    "gui.recovery_choice_preserves_new_work", { "gui", "session", "autosave" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runRecoveryChoicePreservesNewWork (host, ctx); }
+} };
+
+std::optional<ScenarioResult> sessionBrowserEdits (GuiHost& host, ScenarioContext& ctx)
+{
+    if (auto early = beginBackupCase (host, ctx)) return early;
+    auto& session = ctx.session();
+    const auto original = ctx.tempDir() / "Current";
+    const auto other = ctx.tempDir() / "Other" / "session.json";
+    const auto fresh = ctx.tempDir() / "New";
+    if (! saveFixture (original, original / "session.json", -6.0f)
+        || ! saveFixture (other.parent_path(), other, -9.0f))
+        return ScenarioResult::fail ("could not write the sessions");
+    auto steps = std::make_shared<std::vector<Step>>();
+    for (bool creating : { false, true })
+    {
+        steps->push_back ({ 0, [&host, original] { reopenSavedSession (host, original / "session.json"); } });
+        pushFileMenuSteps (host, ctx, *steps, creating ? "New session..." : "Open...");
+        steps->push_back ({ 0, [&host, &ctx, &session, creating, fresh, other]
+        {
+            session.track (0).strip.faderDb.store (-3.0f);
+            if (! ctx.expect (host.focusFileName(), "the browser has no name field")) return;
+            typeReplacing (host, (creating ? fresh : other).string());
+            ctx.expect (host.clickModalButton (creating ? "Save" : "Open"), "the browser did not accept the name");
+        }, [&host, creating]
+        {
+            return host.modalText().rfind (creating ? "Name your new session" : "Open session.json", 0) == 0
+                && ! host.fileBrowserFolder().empty();
+        }, "the session browser did not open" });
+        steps->push_back ({ 0, [&host, &ctx, &session, original, fresh]
+        {
+            ctx.expect (currentSessionDirectory (session) == original
+                            && std::abs (session.track (0).strip.faderDb.load() + 3.0f) < 1.0e-4f,
+                        "the browser discarded the new fader move");
+            ctx.expect (absent (fresh), "a session was created despite the new edit");
+            ctx.expect (host.statusMessage() == "Session not switched: the current session changed. Save or try again.",
+                        "the browser did not say why it stayed in the current session");
+        }, [&host] { return host.modalStackEmpty(); }, "the browser did not close" });
+    }
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+const ScenarioRegistrar sessionBrowserEditsCase { Scenario {
+    "gui.session_browser_preserves_new_work", { "gui", "session" }, Needs::Engine | Needs::Gui,
+    {}, {}, 20000, sessionBrowserEdits
+} };
+
 // A session.json this process may not read says so. The alert still offers the
 // backup, but promises to keep nothing in backups/, since a file that cannot be
 // read cannot be copied there.
@@ -549,8 +752,10 @@ std::optional<ScenarioResult> runOpenBackupFromFileMenu (GuiHost& host, Scenario
     const auto backup = folder / "backups" / "20261101-090000Z_session.json";
     std::error_code error;
     fs::create_directories (audio.parent_path(), error);
-    if (! writeRampFixture (audio, 48000.0, 4800) || ! saveFixture (folder, sessionJson, -4.0f, audio)
-        || ! saveFixture (folder, backup, -8.0f, audio))
+    if (! writeRampFixture (audio, 48000.0, 4800)) return ScenarioResult::fail ("could not write the ramp");
+    const auto ramp = loadMonoFixtureRegion (ctx, audio, 4800);
+    if (! ramp || ! saveFixture (folder, sessionJson, -4.0f, ramp)
+        || ! saveFixture (folder, backup, -8.0f, ramp))
         return ScenarioResult::fail ("could not write the session and its backup");
     const auto replaced = fileBytes (sessionJson);
 
@@ -570,7 +775,7 @@ std::optional<ScenarioResult> runOpenBackupFromFileMenu (GuiHost& host, Scenario
                     "opening the backup reported '" + host.statusMessage() + "' rather than saving it");
         ctx.expect (faderIs (sessionJson, -8.0f), "session.json does not hold the backup that opened");
         const auto& regions = session.track (1).regions;
-        ctx.expect (regions.size() == 1 && regions.front().file.getFullPathName().toStdString() == audio.u8string(),
+        ctx.expect (regions.size() == 1 && regions.front().filePath() == audio,
                     "the backup's audio did not resolve against the session folder");
         ctx.expect (session.missingAudioFilesAfterLoad.empty(), "the backup opened with its audio missing");
         ctx.expect (anyBackupHolds (folder, replaced), "the session.json the open replaced is not in backups/");
@@ -793,7 +998,9 @@ std::optional<ScenarioResult> runLv2BackupsOpen (GuiHost& host, ScenarioContext&
     const auto audio = folder / "audio" / "Ramp.wav";
     std::error_code error;
     fs::create_directories (audio.parent_path(), error);
-    if (! writeRampFixture (audio, 48000.0, 4800) || ! saveFixture (folder, folder / "session.json", -4.0f, audio))
+    if (! writeRampFixture (audio, 48000.0, 4800)) return ScenarioResult::fail ("could not write the ramp");
+    const auto ramp = loadMonoFixtureRegion (ctx, audio, 4800);
+    if (! ramp || ! saveFixture (folder, folder / "session.json", -4.0f, ramp))
         return ScenarioResult::fail ("could not write the session");
     reopenSavedSession (host, folder / "session.json");
     if (currentSessionDirectory (session) != folder) return ScenarioResult::fail ("could not open the session");

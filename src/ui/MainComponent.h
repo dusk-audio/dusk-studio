@@ -246,6 +246,20 @@ private:
         std::filesystem::path oldestBackup;
         bool autosave = false;
     };
+    struct OpenOffer
+    {
+        std::weak_ptr<char> outgoing;
+        std::string json;
+        AudioEngine::PluginNormalizationBaseline normalization;
+        AudioEngine::PluginStateBaseline plugins;
+    };
+    std::weak_ptr<OpenOffer> sameFolderRecovery;
+    std::weak_ptr<char> protectedAutosaveSession;
+    std::shared_ptr<OpenOffer> captureOpenOffer();
+    bool unchangedSinceOffer (OpenOffer&);
+    bool acceptSessionBrowser (OpenOffer&);
+    std::function<void (const std::filesystem::path&)> openAfterOffer (
+        const std::filesystem::path& dir, std::function<void (bool)> answer, FailedOpens failed, bool hasAutosave);
     // finishLoadingSessionFrom, then for a file that did not open the alert
     // that says why and offers what could open instead. onComplete runs once,
     // when a load succeeds or the user has answered the last alert.
@@ -279,7 +293,8 @@ private:
     // being recorded.
     void guardSessionSwitchThen (const char* title, const char* message,
                                    std::function<void()> proceed,
-                                   std::function<void()> onCancelled = {});
+                                   std::function<void()> onCancelled = {},
+                                   OpenOffer* offer = nullptr);
     // Give the canvas keyboard focus. Every route that opens without the
     // startup picker has to call this; the picker's dismissal does it itself.
     void focusMainCanvas();
@@ -296,6 +311,7 @@ private:
     // The folder-pick + create half of newSessionPrompt - runs only once any
     // unsaved-changes prompt has been resolved.
     void promptNewSessionLocation (SessionTemplate tmpl, std::function<void (bool opened)> onResolved);
+    void publishSessionForComparison();
     // True if the live session diverges from the last manual save / autosave.
     // Drives the unsaved-changes prompt on quit and on New Session.
     bool currentSessionDirty();
@@ -308,7 +324,7 @@ private:
     // Reset to a clean default session in `dir` (NOT the current session saved
     // under a new name) and open it through the normal load path. True only
     // once the new session has loaded.
-    bool createNewSessionAt (const juce::File& dir, SessionTemplate tmpl);
+    bool createNewSessionAt (const juce::File& dir, SessionTemplate tmpl, OpenOffer& offer);
 
     // FileChooser -> ImportTargetPicker (24 tracks, smart-sort +
     // recommendation) -> FileImporter on commit. Flips track.mode if

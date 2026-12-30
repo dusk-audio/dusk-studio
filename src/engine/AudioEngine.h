@@ -978,6 +978,11 @@ public:
     // took from its latest Save capture or session restore, for the caller to
     // adopt when that Save or load succeeds.
     const PluginStateBaseline& pluginStateBaseline() const noexcept { return pluginStateCapture; }
+    // Message thread. A decision may cover edits made since the last Save.
+    PluginStateBaseline livePluginStateBaseline() const noexcept
+    {
+        return { pluginNormalizationEpoch, pluginStateReceipts.size(), livePluginStates(), {} };
+    }
     // Acknowledges native restores that the device prepare completed since.
     void normalizePluginStateBaseline (PluginStateBaseline&) const noexcept;
     // Whether any slot's live state has moved from the baseline. Reads only
