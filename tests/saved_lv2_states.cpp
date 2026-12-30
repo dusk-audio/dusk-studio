@@ -64,14 +64,28 @@ TEST_CASE ("An older LV2 state stays for as long as a saved copy of the session 
     const auto backup = session / "backups" / "20261108-143005Z_session.json";
 
     writeGeneration (track / "cur", "the latest");
-    writeGeneration (track / "kept-1", "named by the backup");
     writeGeneration (track / "kept-2", "named by nothing");
     writeGeneration (track / "kept-3", "named by session.json");
     writeGeneration (aux / "kept-1", "named by the autosave");
     writeGeneration (aux / "kept-2", "named by nothing");
-    writeSession (backup, "named by the backup");
     writeSession (session / "session.json", "named by session.json");
     writeSession (session / "session.json.autosave", "named by the autosave");
+
+    SECTION ("JSON escapes in both the key and the state are decoded before pruning")
+    {
+        writeGeneration (track / "kept-1", "abc");
+        write (backup, R"({"tracks":[{"native_lv\u0032_state":"\u0059WJj"}]})");
+    }
+    SECTION ("a plain key can have an escaped value")
+    {
+        writeGeneration (track / "kept-1", "abc");
+        write (backup, R"({"tracks":[{"native_lv2_state":"\u0059WJj"}]})");
+    }
+    SECTION ("a canonical backup is readable")
+    {
+        writeGeneration (track / "kept-1", "named by the backup");
+        writeSession (backup, "named by the backup");
+    }
 
     duskstudio::savedlv2states::dropUnnamed (session);
     CHECK (generationsOf (track) == std::vector<std::string> { "cur", "kept-1", "kept-3" });
@@ -92,7 +106,11 @@ TEST_CASE ("No older LV2 state goes while a saved copy of the session cannot be 
     const auto track = session / "state" / "lv2" / "track01";
     writeGeneration (track / "kept-1", "named by nothing that can be read");
     writeSession (session / "session.json", "the latest");
-    stdfs::create_directories (session / "session.json.autosave");
+    const auto autosave = session / "session.json.autosave";
+    SECTION ("unreadable file") { stdfs::create_directories (autosave); }
+    SECTION ("incomplete JSON") { write (autosave, R"({"tracks":[)"); }
+    SECTION ("undecodable state") { write (autosave, R"({"native_lv2_state":"!"})"); }
+    SECTION ("wrong state type") { write (autosave, R"({"native_lv2_state":42})"); }
 
     duskstudio::savedlv2states::dropUnnamed (session);
     CHECK (generationsOf (track) == std::vector<std::string> { "kept-1" });

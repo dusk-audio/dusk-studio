@@ -4,6 +4,7 @@
 #include "../engine/LegacyStateBase64.h"
 #include "../engine/lv2/Lv2StatePaths.h"
 #include "../foundation/Fs.h"
+#include "../foundation/Json.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -22,34 +23,54 @@ using StateHashes = std::unordered_set<std::size_t>;
 
 std::string_view textOf (const std::vector<std::uint8_t>& bytes)
 {
+    if (bytes.empty()) return {};
     return { reinterpret_cast<const char*> (bytes.data()), bytes.size() };
 }
 
-// Adds the LV2 states a session file names. It is searched for the key rather
-// than parsed, because a save reads every backup for these strings alone. False
-// when the file cannot be read.
+// A save scans every backup. Stream the JSON so escaped keys and values are
+// decoded without building a complete session tree for each copy.
+struct StateScan
+{
+    StateHashes& states;
+    bool expectingState = false;
+
+    bool key (std::string& name)
+    {
+        expectingState = name == "native_lv2_state";
+        return true;
+    }
+
+    bool string (std::string& value)
+    {
+        if (! expectingState) return true;
+        expectingState = false;
+        const auto state = decodeStoredStateBase64 (value);
+        if (state.unreadable) return false;
+        states.insert (std::hash<std::string_view> {} (textOf (state.bytes)));
+        return true;
+    }
+
+    bool null() const { return ! expectingState; }
+    bool boolean (bool) const { return ! expectingState; }
+    bool number_integer (std::int64_t) const { return ! expectingState; }
+    bool number_unsigned (std::uint64_t) const { return ! expectingState; }
+    bool number_float (double, const std::string&) const { return ! expectingState; }
+    bool binary (dusk::json::Json::binary_t&) const { return ! expectingState; }
+    bool start_object (std::size_t) const { return ! expectingState; }
+    bool start_array (std::size_t) const { return ! expectingState; }
+    bool end_object() const { return true; }
+    bool end_array() const { return true; }
+    bool parse_error (std::size_t, const std::string&, const dusk::json::Json::exception&) const { return false; }
+};
+
 bool addStatesOf (const std::filesystem::path& sessionFile, StateHashes& states)
 {
     std::vector<std::uint8_t> bytes;
     if (lv2::statepaths::readStateFile (sessionFile, bytes) != lv2::statepaths::StateFileRead::read)
         return false;
 
-    static constexpr std::string_view key = "\"native_lv2_state\"";
-    static constexpr std::string_view space = " \t\r\n";
-    const auto text = textOf (bytes);
-    for (auto at = text.find (key); at != std::string_view::npos; at = text.find (key, at))
-    {
-        at = text.find_first_not_of (space, at + key.size());
-        if (at == std::string_view::npos || text[at] != ':') continue;
-        at = text.find_first_not_of (space, at + 1);
-        if (at == std::string_view::npos || text[at] != '"') continue;
-        const auto end = text.find ('"', ++at);
-        if (end == std::string_view::npos) break;
-        const auto state = decodeStoredStateBase64 (std::string (text.substr (at, end - at)));
-        states.insert (std::hash<std::string_view> {} (textOf (state.bytes)));
-        at = end;
-    }
-    return true;
+    StateScan scan { states };
+    return dusk::json::Json::sax_parse (bytes, &scan);
 }
 } // namespace
 
