@@ -5335,6 +5335,8 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
     }
     const auto tAfterParse = juce::Time::getMillisecondCounterHiRes();
     loadedSession = std::make_shared<char>();
+    // The dismissed dialog still holds its offer until the next message tick.
+    sameFolderRecovery.reset();
     releaseMidiJournalFolder();
 
     // The notepad is session-bound: drop any open editor from the previous
