@@ -121,6 +121,4 @@ src/ui/WindowState.h	5
 src/ui/imgui/TapeRegionPreviews.h	4
 src/ui/multisample/SfzLibraryPanel.cpp	65
 src/ui/multisample/SfzLibraryPanel.h	15
-src/ui/scenario/cases/gui_mastering_bounce.cpp	4
-src/ui/scenario/cases/gui_mastering_export.cpp	6
 src/util/CrashHandler.cpp	24
