@@ -3202,6 +3202,7 @@ void AudioEngine::applyMicrophoneAnswer (bool granted, bool addFirstLaunchInput)
 
 void AudioEngine::record()
 {
+    if (isRenderClaimed()) return;
     finishPendingDeviceStop();
     if (transport.isRecording())
     {
@@ -5987,6 +5988,7 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
         a.setTransport (&blockTransport);
     }
     masteringChain.prepare (sr, bs);
+    masteringWasProcessing = false;
     masteringPlayer.prepare (bs, sr);
     masteringMonoMix.reset (sr, 0.02);
     masteringMonoMix.setCurrentAndTargetValue (getMasteringMonoMonitor() ? 1.0f : 0.0f);
@@ -6352,9 +6354,9 @@ void AudioEngine::onDeviceManagerChanged()
 }
 
 void AudioEngine::writeMasterMixToOutput (float* const* outputChannelData,
-                                          int numOutputChannels, int numSamples) noexcept
+                                          int numOutputChannels, int numSamples, bool offline) noexcept
 {
-    const int mp  = session.master().outputPair.load (std::memory_order_relaxed);
+    const int mp  = offline ? -1 : session.master().outputPair.load (std::memory_order_relaxed);
     const int enc = mp > 0 ? mp : outputpair::encodePair (0, 1);
     outputpair::tapStereoPairInto (outputChannelData, numOutputChannels,
                                      mixL.data(), mixR.data(), numSamples, enc);
@@ -7884,6 +7886,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             || (block.playing && previousPhaseBlock.playing && block.sourceStart != previousPhaseBlock.sourceEnd)))
             masteringChain.getPhaseFeed().markDiscontinuity();
         masteringChain.processInPlace (mixL.data(), mixR.data(), numSamples, capturePhase);
+        masteringWasProcessing = true;
         previousPhaseBlock = block;
         phaseGatedBlockCount = gatedBlocks;
         phaseContinuityValid = capturePhase;
@@ -7907,7 +7910,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                 }
         }
 
-        writeMasterMixToOutput (outputChannelData, numOutputChannels, numSamples);
+        writeMasterMixToOutput (outputChannelData, numOutputChannels, numSamples, context.offlineRender);
 
         const auto sr = currentSampleRate.load (std::memory_order_relaxed);
         if (sr > 0.0)
@@ -7934,6 +7937,12 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         return;
     }
 
+    // A realtime bounce runs the mixer even when the page stays in MASTERING.
+    if (masteringWasProcessing)
+    {
+        masteringChain.markGap();
+        masteringWasProcessing = false;
+    }
     phaseContinuityValid = false;
     dusk::audio::vecClear (mixL.data(), numSamples);
     dusk::audio::vecClear (mixR.data(), numSamples);
@@ -10087,7 +10096,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             lastClickEndSample = std::numeric_limits<std::int64_t>::min();
     }
 
-    writeMasterMixToOutput (outputChannelData, numOutputChannels, numSamples);
+    writeMasterMixToOutput (outputChannelData, numOutputChannels, numSamples, context.offlineRender);
 
     auto nextBlockStart = blockStartSamples + numSamples;
     if (isPlaying || isRecording)

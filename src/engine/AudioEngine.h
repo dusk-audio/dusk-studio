@@ -1272,6 +1272,7 @@ private:
     MasteringPlayer::BlockInfo previousPhaseBlock;
     std::int64_t phaseGatedBlockCount = 0;
     bool phaseContinuityValid = false;
+    bool masteringWasProcessing = false;
     Metronome        metronome;
 
     AtomicSnapshot<TempoMap> rtTempoMap;
@@ -1824,11 +1825,10 @@ private:
     // from the ctor and refreshMidiInputs inside their fences.
     void rebuildMidiBanks();
 
-    // Write the finished master mix (mixL/mixR) to its configured device output
-    // pair. Accumulates, so an aux lane routed to the same pair sums in rather
-    // than being clobbered. Default (-1) maps to the first pair (outputs 1-2).
+    // Offline files always have one pair. On the device, accumulate with any
+    // cue feeds that share the configured pair.
     void writeMasterMixToOutput (float* const* outputChannelData,
-                                 int numOutputChannels, int numSamples) noexcept;
+                                 int numOutputChannels, int numSamples, bool offline) noexcept;
 
     std::atomic<double> currentSampleRate { 0.0 };
     std::atomic<int>    currentBlockSize  { 0 };

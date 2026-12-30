@@ -2604,7 +2604,9 @@ To export your finished mix as a stereo audio file:
 
 The output is **stereo 24-bit WAV at the session sample rate** by default (or a 320 kbps MP3 if you name the file `.mp3`), with a fixed 5-second tail so reverb and compression ringouts decay naturally.
 
-Dusk Studio detaches from the realtime audio device and renders the project offline as fast as the CPU allows. When the bounce completes, the audio device is automatically re-attached.
+Dusk Studio detaches from the realtime audio device and renders the project offline as fast as the CPU allows. When the bounce completes, the audio device is automatically re-attached. The stereo file carries the master mix whichever output pair you use for monitoring.
+
+Finish your take before starting a bounce, mixdown, stem bounce, master export or freeze. If you try to render during a take, Dusk Studio says "Stop recording before rendering." Recording continues until you stop it.
 
 **Render quality** in the **Audio** tab under **Settings → Settings...** controls offline processing. **High (4× oversampling)** keeps the existing quality; **Match playback (faster)** uses the current **Effect Oversampling** setting, including for track freeze. It reduces oversampling work at 1× or 2× rather than changing playback speed. At 4× the two choices are equivalent.
 
