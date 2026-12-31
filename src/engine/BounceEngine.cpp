@@ -350,6 +350,13 @@ BounceEngine::~BounceEngine()
 
 bool BounceEngine::claimEngine()
 {
+    // A take has no region until Stop. Detaching now would commit it after
+    // the render had already measured the timeline.
+    if (engine.getRecordManager().isActive() || engine.getTransport().isRecording())
+    {
+        setError ("Stop recording before rendering.");
+        return false;
+    }
     if (! engine.claimRender())
     {
         setError ("Another render is running. Finish or cancel it first.");

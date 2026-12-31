@@ -110,8 +110,11 @@ public:
     // writes keep failing sits out a growing number of requests. The recorder
     // asks about once a second.
     void checkpoint() noexcept;
-    bool finish (const Handle& handle, int passOrdinal, std::int64_t endSample) noexcept;
-    // The worker retires this pass's checkpoint only after a durable final write.
+    // After capture loss the checkpoint may contain events absent from the
+    // final take. In that case keep it on disk even after a successful commit.
+    bool finish (const Handle& handle, int passOrdinal, std::int64_t endSample,
+                 bool keepCheckpoints = false) noexcept;
+    // Normally the worker retires this checkpoint only after a durable final write.
     bool commit (const PendingFile& file, std::uint64_t id, int passOrdinal) noexcept;
     // Waits for everything handed over before it, then for a checkpoint round
     // that retries every journal. True when no take is still recording into
@@ -130,6 +133,7 @@ public:
     // Runs on the worker each time it has found nothing to do, just before it
     // sleeps. Set before the first begin.
     void setIdleHookForTest (std::function<void()> hook) { idleHook = std::move (hook); }
+    std::size_t stateCountAtLastFlushForTest() const;
 
 private:
     struct Impl;

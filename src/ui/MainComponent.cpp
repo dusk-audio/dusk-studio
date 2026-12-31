@@ -3724,7 +3724,8 @@ void MainComponent::stopTransportForSessionSwitch()
 void MainComponent::guardSessionSwitchThen (const char* title,
                                               const char* message,
                                               std::function<void()> proceed,
-                                              std::function<void()> onCancelled)
+                                              std::function<void()> onCancelled,
+                                              OpenOffer* offer)
 {
     // A bounce owns the transport and fails outright if anything stops it, and
     // its modal is the only thing standing between the user and these entries.
@@ -3759,6 +3760,19 @@ void MainComponent::guardSessionSwitchThen (const char* title,
     // first, so the prompt offers to save the work rather than passing a
     // recording session off as clean and discarding it at the load.
     stopTransportForSessionSwitch();
+    if (offer && unchangedSinceOffer (*offer))
+    {
+        proceed();
+        return;
+    }
+    // Both Save and Don't Save can delete the recovery file just chosen.
+    if (offer && sameFolderRecovery.lock().get() == offer)
+    {
+        protectedAutosaveSession = loadedSession;
+        setStatusText ("Session not switched: autosave paused. Use Save As to keep both versions.");
+        if (onCancelled) onCancelled();
+        return;
+    }
     guardUnsavedThen (title, message, std::move (proceed), std::move (onCancelled));
 }
 
@@ -3791,18 +3805,19 @@ void MainComponent::promptNewSessionLocation (SessionTemplate tmpl,
         /*selectDirectories*/      false,
         /*saveAnswerIsFolder*/     true,
     },
-    [this, tmpl, onResolved] (juce::File chosen)
+    [this, tmpl, onResolved, offer = captureOpenOffer()] (juce::File chosen)
     {
         // The chosen path becomes the new session folder. Start from a clean
         // default state - NOT the current session saved under a new name.
-        const bool created = createNewSessionAt (chosen, tmpl);
+        const bool created = createNewSessionAt (chosen, tmpl, *offer);
         if (onResolved) onResolved (created);
     });
 }
 
-bool MainComponent::createNewSessionAt (const juce::File& dir, SessionTemplate tmpl)
+bool MainComponent::createNewSessionAt (const juce::File& dir, SessionTemplate tmpl, OpenOffer& offer)
 {
     if (dir == juce::File()) return false;
+    if (! acceptSessionBrowser (offer)) return false;
     dir.createDirectory();
 
     // "New Session" must be a clean slate. Write a fresh, default session.json
@@ -4064,7 +4079,7 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // Not before the plug-ins are read, which can still end in a Cancel that saves
     // nothing.
     const auto notepadTarget = dir.getChildFile ("notepad.md");
-    if (! SessionSerializer::saveNotepad (dir, notepadText))
+    if (! SessionSerializer::saveNotepad (dir, notepadText, isSaveAs ? &consolidated.notepadFile : nullptr))
     {
         undoSaveAs();
         notepadDirty = true;
@@ -4107,7 +4122,8 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // Any other save replaces the state it goes on from. The first one of a recovered
     // autosave or backup replaces a file that nothing else may hold.
     const bool wouldLoseFile = ! savedBaselineOnDisk && replaced.unkept;
-    const bool saveOk = ! wouldLoseFile && SessionSerializer::writeAtomic (target, json);
+    const bool saveOk = ! wouldLoseFile
+        && SessionSerializer::writeAtomic (target, json, isSaveAs ? &consolidated.sessionFile : nullptr);
 
     if (saveOk)
     {
@@ -4149,10 +4165,9 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
                 }
                 if (masteringView != nullptr) masteringView->followSource();
             }
-            // The old folder's autosave still holds pre-consolidation paths -
-            // without this, re-opening the old session pops a stale recovery
-            // prompt.
-            deleteAutosaveFor (toFile (oldSidecar));
+            // An interrupted recovery can still own the old folder's autosave.
+            if (protectedAutosaveSession.expired())
+                deleteAutosaveFor (toFile (oldSidecar));
         }
         if (firstSave && consolidationPerformed)
         {
@@ -4168,6 +4183,7 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         RecentSessions::add (directoryPath);
         // A successful manual save makes the autosave stale - drop it so the
         // recovery prompt doesn't fire on the next clean load.
+        protectedAutosaveSession.reset();
         deleteAutosaveFor (dir);
        #if DUSKSTUDIO_HAS_NATIVE_LV2
         savedlv2states::dropUnnamed (directoryPath);
@@ -4267,6 +4283,7 @@ void MainComponent::deleteAutosaveFor (const juce::File& sessionDir) const
 
 void MainComponent::discardAutosave() const
 {
+    if (! protectedAutosaveSession.expired()) return;
     if (savedBaselineOnDisk) deleteAutosaveFor (toFile (sidecarFolder()));
 }
 
@@ -4370,7 +4387,7 @@ void MainComponent::showMidiRecoveryFailure (int trackNumber, const std::filesys
 void MainComponent::discardWrittenAutosave()
 {
     // A clean launch can still have a recovery point from an earlier run.
-    if (lastWrittenAutosaveJson.isEmpty()) return;
+    if (! protectedAutosaveSession.expired() || lastWrittenAutosaveJson.isEmpty()) return;
     const auto target = getAutosaveFileFor (toFile (sidecarFolder()));
     if (toPath (target) != lastWrittenAutosavePath)
     {
@@ -4388,7 +4405,7 @@ void MainComponent::discardWrittenAutosave()
 
 void MainComponent::writeAutosave()
 {
-    if (! runningRenders().empty()) return;
+    if (! sameFolderRecovery.expired() || ! protectedAutosaveSession.expired() || ! runningRenders().empty()) return;
     const auto dir = toFile (sidecarFolder());
     if (dir == juce::File()) return;
 
@@ -4502,7 +4519,7 @@ void MainComponent::timerCallback()
     }
 }
 
-bool MainComponent::currentSessionDirty()
+void MainComponent::publishSessionForComparison()
 {
     // Publish live plugin + transport/tape state into the Session model first -
     // the serializer reads only from Session, so without this a just-touched
@@ -4511,6 +4528,11 @@ bool MainComponent::currentSessionDirty()
     engine.serviceNativeParamQueues();
     engine.publishPluginStateForSave (/*capturePluginState*/ false);
     engine.publishTransportStateForSave();
+}
+
+bool MainComponent::currentSessionDirty()
+{
+    publishSessionForComparison();
     normalizePluginBaselines();
 
     if (saveIncomplete || engine.pluginStateChangedSince (savedPluginStateBaseline)) return true;
@@ -5026,21 +5048,22 @@ bool MainComponent::loadSessionFromJson (const juce::File& sessionJson,
                 self->maybeStartStartupPluginScan();
             if (onComplete) onComplete (loaded);
         };
+        const auto accept = openAfterOffer (folder, afterwards, {}, true);
         auto* raw = body.get();
-        raw->onRecover = [safe, folder, autosave, afterwards]
+        raw->onRecover = [safe, file = toPath (autosave), accept]
         {
             if (auto* self = safe.getComponent())
             {
                 self->recoveryModal.close();
-                self->finishOpening (toPath (autosave), folder, afterwards, {});
+                accept (file);
             }
         };
-        raw->onLoad = [safe, sessionJson, folder, afterwards]
+        raw->onLoad = [safe, file = toPath (sessionJson), accept]
         {
             if (auto* self = safe.getComponent())
             {
                 self->recoveryModal.close();
-                self->finishOpening (toPath (sessionJson), folder, afterwards, {});
+                accept (file);
             }
         };
         raw->onCancel = [safe, onComplete]
@@ -5053,8 +5076,6 @@ bool MainComponent::loadSessionFromJson (const juce::File& sessionJson,
             }
         };
 
-        // Shortcuts stay off: a take started under the prompt would be recorded
-        // into the session the load is about to replace.
         recoveryModal.show (*this, std::move (body),
                               [safe, onComplete]
                               {
@@ -5073,6 +5094,60 @@ bool MainComponent::loadSessionFromJson (const juce::File& sessionJson,
     }
 
     return finishOpening (toPath (sessionJson), folder, std::move (onComplete), {});
+}
+
+std::shared_ptr<MainComponent::OpenOffer> MainComponent::captureOpenOffer()
+{
+    publishSessionForComparison();
+    auto offer = std::make_shared<OpenOffer>();
+    offer->outgoing = loadedSession;
+    offer->plugins = engine.livePluginStateBaseline();
+    offer->normalization = engine.capturePluginNormalizationBaseline();
+    offer->json = SessionSerializer::serializeUtf8 (session);
+    return offer;
+}
+
+bool MainComponent::unchangedSinceOffer (OpenOffer& offer)
+{
+    // Don't Save covers only the edits present when we asked. A control
+    // surface can still record or edit while the browser or alert is open.
+    publishSessionForComparison();
+    engine.normalizePluginStateBaseline (offer.plugins);
+    engine.normalizePluginBaseline (offer.normalization, offer.json);
+    return ! engine.pluginStateChangedSince (offer.plugins)
+        && offer.json == SessionSerializer::serializeUtf8 (session);
+}
+
+bool MainComponent::acceptSessionBrowser (OpenOffer& offer)
+{
+    if (offer.outgoing.expired() || refusedWhileRendering ("Session not switched")) return false;
+    stopTransportForSessionSwitch();
+    if (unchangedSinceOffer (offer) || ! currentSessionDirty()) return true;
+    setStatusText ("Session not switched: the current session changed. Save or try again.");
+    return false;
+}
+
+std::function<void (const std::filesystem::path&)> MainComponent::openAfterOffer (
+    const std::filesystem::path& dir, std::function<void (bool)> answer, FailedOpens failed, bool hasAutosave)
+{
+    auto offer = captureOpenOffer();
+    if (hasAutosave && savecheck::isSameLocation (dir, sidecarFolder())) sameFolderRecovery = offer;
+    return [this, offer, dir, answer, failed] (const std::filesystem::path& file)
+    {
+        if (offer->outgoing.expired()) return answer (false);
+        // Saving the outgoing session can run retention on the chosen backup.
+        auto pin = std::make_shared<sessionbackups::Pin> (file);
+        guardSessionSwitchThen (
+            "Save changes before opening another session?",
+            "Your current session has unsaved changes. If you don't save, "
+            "those changes are discarded when the other session opens.",
+            [this, outgoing = offer->outgoing, file, dir, answer, failed, pin]
+            {
+                if (outgoing.expired()) return answer (false);
+                finishOpening (file, dir, answer, failed);
+            },
+            [answer] { answer (false); }, offer.get());
+    };
 }
 
 bool MainComponent::finishOpening (const std::filesystem::path& sessionJson, const std::filesystem::path& sessionDir,
@@ -5109,8 +5184,6 @@ void MainComponent::showOpenFailure (const std::filesystem::path& failed, const 
         if (done) done (loaded);
     };
     const auto answer = [reply] (bool loaded) { reply->answer (loaded); };
-    // Shortcuts stay off: a take recorded under the alert would be committed to
-    // the session an offer then loads over, without asking.
     const DuskModalPlacement placement { &openFailureModal, /*forwardShortcuts*/ false };
 
     // Rolling back to a backup or the autosave would lose what the newer
@@ -5179,17 +5252,18 @@ void MainComponent::showOpenFailure (const std::filesystem::path& failed, const 
     // The load waits a tick, so it does not replace the alert's body while that
     // body's own button runs. Counted as an open prompt until it runs, so
     // nothing opens in that tick for the load to land on without asking.
-    const auto open = [safe, dir, answer, failedNow] (const stdfs::path& file)
+    const auto accept = openAfterOffer (dir, answer, failedNow, hasAutosave);
+    const auto open = [safe, accept, answer] (const stdfs::path& file)
     {
-        return [safe, dir, answer, failedNow, file]
+        return [safe, accept, answer, file]
         {
             if (auto* self = safe.getComponent()) ++self->offerLoadsPending;
-            dusk::callAsync ([safe, dir, answer, failedNow, file]
+            dusk::callAsync ([safe, accept, answer, file]
             {
                 if (auto* self = safe.getComponent())
                 {
                     --self->offerLoadsPending;
-                    self->finishOpening (file, dir, answer, failedNow);
+                    accept (file);
                 }
                 else
                     answer (false);
@@ -5261,6 +5335,8 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
     }
     const auto tAfterParse = juce::Time::getMillisecondCounterHiRes();
     loadedSession = std::make_shared<char>();
+    // The dismissed dialog still holds its offer until the next message tick.
+    sameFolderRecovery.reset();
     releaseMidiJournalFolder();
 
     // The notepad is session-bound: drop any open editor from the previous
@@ -5561,9 +5637,9 @@ void MainComponent::openFromFilePrompt (std::function<void (bool opened)> onReso
             /*mode*/                   filebrowser::Mode::Open,
             /*selectDirectories*/      false,
         },
-        [this, onResolved] (juce::File chosen)
+        [this, onResolved, offer = captureOpenOffer()] (juce::File chosen)
         {
-            if (chosen != juce::File())
+            if (chosen != juce::File() && acceptSessionBrowser (*offer))
                 loadSessionFromJson (chosen, onResolved);
             else if (onResolved)
                 onResolved (false);

@@ -34,6 +34,17 @@ public:
 
     void processInPlace (float* L, float* R, int numSamples, bool capturePhase = true) noexcept;
 
+    // Audio thread. Discard delayed audio across a gap without losing the
+    // user's integrated loudness measurement.
+    void markGap() noexcept
+    {
+        digitalEq.reset();
+#if DUSKSTUDIO_HAS_DUSK_DSP
+        compClock.markGap();
+#endif
+        limiter.reset();
+    }
+
     PhaseAnalysisFeed& getPhaseFeed() noexcept { return phaseFeed; }
 
     // Reset the integrated LUFS history - used when the user clicks

@@ -12,7 +12,6 @@
 #include <string>
 #include <vector>
 #include "../foundation/MidiBuffer.h"
-#include "../foundation/SpscIndexFifo.h"
 #include "../session/Session.h"
 #include "audiofile/ThreadedFileWriter.h"
 #include "audiofile/WriterDrainPool.h"
@@ -358,29 +357,26 @@ private:
     // per-writer drainOnce() the pool would otherwise be running.
     dusk::audio::WriterDrainPool drainPool { Session::kNumTracks };
 
-    // ~30 min of busy controller stream (16 events/s × 1800 s = 28k).
-    // RawEvent is POD so the FIFO pre-sizes without audio-thread heap.
     struct PerTrackMidi
     {
-        struct RawEvent
-        {
-            std::int64_t samplePos = 0;
-            std::uint8_t status = 0;
-            std::uint8_t data1 = 0;
-            std::uint8_t data2 = 0;
-            int passOrdinal = 0;
-        };
-        // SpscIndexFifo keeps one sentinel slot, so 65,537 registered slots
-        // provide a bounded usable capacity of 65,536 events.
-        static constexpr int kCapacity = 65536 + 1;
-        std::vector<RawEvent>  events;
-        dusk::SpscIndexFifo    fifo { kCapacity };
-        std::atomic<std::uint64_t> overflowCount { 0 };
         MidiCaptureStream stream;
         std::unique_ptr<MidiMergePlayback> pendingPlayback;
         int lastPassOrdinal = 0;
         std::int64_t lastEndSample = 0;
-        explicit PerTrackMidi (bool merge) : events (merge ? 0 : (size_t) kCapacity) {}
+
+        // Only the audio thread touches the rejected events until Stop.
+        std::vector<MidiCaptureStream::RawEvent> rejected;
+        std::uint64_t eventCount = 0;
+        // Message thread only. Keep the original samples for a tempo change
+        // at Stop or a replay that needs the ring after a stream overflow.
+        struct OverfullDrain { std::uint64_t first, last; };
+        std::vector<OverfullDrain> overfull;
+        std::uint64_t drainedThrough = 0;
+        std::vector<MidiCaptureStream::Record> captured;
+        std::uint64_t lostEvents = 0;
+        explicit PerTrackMidi (bool merge) : rejected (merge ? 0 : MidiCaptureStream::kDefaultCapacity) {}
+        void retain (const MidiCaptureStream::DrainView& drain);
+        void recoverOverflow();
     };
 
     std::array<std::unique_ptr<PerTrackMidi>, Session::kNumTracks> midiCaptures;

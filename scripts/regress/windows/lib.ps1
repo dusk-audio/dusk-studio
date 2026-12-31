@@ -297,10 +297,8 @@ function Get-RegressGuiCatalog([string]$text, $exitCode) {
     return $names.ToArray()
 }
 
-# The ordinary GUI scenarios every build registers. Only a package run reaches
-# the phase that checks it, so the Linux windows-gui-catalog leg compares it
-# with the registry on every source run with GUI scenarios.
-function Get-RegressWindowsGuiCatalogCount { return 455 }
+# Both the CI shards and the installed package must cover the non-helper GUI cases.
+function Get-RegressWindowsGuiCatalogCount { return 457 }
 
 # Windows has no LV2 host and no PipeWire. A scenario that says it skips for want of
 # one may, whatever its name, so a new one needs no place on a skip list.

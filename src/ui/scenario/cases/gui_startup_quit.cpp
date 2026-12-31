@@ -1644,18 +1644,24 @@ std::optional<ScenarioResult> runStartupKeysFromWindow (GuiHost& host, ScenarioC
     step (0, held, onRow (0), "Up at the window did not move the selection");
     step (0, held, onRow (1), "Down held at the window did not move the selection");
     step (0, held, onRow (2), "the first repeat of Down did not move the selection");
-    // The child already has a key it holds the keyboard for, so the window's copy is dropped.
-    step (0, [&host, keyboardAt, key] { host.releasePeerKey(); keyboardAt (true); key ("cursor down"); },
+    // Cocoa offers the key to the parent first. Elsewhere the focused child
+    // has already received the key. Move away from the end to catch double delivery.
+   #if defined (__APPLE__)
+    static constexpr int kAfterFocusedUp = 2;
+   #else
+    static constexpr int kAfterFocusedUp = 3;
+   #endif
+    step (0, [&host, keyboardAt, key] { host.releasePeerKey(); keyboardAt (true); key ("cursor up"); },
         onRow (3), "the second repeat of Down did not move the selection");
     step (300, [&host, &ctx, keyboardAt, key]
     {
-        ctx.expect (host.startupSelectedRow() == 3, "a key the dialog already had moved the selection again");
+        ctx.expect (host.startupSelectedRow() == kAfterFocusedUp, "wrong selection after Up with the dialog focused");
         keyboardAt (false);
         key ("return");
     });
     step (0, [&host, &ctx, recents, open]
     {
-        ctx.expect (host.startupChoice() == "recent:" + recents[3].u8string(),
+        ctx.expect (host.startupChoice() == "recent:" + recents[kAfterFocusedUp].u8string(),
                     "Return at the window chose '" + host.startupChoice() + "'");
         open();
     }, [&host] { return ! host.startupDialogOpen(); }, "Return at the window did not open the selected session");

@@ -366,6 +366,26 @@ canonical source.
 
 ### Fixed
 
+- **MIDI takes could lose notes and controls at Stop.** With MIDI Merge off,
+  playing a note again before releasing it keeps both attacks. Long takes
+  retain controller events as the queue drains, and a note held through a
+  whole loop pass reaches its take file even after that pass leaves the
+  region's history. If the input queue overflows and events are lost, the
+  track's checkpoints stay available for recovery.
+- **Opening a backup or autosave could discard a new take.** If you record
+  from a controller or make another edit while the recovery prompt is open,
+  you get a chance to save that work before switching sessions. When
+  reopening the current folder with an autosave, use Save As to keep both
+  versions. Open and New also keep edits made while choosing a folder.
+- **A failed Save As could delete another program's file** if it took the
+  place of a copy in the new folder. The rollback checks which file it owns.
+- **LV2 files needed by a backup could disappear** when its JSON used
+  escaped characters. Dusk Studio also keeps older files when a saved
+  state cannot be read.
+- **An offline mix or master could be silent** with the main output set to
+  a pair other than 1-2. A realtime bounce from MASTERING could also play a
+  fragment of the earlier mix when it ended. Starting a render during a
+  recording is refused so the take can finish.
 - **The transport could spoil a running render.** Pressing **Space** during a
   master export stopped the player, and the rest of the file was silent. File >
   Mixdown started a second render on top of the first. While a render runs,

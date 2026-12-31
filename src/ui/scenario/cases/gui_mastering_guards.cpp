@@ -746,15 +746,13 @@ std::optional<ScenarioResult> runMasteringListsCloseOutside (GuiHost& host, Scen
     ctx.keep (mastering.eqBandGainDb[2]);
     keepStage (host, ctx);
     const auto originalFile = player.getLoadedFile();
-    const auto originalSource = mastering.sourceFile;
     const auto originalPosition = player.getPlayhead();
-    ctx.cleanup ([&host, &player, &mastering, originalFile, originalSource, originalPosition, size]
+    ctx.cleanup ([&host, &player, originalFile, originalPosition, size]
     {
         player.stop();
         drainModals (host);
         player.loadFile (originalFile);
         player.setPlayhead (originalPosition);
-        mastering.sourceFile = originalSource;
         host.refreshMasteringSource();
         host.resizeMainWindow (size[0], size[1]);
     });
@@ -763,7 +761,8 @@ std::optional<ScenarioResult> runMasteringListsCloseOutside (GuiHost& host, Scen
     if (host.masteringPanelsOpen() < 0) return ScenarioResult::skip ("this build has no native mastering panels");
     const auto mix = ctx.tempDir() / "mix.wav";
     if (! writeRampFixture (mix, 48000.0, 480000)) return ScenarioResult::fail ("could not write the mix");
-    if (! host.loadMasteringFile (mix)) return ScenarioResult::fail ("could not load the mix");
+    if (! player.loadFile (mix)) return ScenarioResult::fail ("could not load the mix");
+    host.refreshMasteringSource();
 
     const auto all = dropdowns();
     auto steps = std::make_shared<std::vector<Step>>();
@@ -974,7 +973,7 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
     if (player.isLoaded()) return ScenarioResult::skip ("the fixture already has a mastering file");
     const auto mix = ctx.tempDir() / "mix.wav";
     if (! writeRampFixture (mix, 48000.0, 48000)) return ScenarioResult::fail ("could not write the mix");
-    ctx.cleanup ([&host, &mastering, &player, module, preset, size, source = mastering.sourceFile]
+    ctx.cleanup ([&host, &player, module, preset, size]
     {
         drainModals (host);
         if (host.fullScreen()) host.pressKey ("F11");
@@ -982,12 +981,12 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
         host.restoreMasteringCompPreset (preset);
         host.resizeMainWindow (size[0], size[1]);
         player.unloadFile();
-        mastering.sourceFile = source;
         host.refreshMasteringSource();
     });
     host.switchToStage (GuiHost::Stage::Mastering);
     if (host.masteringPanelsOpen() < 0) return ScenarioResult::skip ("this build has no native mastering panels");
-    if (! host.loadMasteringFile (mix)) return ScenarioResult::fail ("could not load the mix");
+    if (! player.loadFile (mix)) return ScenarioResult::fail ("could not load the mix");
+    host.refreshMasteringSource();
     goFullScreen (host);
 
     struct State

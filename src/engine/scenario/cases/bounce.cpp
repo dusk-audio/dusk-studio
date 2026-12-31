@@ -1,4 +1,5 @@
 #include "OopStubHarness.h"
+#include "../AudioRegionFixture.h"
 #include "../RecordingMidiBackend.h"
 #include "../Scenario.h"
 #include "../ScenarioContext.h"
@@ -9,6 +10,7 @@
 #include "../../audiofile/FileReader.h"
 #include "../../audiofile/FileWriter.h"
 #include "../../../dsp/ChannelStrip.h"
+#include "../../../dsp/OutputPairRouting.h"
 #include "../../../foundation/AutoResetEvent.h"
 #include "../../../foundation/Decibels.h"
 #include "../../../foundation/Fs.h"
@@ -32,7 +34,6 @@
 #include <optional>
 #include <string>
 #include <system_error>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -54,13 +55,6 @@ namespace
 constexpr double kRate = ScenarioContext::kSampleRate;
 constexpr int kRenderTimeoutMs = 90000;
 constexpr float kPi = 3.14159265358979f;
-
-using SessionFile = std::decay_t<decltype (std::declval<const Session&>().getSessionDirectory())>;
-
-SessionFile sessionFile (const std::filesystem::path& path)
-{
-    return SessionFile (path.u8string().c_str());
-}
 
 bool writeMono (const std::filesystem::path& path, const std::vector<float>& samples)
 {
@@ -157,13 +151,11 @@ constexpr std::int64_t kFractionalSlack = 1;
 void placeRegion (ScenarioContext& ctx, int track, const std::filesystem::path& file,
                   std::int64_t start, std::int64_t length)
 {
-    AudioRegion region;
-    region.file = sessionFile (file);
-    region.timelineStart = start;
-    region.lengthInSamples = length;
-    region.numChannels = 1;
+    auto region = loadMonoFixtureRegion (ctx, file, length);
+    if (! region) return;
+    region->timelineStart = start;
     ctx.session().track (track).mode.store ((int) Track::Mode::Mono, std::memory_order_relaxed);
-    ctx.session().track (track).regions.push_back (region);
+    ctx.session().track (track).regions.push_back (std::move (*region));
 }
 
 struct Render
@@ -247,6 +239,8 @@ void renderThen (ScenarioContext& ctx, const RenderDestination& out, const Rende
 // last region plus a fixed 5 s tail, with the timeline in place from sample 0.
 std::optional<ScenarioResult> masterMixFile (ScenarioContext& ctx)
 {
+    ctx.keep (ctx.session().master().outputPair);
+    ctx.session().master().outputPair.store (outputpair::encodePair (2, 3));
     static constexpr std::int64_t kStart = 12000;
     static constexpr int kLength = 24000;
     const auto source = ctx.tempDir() / "tone.wav";
@@ -269,6 +263,8 @@ std::optional<ScenarioResult> masterMixFile (ScenarioContext& ctx)
             return;
         }
         const auto& info = mix->info;
+        ctx.expect (ctx.session().master().outputPair.load() == outputpair::encodePair (2, 3),
+                    "the bounce changed the hardware output");
         ctx.note ("rate " + std::to_string (info.sampleRate) + ", channels "
                   + std::to_string (info.numChannels) + ", bits " + std::to_string (info.bitsPerSample)
                   + ", frames " + std::to_string (info.numFrames));
@@ -3033,6 +3029,8 @@ std::optional<ScenarioResult> pdcTrimmedFromRender (ScenarioContext& ctx)
 // can land two samples out.
 std::optional<ScenarioResult> exportMasterInPlace (ScenarioContext& ctx, bool compIn)
 {
+    ctx.keep (ctx.session().master().outputPair);
+    ctx.session().master().outputPair.store (outputpair::encodePair (2, 3));
     static constexpr int kAt = 24000;
     auto& player = ctx.engine().getMasteringPlayer();
     auto& mastering = ctx.session().mastering();
@@ -3058,6 +3056,7 @@ std::optional<ScenarioResult> exportMasterInPlace (ScenarioContext& ctx, bool co
         const auto master = readBack (out);
         if (ctx.expect (ok && master.has_value(), "the export failed: " + error))
         {
+            ctx.expect (master->peak() > 0.01f, "the master was silent with hardware outputs 3-4 selected");
             const auto at = argmaxAbs (master->left);
             ctx.note ("impulse at sample " + std::to_string (at));
             ctx.expect (std::abs (at - kAt) <= 2 * kFractionalSlack,
@@ -4602,7 +4601,24 @@ std::optional<ScenarioResult> realtimeRenderFromMastering (ScenarioContext& ctx)
         std::error_code error;
         std::filesystem::create_directories (leg.out.parent_path(), error);
         engine.setStage (leg.stage);
-        if (leg.stage == Stage::Mastering) player.play();
+        if (leg.stage == Stage::Mastering)
+        {
+            player.setPlayhead (0);
+            player.play();
+            float peak = 0.0f;
+            for (int i = 0; i < 12; ++i)
+            {
+                ctx.expect (player.primeOfflineBlock (ScenarioContext::kBlockSize), "could not prime the mix");
+                peak = ctx.pump (1);
+            }
+            ctx.expect (peak > 0.01f, "the mix was silent before the bounce");
+            engine.beginRealtimeBounce();
+            ctx.pump (1);
+            player.stop();
+            engine.endRealtimeBounce();
+            ctx.expect (ctx.pump (4) < 1.0e-5f, "the stopped player replayed audio held across the bounce");
+            player.play();
+        }
         ctx.pump (4);
         Render render;
         render.mode = leg.mode;
@@ -5313,6 +5329,40 @@ std::optional<ScenarioResult> pendingInstrumentRefusesRender (ScenarioContext& c
    #endif
 }
 
+std::optional<ScenarioResult> refuseRenderDuringTake (ScenarioContext& ctx)
+{
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    auto& track = session.track (0);
+    ctx.keep (session.deviceCaptureChannels);
+    ctx.keep (session.countInEnabled);
+    ctx.keep (track.inputSource);
+    ctx.keep (track.recordArmed);
+    ctx.keep (track.mode);
+    session.deviceCaptureChannels.store (2);
+    session.countInEnabled.store (false);
+    track.mode.store ((int) Track::Mode::Mono);
+    track.inputSource.store (0);
+    session.setTrackArmed (0, true);
+    engine.record();
+    if (! engine.getTransport().isRecording()) return ScenarioResult::fail ("could not start the take");
+    ctx.pump (8);
+    const auto target = ctx.sessionDir() / "during-take.wav";
+    auto bounce = std::make_shared<BounceEngine> (engine, session);
+    ctx.cleanup ([bounce] { bounce->cancel(); });
+    const bool started = bounce->start (target, kRate, 1024, 5.0, BounceEngine::Mode::MasterMix);
+    if (started) bounce->cancel();
+    ctx.expect (! started && bounce->getLastError() == "Stop recording before rendering.",
+                "the bounce was not refused during a take");
+    ctx.expect (! engine.isRenderClaimed() && engine.getTransport().isRecording(),
+                "the refused render interfered with the take");
+    ctx.pump (8);
+    engine.stop();
+    ctx.expect (track.regions.size() == 1 && track.regions.front().lengthInSamples == 16 * ScenarioContext::kBlockSize,
+                "the take did not reach Stop");
+    return ctx.verdict();
+}
+
 // One render at a time drives the engine. A second worker is refused in every
 // mode while the first runs, before it accepts its target: from there on it may
 // close the mix the first one is reading.
@@ -5610,6 +5660,9 @@ const ScenarioRegistrar loopOffRegistrar { Scenario {
     DUSK_CLAP_CASE (instrumentLoopOffPastTheSeam), 120000 } };
 #undef DUSK_CLAP_CASE
 
+const ScenarioRegistrar duringTakeRegistrar { Scenario {
+    "bounce.refuses_active_recording", { "bounce", "recording" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return refuseRenderDuringTake (ctx); } } };
 const ScenarioRegistrar oneAtATimeRegistrar { Scenario {
     "bounce.one_render_at_a_time", { "bounce", "stems", "freeze", "mastering" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return oneRenderAtATime (ctx); }, 120000 } };

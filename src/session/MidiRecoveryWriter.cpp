@@ -135,6 +135,10 @@ struct Journal::Impl
             return { config.sessionDir, config.made, config.trackNumber, sanitizeName (config.name),
                      TrackFile::Playing, Folder::Takes, {} };
         }
+        bool finished() const noexcept
+        {
+            return ! decoder && pending.empty() && (keepCheckpoints || checkpoints.empty());
+        }
         Config config;
         std::unique_ptr<MidiCaptureStream> decoder;
         std::map<int, std::filesystem::path> checkpoints;
@@ -148,6 +152,7 @@ struct Journal::Impl
         // same way says nothing new.
         std::map<int, Failure> reported;
         bool foldersSynced = false;
+        bool keepCheckpoints = false;
         bool due = false;
         unsigned retryWait = 0, retryIn = 0;
     };
@@ -173,6 +178,7 @@ struct Journal::Impl
         int passOrdinal = 1;
         std::int64_t endSample = 0;
         bool finish = false, release = false;
+        bool keepCheckpoints = false;
         Producer producer;
         PendingFile file;
         std::filesystem::path folder;
@@ -452,14 +458,15 @@ struct Journal::Impl
     // One journal's checkpoints a turn, so decoding goes on between writes.
     bool refreshNext()
     {
-        for (auto& entry : states)
+        for (auto it = states.begin(); it != states.end(); ++it)
         {
-            auto& state = *entry.second;
+            auto& state = *it->second;
             if (! state.due) continue;
             state.due = false;
             const bool written = refresh (state);
             state.retryWait = written ? 0 : std::min (kMaxRetryWait, std::max (1u, state.retryWait * 2));
             state.retryIn = state.retryWait;
+            if (state.finished()) states.erase (it);
             return true;
         }
         return false;
@@ -541,12 +548,14 @@ struct Journal::Impl
             state.decoder->sealFinal (job.passOrdinal, job.endSample);
             completed (state);
             state.decoder.reset();
-            if (state.checkpoints.empty() && state.pending.empty()) states.erase (found);
+            state.keepCheckpoints = job.keepCheckpoints;
+            if (state.finished()) states.erase (found);
             if (! released.empty()) tidyReleased();
             return;
         }
         auto result = writeFile (job.file);
-        if (found != states.end() && ! result.written.empty() && result.failures.empty())
+        if (found != states.end() && ! found->second->keepCheckpoints
+            && ! result.written.empty() && result.failures.empty())
         {
             auto& state = *found->second;
             state.retired.insert (job.passOrdinal);
@@ -561,7 +570,7 @@ struct Journal::Impl
                 if (error) result.failures.push_back ({ checkpoint->second, error });
                 else state.checkpoints.erase (checkpoint);
             }
-            if (! state.decoder && state.checkpoints.empty() && state.pending.empty()) states.erase (found);
+            if (state.finished()) states.erase (found);
             if (! released.empty()) tidyReleased();
         }
         notify (job.file, result);
@@ -662,6 +671,7 @@ struct Journal::Impl
                 try { ready = readyFor (folder); } catch (...) {}
                 const std::lock_guard<std::mutex> lock (mutex);
                 completedFlushReady = ready;
+                statesAtLastFlush = states.size();
                 completedFlush = flush;
                 progress.notify_all();
                 continue;
@@ -691,6 +701,7 @@ struct Journal::Impl
     std::deque<std::pair<std::uint64_t, std::unique_ptr<State>>> starts;
     std::deque<Job> jobs;
     std::uint64_t requestedFlush = 0, completedFlush = 0, checkpointFence = 0;
+    std::size_t statesAtLastFlush = 0;
     std::filesystem::path flushFolder;
     bool completedFlushReady = true, checkpointRequested = false, stopping = false;
     // Every hand-over signals it after it is made, and the worker checks for
@@ -745,7 +756,8 @@ void Journal::checkpoint() noexcept
     impl->wake.signal();
 }
 
-bool Journal::finish (const Handle& handle, int passOrdinal, std::int64_t endSample) noexcept
+bool Journal::finish (const Handle& handle, int passOrdinal, std::int64_t endSample,
+                      bool keepCheckpoints) noexcept
 {
     if (! impl || handle.id == 0) return false;
     const auto found = impl->producers.find (handle.id);
@@ -758,6 +770,7 @@ bool Journal::finish (const Handle& handle, int passOrdinal, std::int64_t endSam
         job.passOrdinal = passOrdinal;
         job.endSample = endSample;
         job.finish = true;
+        job.keepCheckpoints = keepCheckpoints;
         job.producer = found->second;
         {
             const std::lock_guard<std::mutex> lock (impl->mutex);
@@ -802,6 +815,13 @@ bool Journal::flush (const std::filesystem::path& folder)
     lock.lock();
     impl->progress.wait (lock, [&] { return impl->completedFlush >= target; });
     return impl->completedFlushReady;
+}
+
+std::size_t Journal::stateCountAtLastFlushForTest() const
+{
+    if (! impl) return 0;
+    const std::lock_guard<std::mutex> lock (impl->mutex);
+    return impl->statesAtLastFlush;
 }
 
 void Journal::release (const std::filesystem::path& folder) noexcept

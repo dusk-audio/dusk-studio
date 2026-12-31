@@ -1,8 +1,7 @@
-#include "../GuiScenarioSupport.h"
+#include "../MasteringFixtures.h"
 #include "../../../dsp/MultiCompStage.h"
 #include "../../../dsp/MultibandCompPresets.h"
 #include "../../../engine/audiofile/FileWriter.h"
-#include "../../../session/SessionSerializer.h"
 
 #include <algorithm>
 #include <array>
@@ -210,29 +209,20 @@ std::optional<ScenarioResult> runMasteringCompControls (GuiHost& host, ScenarioC
     const auto& stage = engine.getMasteringChain().getCompressor();
     auto& player = engine.getMasteringPlayer();
     const auto originalDir = currentSessionDirectory (session);
-    const auto originalSource = mastering.sourceFile;
     const auto originalMix = player.getLoadedFile();
     const auto originalPosition = player.getPlayhead();
     const auto restore = ctx.tempDir() / "restore.json";
-    // The reopen makes restore.json's folder the session's, where a mix saved
-    // relative to the session folder would not be found, so the mix is left out
-    // of it and put back by hand.
-    mastering.sourceFile = decltype (mastering.sourceFile) {};
-    const bool restoreSaved = SessionSerializer::save (session, restore);
-    mastering.sourceFile = originalSource;
-    if (! restoreSaved) return ScenarioResult::fail ("could not save the session");
+    if (! saveMasteringRestore (session, restore)) return ScenarioResult::fail ("could not save the session");
     keepComp (ctx, comp);
     ctx.keep (mastering.compEnabled);
     keepStage (host, ctx);
     if (! ctx.expect (host.mainWindowSize().size() >= 2, "the window size is unavailable")) return ctx.verdict();
     const auto size = host.mainWindowSize();
-    ctx.cleanup ([&host, &session, &mastering, &player, originalDir, originalSource, originalMix, originalPosition,
-                  restore, size]
+    ctx.cleanup ([&host, &session, &player, originalDir, originalMix, originalPosition, restore, size]
     {
         drainModals (host);
         reopenSavedSession (host, restore);
         applySessionDirectory (session, originalDir);
-        mastering.sourceFile = originalSource;
         player.loadFile (originalMix);
         player.setPlayhead (originalPosition);
         host.refreshMasteringSource();
@@ -493,20 +483,18 @@ std::optional<ScenarioResult> runMasteringCompMeters (GuiHost& host, ScenarioCon
     const auto size = host.mainWindowSize();
     if (size.size() < 2) return ScenarioResult::fail ("the window size is unavailable");
     const auto originalFile = player.getLoadedFile();
-    const auto originalSource = params.sourceFile;
     const auto originalPosition = player.getPlayhead();
     keepStage (host, ctx);
     keepComp (ctx, params.comp);
     ctx.keep (params.compEnabled);
     ctx.keep (params.eqEnabled);
     ctx.keep (params.limiterEnabled);
-    ctx.cleanup ([&host, &player, &params, originalFile, originalSource, originalPosition, size]
+    ctx.cleanup ([&host, &player, originalFile, originalPosition, size]
     {
         player.stop();
         drainModals (host);
         player.loadFile (originalFile);
         player.setPlayhead (originalPosition);
-        params.sourceFile = originalSource;
         host.refreshMasteringSource();
         host.resizeMainWindow (size[0], size[1]);
     });
@@ -538,7 +526,8 @@ std::optional<ScenarioResult> runMasteringCompMeters (GuiHost& host, ScenarioCon
     params.compEnabled.store (true);
     host.switchToStage (GuiHost::Stage::Mastering);
     if (host.masteringPanelsOpen() < 0) return ScenarioResult::skip ("this build has no native mastering panels");
-    if (! host.loadMasteringFile (source)) return ScenarioResult::fail ("could not load the noise mix");
+    if (! player.loadFile (source)) return ScenarioResult::fail ("could not load the noise mix");
+    host.refreshMasteringSource();
 
     const auto depth = [&host] (int band)
     {

@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <juce_core/juce_core.h>
 
@@ -290,6 +291,181 @@ TEST_CASE ("Recorded MIDI passes become take files in midi/takes with their even
 {
     Recording recording;
     const auto takes = recording.folder.path() / "midi" / "takes";
+
+    SECTION ("repeated attacks survive the checkpoint, Stop and the finished file")
+    {
+        const bool loop = GENERATE (false, true);
+        CAPTURE (loop);
+        midirecovery::Journal journal;
+        const auto folder = recording.folder.path();
+        const auto checkpoints = folder / "midi" / "recording";
+        REQUIRE (recording.manager.startRecording (kRate, 100, 0,
+            loop ? loopPlan() : RecordManager::LoopCapturePlan {}));
+        recording.manager.beginMidiJournals (journal, folder);
+        dusk::MidiBuffer input;
+        addMessage (input, 0x90, 60, 91, 10);
+        addMessage (input, 0x90, 60, 99, 40);
+        addMessage (input, 0x80, 60, 0, 70);
+        if (loop) writeLoop (recording.manager, 1, input, 80);
+        else recording.manager.writeMidiBlock (0, input, 0, nullptr, 80);
+        recording.manager.serviceMidiCapture();
+        const std::vector<MidiNote> notes { { 1, 60, 91, 10, 30 }, { 1, 60, 99, 40, 30 } };
+        const auto* preview = recording.manager.midiCapturePreview (0);
+        REQUIRE (preview != nullptr);
+        CHECK (preview->notes == notes);
+        recording.manager.stopRecording (180);
+        REQUIRE (journal.flush());
+        const auto checkpointFiles = namesIn (checkpoints);
+        REQUIRE (checkpointFiles.size() == 1);
+        const auto messages = eventsIn (checkpoints / checkpointFiles.front());
+        CHECK (messages == std::vector<std::array<std::int64_t, 4>> {
+            { 110, 0x90, 60, 91 }, { 140, 0x80, 60, 0 },
+            { 140, 0x90, 60, 99 }, { 170, 0x80, 60, 0 } });
+        CHECK (recording.session.track (0).midiRegions.current().at (0).notes == notes);
+        const auto passes = recording.manager.takeRecordedMidiPasses();
+        REQUIRE (passes.size() == 1);
+        CHECK (passes[0].pass.notes == notes);
+        auto file = midirecovery::pendingTakeFile (folder, std::chrono::system_clock::now(),
+            recording.session, kRate, 0, passes[0].pass);
+        REQUIRE (file);
+        REQUIRE (journal.commit (*file, passes[0].journalId, passes[0].passOrdinal));
+        REQUIRE (journal.flush());
+        const auto files = namesIn (takes);
+        REQUIRE (files.size() == 1);
+        CHECK (eventsIn (takes / files.front()) == messages);
+        CHECK (stdfs::is_empty (checkpoints));
+    }
+
+    SECTION ("a serviced controller performance can outlast the capture queue")
+    {
+        REQUIRE (recording.manager.startRecording (kRate, 0));
+        static constexpr int block = 1000;
+        static constexpr int length = 70000;
+        dusk::MidiBuffer input;
+        for (int i = 0; i < block; ++i)
+            addMessage (input, 0xb0, 11, (std::uint8_t) (i & 127), i);
+        for (int start = 0; start < length; start += block)
+        {
+            recording.manager.writeMidiBlock (0, input, start, nullptr, block);
+            recording.manager.serviceMidiCapture();
+        }
+        const auto* preview = recording.manager.midiCapturePreview (0);
+        REQUIRE (preview != nullptr);
+        const auto controls = preview->ccs;
+        REQUIRE (controls.size() == length);
+        recording.manager.stopRecording (length);
+        CHECK (recording.manager.getLastRecordErrors().empty());
+        CHECK ((recording.session.track (0).midiRegions.current().at (0).ccs == controls));
+        const auto passes = recording.manager.takeRecordedMidiPasses();
+        REQUIRE (passes.size() == 1);
+        CHECK ((passes[0].pass.ccs == controls));
+        writeTakeFiles (recording, passes);
+        const auto messages = eventsIn (takes / "20261108-143005Z_track01_Keys.mid");
+        REQUIRE (messages.size() == length);
+        CHECK (messages.front()[0] == 0);
+        CHECK (messages.back()[0] == length - 1);
+    }
+
+    SECTION ("only the overfull drain loses events, even after another drain")
+    {
+        static constexpr int capacity = (int) MidiCaptureStream::kDefaultCapacity;
+        enum class Outcome { NoLoss, Truncated, RetryAfterTruncation };
+        const auto outcome = GENERATE (Outcome::NoLoss, Outcome::Truncated, Outcome::RetryAfterTruncation);
+        const int extra = outcome == Outcome::NoLoss ? 0 : 2;
+        const bool retry = outcome == Outcome::RetryAfterTruncation;
+        CAPTURE (extra, retry);
+        const auto folder = recording.folder.path();
+        const auto checkpointRoot = retry ? folder / "later" : folder;
+        const auto checkpoints = checkpointRoot / "midi" / "recording";
+        midirecovery::Journal journal;
+        REQUIRE (recording.manager.startRecording (kRate, 0));
+        recording.manager.beginMidiJournals (journal, checkpointRoot);
+        dusk::MidiBuffer held;
+        addMessage (held, 0x90, 60, 98, 1);
+        recording.manager.writeMidiBlock (0, held, 0, nullptr, 20);
+        recording.manager.serviceMidiCapture();
+
+        // One progress marker takes a queue slot without using a payload sequence.
+        recording.manager.writeMidiBlock (0, {}, 20, nullptr, 10);
+        dusk::MidiBuffer burst;
+        for (int i = 0; i < capacity + extra; ++i)
+            addMessage (burst, 0xb0, 11, (std::uint8_t) (i & 127), i);
+        recording.manager.writeMidiBlock (0, burst, 30, nullptr, capacity + extra);
+        recording.manager.serviceMidiCapture();
+        const int after = 30 + capacity + extra;
+        recording.manager.writeMidiBlock (0, note (62), after, nullptr, 50);
+        recording.manager.serviceMidiCapture();
+        recording.manager.stopRecording (after + 50);
+
+        const auto& errors = recording.manager.getLastRecordErrors();
+        if (extra == 0) CHECK (errors.empty());
+        else
+        {
+            REQUIRE (errors.size() == 1);
+            CHECK (errors[0].kind == RecordManager::RecordErrorKind::MidiOverflow);
+            CHECK (errors[0].count == (std::uint64_t) extra);
+        }
+        const auto passes = recording.manager.takeRecordedMidiPasses();
+        REQUIRE (passes.size() == 1);
+        const auto& pass = passes[0].pass;
+        REQUIRE (pass.ccs.size() == capacity);
+        CHECK (pass.ccs.front().atTick == 30 + extra);
+        CHECK (pass.ccs.back().atTick == after - 1);
+        CHECK (pass.notes == std::vector<MidiNote> {
+            { 1, 60, 98, 1, extra == 0 ? after + 49 : 29 }, { 1, 62, 100, after + 10, 20 } });
+        CHECK (recording.session.track (0).midiRegions.current().at (0).notes == pass.notes);
+
+        REQUIRE (journal.flush());
+        CHECK (journal.stateCountAtLastFlushForTest() == (retry || extra == 0 ? 1u : 0u));
+        auto file = midirecovery::pendingTakeFile (folder, std::chrono::system_clock::now(),
+            recording.session, kRate, 0, pass);
+        REQUIRE (file);
+        REQUIRE (passes[0].journalId != 0);
+        REQUIRE (journal.commit (*file, passes[0].journalId, passes[0].passOrdinal));
+        REQUIRE (journal.flush());
+        REQUIRE (namesIn (takes).size() == 1);
+        if (retry)
+        {
+            REQUIRE (journal.stateCountAtLastFlushForTest() == 1);
+            REQUIRE (stdfs::create_directory (checkpointRoot));
+            REQUIRE (journal.flush());
+        }
+        CHECK (journal.stateCountAtLastFlushForTest() == 0);
+        if (extra == 0) CHECK (stdfs::is_empty (checkpoints));
+        else
+        {
+            const auto files = namesIn (checkpoints);
+            REQUIRE (files.size() == 1);
+            const auto messages = eventsIn (checkpoints / files.front());
+            CHECK (std::any_of (messages.begin(), messages.end(), [] (const auto& message)
+            { return message[0] == 30 && message[1] == 0xb0 && message[2] == 11; }));
+        }
+    }
+
+    SECTION ("a loop pass of just a held note still gets a file after leaving the history")
+    {
+        REQUIRE (recording.manager.startRecording (kRate, 100, 0, loopPlan()));
+        dusk::MidiBuffer first, third;
+        addMessage (first, 0x90, 60, 91, 10);
+        addMessage (third, 0x80, 60, 0, 40);
+        writeLoop (recording.manager, 1, first);
+        writeLoop (recording.manager, 2, {});
+        recording.manager.serviceMidiCapture();
+        writeLoop (recording.manager, 3, third);
+        for (int i = 4; i <= 11; ++i) writeLoop (recording.manager, i, note (60 + i));
+        recording.manager.stopRecording (200);
+        const auto passes = recording.manager.takeRecordedMidiPasses();
+        REQUIRE (passes.size() == 11);
+        CHECK (passes[1].passOrdinal == 2);
+        CHECK (passes[1].pass.notes == std::vector<MidiNote> { { 1, 60, 91, 0, 100 } });
+        const auto& region = recording.session.track (0).midiRegions.current().at (0);
+        REQUIRE (region.previousTakes.size() == 8);
+        CHECK (region.previousTakes.back().provenance.loopPassOrdinal == 3);
+        writeTakeFiles (recording, passes);
+        CHECK (eventsIn (takes / "20261108-143005Z_track01_Keys_002.mid")
+               == std::vector<std::array<std::int64_t, 4>> {
+                   { 100, 0x90, 60, 91 }, { 200, 0x80, 60, 0 } });
+    }
 
     SECTION ("a linear take")
     {

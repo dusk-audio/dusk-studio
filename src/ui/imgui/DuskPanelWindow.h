@@ -356,8 +356,8 @@ public:
     bool capturesKeyboard() const noexcept;
 
     // A key the shell received that the view keeps (keepsKey), replayed into the child.
-    // True when the shell must not act on it. A command chord is replayed even into a
-    // child holding the keyboard: macOS hands those to the shell first.
+    // True when the shell must not act on it. As with offerShellKey, macOS can
+    // deliver even an arrow key to the shell before the focused child.
     bool takeKeptKey (const std::string& description, std::uint32_t character);
 
     // Whether the view claims the shell shortcut the key is bound to, the key described as
