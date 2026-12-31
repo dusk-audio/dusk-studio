@@ -50,7 +50,7 @@ def send(domain, connect, keys, holdtime):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--domain', default='win11')
-    ap.add_argument('--connect', default='qemu:///system')
+    ap.add_argument('--connect', default='qemu+ssh://nomad/system')
     ap.add_argument('--holdtime', type=int, default=40)
     ap.add_argument('--delay', type=float, default=0.06,
                     help='seconds between characters')

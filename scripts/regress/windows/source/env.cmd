@@ -11,7 +11,9 @@ if not defined DUSK_WIN_ASIOSDK set "DUSK_WIN_ASIOSDK=C:\Users\marc\SDKs\asiosdk
 if not defined DUSK_WIN_VCPKG set "DUSK_WIN_VCPKG=C:\Users\marc\vcpkg"
 if not defined DUSK_WIN_7ZIP set "DUSK_WIN_7ZIP=C:\Program Files\7-Zip"
 if not defined DUSK_WIN_CARGO set "DUSK_WIN_CARGO=%USERPROFILE%\.cargo\bin"
-rem The guest shares this box's CPUs with the build's own -j4.
+rem For a guest with 12 processors and 16 GB.
+if not defined DUSK_WIN_JOBS set "DUSK_WIN_JOBS=10"
+rem Cargo runs beside those jobs, on the same CPUs.
 if not defined CARGO_BUILD_JOBS set "CARGO_BUILD_JOBS=2"
 set "TEMP=%ROOT%\tmp"
 set "TMP=%ROOT%\tmp"

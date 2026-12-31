@@ -281,14 +281,43 @@ regress_host_unlock() {
     REGRESS_HOST_LOCK_FD=""
 }
 
-# regress_guest_idle [seconds]: the win11 guest runs on this box, and only one
+# The win11 guest runs on another computer, nomad, whose libvirt is reached over
+# ssh. A guest on this box is DUSK_REGRESS_LIBVIRT_URI=qemu:///system.
+export DUSK_REGRESS_LIBVIRT_URI="${DUSK_REGRESS_LIBVIRT_URI:-qemu+ssh://nomad/system}"
+
+# regress_guest_is_here: whether the guest shares this box. A libvirt address
+# without a host in it is this one.
+regress_guest_is_here() {
+    [[ "$DUSK_REGRESS_LIBVIRT_URI" == *:///* ]]
+}
+
+# regress_guest_host_ip: the address the guest reaches this box at. On this box
+# that is libvirt's own network; otherwise it is the address this box uses
+# towards the guest's host, looked up each time because DHCP hands it out.
+regress_guest_host_ip() {
+    local host address
+    if regress_guest_is_here; then
+        echo 192.168.122.1
+        return 0
+    fi
+    host="${DUSK_REGRESS_LIBVIRT_URI#*://}"
+    host="${host%%/*}"
+    host="${host##*@}"
+    host="$(ssh -G "${host%%:*}" 2>/dev/null | awk '$1 == "hostname" { print $2; exit }')"
+    address="$(getent ahostsv4 "$host" | awk '{ print $1; exit }')"
+    [[ -n "$address" ]] || { echo "error: cannot find the address of the guest's host, ${host}" >&2; return 1; }
+    ip -4 route get "$address" | sed -n 's/.* src \([0-9.]*\).*/\1/p' | grep .
+}
+
+# regress_guest_idle [seconds]: when the win11 guest runs on this box, only one
 # system is compiled or tested here at a time. A guest that is on with neither
 # a compile nor a test in it is no obstacle. Waits that long for one to end.
 # MSBuild is not on the list: its worker processes outlive a build.
 regress_guest_idle() {
     local wait="${1:-0}" vm="${DUSK_REGRESS_WIN_VM:-win11}" start=$SECONDS said=0 state seen busy
+    regress_guest_is_here || return 0
     command -v virsh >/dev/null 2>&1 || return 0
-    while state="$(virsh -c qemu:///system domstate "$vm" 2>/dev/null | head -1)"
+    while state="$(virsh -c "$DUSK_REGRESS_LIBVIRT_URI" domstate "$vm" 2>/dev/null | head -1)"
         [[ -n "$state" && "$state" != "shut off" && "$state" != crashed ]]; do
         seen="$(ssh -i "${DUSK_REGRESS_WIN_KEY:-${HOME}/.ssh/dusk_winvm}" -o BatchMode=yes -o ConnectTimeout=15 \
             -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "${DUSK_REGRESS_WIN_HOST:-marc@192.168.122.85}" \

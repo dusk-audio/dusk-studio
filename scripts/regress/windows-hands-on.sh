@@ -60,8 +60,8 @@ trap 'exit 143' TERM
 
 leg_preflight() {
     local state desktop
-    state="$(virsh -c qemu:///system domstate "$WIN_VM")"
-    [[ "$state" == running ]] || { echo "error: the guest is not running (state: $state): virsh -c qemu:///system start $WIN_VM" >&2; return 1; }
+    state="$(virsh -c "$DUSK_REGRESS_LIBVIRT_URI" domstate "$WIN_VM")"
+    [[ "$state" == running ]] || { echo "error: the guest is not running (state: $state): virsh -c $DUSK_REGRESS_LIBVIRT_URI start $WIN_VM" >&2; return 1; }
     # The app has to run in a desktop session, and only a person can log in.
     desktop="$(guest 60 "(Get-Process explorer -ErrorAction SilentlyContinue | Measure-Object).Count; (Get-Process LogonUI -ErrorAction SilentlyContinue | Measure-Object).Count; (Get-Process DuskStudio -ErrorAction SilentlyContinue | Measure-Object).Count; Test-Path '$WIN_DIR'" | tr '\n' ' ')"
     read -r explorer locked running left <<<"$desktop"
