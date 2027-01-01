@@ -1,7 +1,7 @@
 @echo off
 rem usage: build.cmd <commit> [--clean-first]
-rem CI's targets at CI's -j4. "-k 0" only keeps ninja going past a failure, so
-rem one pass collects every compile error; the verdict is the same.
+rem CI's targets, DUSK_WIN_JOBS at once. "-k 0" only keeps ninja going past a
+rem failure, so one pass collects every compile error; the verdict is the same.
 rem A build that did work records <commit> in stamps\built-commit in this same
 rem call, so no interruption can fall between the two. One that did no work
 rem is first checked against the commit the tree last built (built-check.ps1).
@@ -22,7 +22,7 @@ if "%CONFIGURE%"=="1" (
 set "LOG=%ROOT%\tmp\build.log"
 set "REBUILD="
 if "%~2"=="--clean-first" set "REBUILD=--clean-first"
-cmake --build "%ROOT%\src\build-tests" %REBUILD% --target DuskStudio dusk-studio-tests dusk-windows-software-opengl-probe -j4 -- -k 0 >"%LOG%" 2>&1
+cmake --build "%ROOT%\src\build-tests" %REBUILD% --target DuskStudio dusk-studio-tests dusk-windows-software-opengl-probe -j%DUSK_WIN_JOBS% -- -k 0 >"%LOG%" 2>&1
 set "RC=%ERRORLEVEL%"
 type "%LOG%"
 "%DUSK_SCCACHE%" --show-stats

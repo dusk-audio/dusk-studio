@@ -169,7 +169,7 @@ class WindowsGuest:
     CODES = {0x20: "spc", 0xff0d: "ret", 0xff1b: "esc", 0xff09: "tab", 0xff52: "up", 0xff54: "down", 0xff51: "left",
              0xff53: "right", 0x2d: "minus", 0x2e: "dot", 0xffe1: "shift", 0xffe3: "ctrl", 0xffe9: "alt"}
     DOMAIN = os.environ.get("DUSK_REGRESS_WIN_VM", "win11")
-    URI = "qemu:///system"
+    URI = os.environ.get("DUSK_REGRESS_LIBVIRT_URI", "qemu+ssh://nomad/system")
     KEY = os.environ.get("DUSK_REGRESS_WIN_KEY", str(Path.home() / ".ssh/dusk_winvm"))
     FOLDER = "C:\\Users\\marc\\dusk-real-input"
 

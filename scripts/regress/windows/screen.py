@@ -39,7 +39,7 @@ def mean_level(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--domain', default='win11')
-    ap.add_argument('--connect', default='qemu:///system')
+    ap.add_argument('--connect', default='qemu+ssh://nomad/system')
     ap.add_argument('--out', required=True, help='PNG to write')
     args = ap.parse_args()
 

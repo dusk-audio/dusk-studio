@@ -625,11 +625,15 @@ scripts/regress.sh windows-source        # build + ctest HEAD in the win11 guest
 scripts/regress.sh clean all             # remove what runs left on the Air and in the guest
 ```
 
-The Windows guest and the Linux legs share this box, so they never run together:
-a Linux target stops at once while the `win11` guest compiles or runs a test, and
-the `release` run waits for that to end before its Linux part. An idle guest may
-stay on. The runner asks it over ssh, so one that is on but does not answer stops
-a Linux target too.
+The `win11` guest runs on `nomad`, another computer on the network, so a Windows
+leg and a Linux leg can run at the same time. Only the `hands-on` runs still go one
+after another. See [Where the guest runs](#where-the-guest-runs) for its setup.
+
+For a guest on this box, set `DUSK_REGRESS_LIBVIRT_URI=qemu:///system`. The two
+then never run together: a Linux target stops at once while the guest compiles or
+runs a test, and the `release` run waits for that to end before its Linux part. An
+idle guest may stay on. The runner asks it over ssh, so one that is on but does not
+answer stops a Linux target too.
 
 `quick` and `standard` incrementally build both Linux trees.
 With no arguments, `quick` matches changed filenames since the merge base with
@@ -1044,7 +1048,7 @@ judged over every run so far: one run disturbed by the machine is not a
 regression, and a regression stays slow. The rows that spread the most are the
 ones the DSP pool runs, which need seven free cores on the eight-thread dev
 box, so the leg prints the load average before it starts and before each
-extra run; a busy win11 guest alone can push them past the line. The table
+extra run; a busy win11 guest on this box can push them past the line. The table
 shows each row's recorded and measured value, the change in microseconds and
 per cent, the spread between the runs' medians,
 and the row furthest over. The first values are 0.16.1's (`07571ad8`) on the
@@ -1706,13 +1710,60 @@ evidence stays in `$TMPDIR/dusk-wa-mac-<timestamp>/window-activation/`.
 
 ### Windows
 
-The package leg drives the libvirt domain `win11` without a guest agent or
+#### Where the guest runs
+
+The libvirt domain `win11` runs on `nomad`. The runner reaches it two ways:
+
+- **libvirt**, for its keyboard, mouse and screen: `qemu+ssh://nomad/system`, which
+  needs an ssh key for `nomad` and an account there in the `libvirt` group.
+- **ssh**, for the source leg and the hands-on cases. The guest keeps its address
+  `192.168.122.85` on libvirt's network inside `nomad`, so `~/.ssh/config` on this
+  box needs the way in:
+
+  ```
+  Host 192.168.122.85
+      ProxyJump nomad
+  ```
+
+`nomad` does not start the guest by itself. Its own clock can be months off after it
+was switched on, until it has synced over the network, and Windows takes the time
+from it. Check the date, then start the guest:
+
+```bash
+ssh nomad date
+virsh -c qemu+ssh://nomad/system start win11
+virt-manager -c qemu+ssh://nomad/system --show-domain-console win11
+```
+
+The guest has all 6 cores and 12 threads of `nomad` and 16 GB of memory. Two
+settings matter for its speed, both measured on 2026-12-30:
+
+- Windows' memory integrity is off in the guest. The processor of `nomad` lacks the
+  hardware support for it. With it on (and 8 threads) starting a program took 110 ms
+  and compiling one file 5.4 s; with it off (and 10 threads) 37 ms and 2.5 s.
+  A Windows update can turn it back on: `msinfo32` shows it under
+  "Virtualization-based security".
+- Its memory is not shared (`memoryBacking` without `memfd`), so that `nomad` can
+  back it with huge pages.
+
+Its lock screen, screensaver and sleep are off, so a person has to sign in only
+after the guest starts.
+
+To go back to a guest on this box, set `DUSK_REGRESS_LIBVIRT_URI=qemu:///system`
+and take the `ProxyJump` out. A guest with 8 GB of memory needs `DUSK_WIN_JOBS=4` in
+its environment.
+
+#### Package leg
+
+The package leg drives the guest without a guest agent or
 ssh (the source leg below uses ssh). The channel is: `virsh send-key` types
-into a guest PowerShell console, an HTTP server on `192.168.122.1:8000` serves
+into a guest PowerShell console, an HTTP server on port 8000 of this box serves
 the phase scripts and the payload, a
 collector on `:9000` receives each phase's POSTed report (and, under
 `posts/` in the run directory, the whole output of each scenario run), and
-`virsh screenshot` shows what the guest is actually doing. Both servers are
+`virsh screenshot` shows what the guest is actually doing. Both servers listen on
+the address this box uses towards the guest's host, so the network can reach them
+while a run lasts. Both are
 stopped on exit with self-excluding `pkill` patterns.
 
 ```bash
@@ -1733,7 +1784,7 @@ scripts/regress.sh windows --installed X.Y.Z
 | `--no-scenarios` | leave out the scenario rows. |
 | `--installed X.Y.Z` | install nothing: test the package the guest already has, which must be X.Y.Z. See "Window activation against the installed package" below. Takes no installer, fixtures, `--reinstall` or `--extract-only`. |
 
-Prerequisites: libvirt access to `win11` without sudo (`qemu:///system`), the
+Prerequisites: libvirt access to `win11` without sudo (see "Where the guest runs"), the
 guest running and unlocked, `7z`, `zip`, `sha256sum`, `python3` (Pillow for
 the PNG screenshots), `gh` authenticated for `--release-run` and
 `--fixtures-run`. Nothing has to be set up inside the guest: the phases bring
@@ -1829,7 +1880,7 @@ ones stay unresolved on Windows in any case, since Windows builds no LV2 host.
 |---|---|
 | `payload` | `--release-run`: the run's workflow, branch, commit and conclusion, and its `release-windows` MSI downloaded. The file name is `dusk-studio-X.Y.Z-Windows-x64.msi`; it unpacks with `7z` to a `bin/DuskStudio.exe`, and every file's SHA-256 goes into the manifest the guest checks against. Notes when the package version differs from the checkout's `VERSION`. |
 | `fixtures` | the fixture roots staged and zipped for the guest. |
-| `host-servers` | the script and report channels are listening on `192.168.122.1`. |
+| `host-servers` | the script and report channels are listening on the address the guest reaches this box at. |
 | `guest-wake` | the domain is running and its display is not blanked. Screenshot in the run directory. |
 | `console-probe` | a fresh PowerShell console is up and accepting typed input, before any phase is typed into it, and the guest's drive has the free space a package run needs (see "What a run leaves on the hosts"); this is the package leg's free-space check. |
 | `msi-install` | the package installs (or is already installed) through `msiexec`: the Windows Installer then lists exactly this ProductCode for the upgrade code, at this version, under `Program Files`, installed per machine with its uninstall entry under HKLM (see Per machine); every file of the package's File table is at the path its Directory table names and matches the manifest byte for byte; nothing else is in the install folder; `dusk-studio-plugin-host.exe` sits beside `DuskStudio.exe`; the all-users Start menu and desktop shortcuts exist and point at the installed executable; its FileVersion and its `--version` (run in a private profile) report the package version. It also snapshots the real user's Documents, Music, Desktop and Dusk Studio config folders and the entries at the top of the real home folder for `isolation-audit`. |
@@ -1894,7 +1945,8 @@ A phase that runs past its deadline leaves `<leg>-timeout.png`, and long phases
 leave a `<leg>-progress.png` every two minutes; read them before re-running:
 something else driving the VM has been the cause before.
 
-Overrides: `DUSK_REGRESS_VM`, `DUSK_REGRESS_LIBVIRT_URI`, `DUSK_REGRESS_HOST_IP`,
+Overrides: `DUSK_REGRESS_VM`, `DUSK_REGRESS_LIBVIRT_URI` (default
+`qemu+ssh://nomad/system`), `DUSK_REGRESS_HOST_IP` (default: looked up),
 `DUSK_REGRESS_UAC_WAIT`, `DUSK_REGRESS_UAC_ACCEPT`.
 
 #### Window activation against the installed package
@@ -1954,7 +2006,7 @@ check the guest before the next run, since the preflight refuses a busy tree.
 | `vm-preflight` | the guest answers over ssh, its clock is within 60 s of this box's (see "Guest clock" below), rustup in the account's `.cargo\bin` runs the Rust release in `RUST_TOOLCHAIN`, nothing is already running in the tree, the tree is the runner's (its `.dusk-regress-tree` marker, written when the run creates the tree or adopts one an older runner made), `<tree>\tmp` and the last run's `regress\` (with its bundle) removed, then its drive has the free space floor for a cold or a warm run, and the scripts are copied. A failure ends the run. Build outputs stamped more than 2 s (FAT's write time granularity) after the guest's now remove `src\build-tests` so the run builds from nothing, and so does a folder in or above it that the scan could not list; sources and dependencies stamped in the future are stamped back to now; any of these makes the row a `WARN`. The scan reaches paths past MAX_PATH through the `\\?\` prefix. It runs only in the guest and is checked by hand there on a scratch tree; the contract test holds only the script text to it. |
 | `update` | the tree is at HEAD: the merge base with `origin/main` (and any other commit the local ones stand on) fetched from GitHub by hash, the local commits sent as a git bundle, submodules synced, the donor at `DONOR_REV`, DAF at `DAF_REV`. Mesa and Python are reinstalled when `scripts/fetch-windows-software-opengl.ps1` changed, the vcpkg packages when `vcpkg.json` did. |
 | `snapshot-check` | CI's "Check regression profile snapshots" step: its script is read from the `windows-tests.yml` at HEAD, copied to `<tree>\regress\snapshot.ps1` and run from there with `-File` (so the cancel and the busy check find it by the tree on its command line), in the guest's checkout under Windows PowerShell, with `$ErrorActionPreference` at `Stop` and the step's exit code, as the step runs, but with `TEMP` and `TMP` in the tree's `tmp\` instead of the shared account's, and `-ExecutionPolicy Bypass` (the guest's is `Restricted`, where CI's runners let a script run). An error comes back as text, not as the CLIXML a redirected error stream would carry. A workflow whose step is gone, is no longer `shell: powershell` or no longer runs `tests\windows_regress_snapshot.ps1` fails the leg rather than checking nothing. |
-| `build` | `DuskStudio`, `dusk-studio-tests` and `dusk-windows-software-opengl-probe` at `-j4`, as CI builds them, reconfiguring first when the configure script changed. A failure's note counts the compile and link errors and names the first. A build in which ninja did work records the commit in `stamps\built-commit` in the same remote call. One in which it printed `no work to do` at a commit other than the recorded one goes through `built-check.ps1` in that call: the leg fails, and the legs that would test that build are skipped, when a file that changed between the two is one the build reads by ninja's own record: `build.ninja` for sources and generated inputs, its deps log for headers, in both the absolute form and the form relative to the build folder that MSVC's deps keep. A submodule counts by the files that changed inside it. When ninja re-ran CMake first, the configure inputs on the `RERUN_CMAKE` edge compared correctly and do not count, but every other edge still does; an input-less `phony` edge, which only lets a path go missing, never counts. A change to documents, to CMake inputs alone, or to sources this platform does not compile passes and is recorded. When the old commit or a submodule's commits are not in the guest's clones, or ninja's deps log cannot be read, or nothing is recorded yet, the row is a `WARN` and nothing is recorded, so the doubt stays until a build does work. `built-check.ps1` runs only in the guest; the contract test drives the leg around it through a stand-in, and its own cases are checked by hand on the guest: a docs-only change, a CMake-only change after ninja re-ran CMake, a compiled source change, a header-only change, each against a recorded commit. |
+| `build` | `DuskStudio`, `dusk-studio-tests` and `dusk-windows-software-opengl-probe`, CI's targets, at `-j10` (`DUSK_WIN_JOBS` in `env.cmd`), reconfiguring first when the configure script changed. A failure's note counts the compile and link errors and names the first. A build in which ninja did work records the commit in `stamps\built-commit` in the same remote call. One in which it printed `no work to do` at a commit other than the recorded one goes through `built-check.ps1` in that call: the leg fails, and the legs that would test that build are skipped, when a file that changed between the two is one the build reads by ninja's own record: `build.ninja` for sources and generated inputs, its deps log for headers, in both the absolute form and the form relative to the build folder that MSVC's deps keep. A submodule counts by the files that changed inside it. When ninja re-ran CMake first, the configure inputs on the `RERUN_CMAKE` edge compared correctly and do not count, but every other edge still does; an input-less `phony` edge, which only lets a path go missing, never counts. A change to documents, to CMake inputs alone, or to sources this platform does not compile passes and is recorded. When the old commit or a submodule's commits are not in the guest's clones, or ninja's deps log cannot be read, or nothing is recorded yet, the row is a `WARN` and nothing is recorded, so the doubt stays until a build does work. `built-check.ps1` runs only in the guest; the contract test drives the leg around it through a stand-in, and its own cases are checked by hand on the guest: a docs-only change, a CMake-only change after ninja re-ran CMake, a compiled source change, a header-only change, each against a recorded commit. |
 | `mesa` | CI's "Verify packaged Mesa selects llvmpipe" step, and the fixture plug-ins and app files CI's upload steps require. |
 | `ctest-inventory` | every test name the `windows-tests.yml` at HEAD requires is in the CTest inventory. The names are read from the workflow, so the two never drift; finding none fails. |
 | `ctest` | The full suite uses two workers like CI. Cases marked `RUN_SERIAL` run alone. The note names failed tests. |
@@ -1974,11 +2026,12 @@ measured around the reading rather than counted against it; the fault it is for
 is hours.
 
 A failed `update` or `build` turns the legs after it into `SKIP` rows; a failed `snapshot-check` does not stop the build. Timings
-on the 8 GB guest: about 5 minutes for ctest; a build after a DAF move
+on the guest on `nomad`: about 5 minutes for ctest; a build after a DAF move
 rebuilds the native UI.
 
-Prerequisites on this box: the key (`~/.ssh/dusk_winvm`) and an `origin/main`
-ref, whose merge base with HEAD is a commit GitHub has. In the guest: the tree,
+Prerequisites on this box: the key (`~/.ssh/dusk_winvm`), the way to the guest (see
+"Where the guest runs") and an `origin/main` ref, whose merge base with HEAD is a
+commit GitHub has. In the guest: the tree,
 which the first run creates; its tool prerequisites and the per-script table are
 in [scripts/regress/windows/source/README.md](../scripts/regress/windows/source/README.md).
 Never reboot or destroy the guest for this leg.

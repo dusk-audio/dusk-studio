@@ -1555,7 +1555,8 @@ chmod +x "${@: -1}"
     guest_shell.write_text('#!/bin/sh\n[ -n "${REGRESS_TEST_GUEST_RUNS+set}" ] || exit 255\n'
                            "printf 'runs: %s\\r\\n' \"$REGRESS_TEST_GUEST_RUNS\"\n")
     guest_shell.chmod(0o755)
-    guest_off = dict(child_environment, PATH=f"{required_tools}:{os.environ['PATH']}")
+    guest_off = dict(child_environment, PATH=f"{required_tools}:{os.environ['PATH']}",
+                     DUSK_REGRESS_LIBVIRT_URI="qemu:///system")
     guest_on = dict(guest_off, REGRESS_TEST_GUEST="running")
     for arguments in (["--scenarios-only"], ["--perf"], ["standard"], ["hands-on"]):
         for guest, said in ((dict(guest_on, REGRESS_TEST_GUEST_RUNS="ctest, cl"), "running ctest, cl"),
@@ -1565,12 +1566,37 @@ chmod +x "${@: -1}"
             assert result.returncode != 0 and said in result.stderr and "one system at a time" in result.stderr, \
                 (arguments, result)
     for arguments, guest in ((["--scenarios-only"], guest_off), (["--scenarios-only", "--gui-scenarios"], guest_off),
-                             (["--scenarios-only"], dict(guest_on, REGRESS_TEST_GUEST_RUNS=""))):
+                             (["--scenarios-only"], dict(guest_on, REGRESS_TEST_GUEST_RUNS="")),
+                             (["--scenarios-only"], dict(guest_on, REGRESS_TEST_GUEST_RUNS="ctest, cl",
+                                                         DUSK_REGRESS_LIBVIRT_URI="qemu+ssh://elsewhere/system"))):
         result = subprocess.run(["/bin/bash", str(linux_runners / "linux.sh"), *arguments],
                                 env=guest, capture_output=True, text=True, timeout=5)
         assert result.returncode != 0, result.stdout
         assert "app binary missing:" in result.stdout + result.stderr, result
         assert "regress linux: OK" not in result.stdout, result.stdout
+
+    # Where the guest reaches this box: the host is taken out of the libvirt
+    # address and through ssh's own configuration, whatever user or port it has.
+    lookup = linux_root / "lookup"
+    lookup.mkdir()
+    for name, code in (("ssh", '[ "$1 $2" = "-G guesthost" ] && echo "hostname real.example"'),
+                       ("getent", '[ "$2" = real.example ] && echo "10.0.0.9 STREAM real.example"'),
+                       ("ip", '[ "$4" = 10.0.0.9 ] && echo "10.0.0.9 dev eth0 src 10.0.0.2 uid 1000"')):
+        (lookup / name).write_text(f"#!/bin/sh\n{code}\n")
+        (lookup / name).chmod(0o755)
+    for address, expected in (("qemu:///system", "192.168.122.1"), ("qemu+ssh://guesthost/system", "10.0.0.2"),
+                              ("qemu+ssh://someone@guesthost:22/system", "10.0.0.2"),
+                              ("qemu+ssh://unknown/system", "")):
+        result = subprocess.run(["bash", "-c", 'source "$1/common.sh"; regress_guest_host_ip', "-", str(linux_runners)],
+                                env=dict(child_environment, PATH=f"{lookup}:{os.environ['PATH']}",
+                                         DUSK_REGRESS_LIBVIRT_URI=address),
+                                capture_output=True, text=True, timeout=5)
+        assert result.stdout.strip() == expected and (result.returncode == 0) == bool(expected), (address, result)
+    # A wrong option is named even where the guest's host cannot be found.
+    result = subprocess.run(["bash", str(repo / "scripts/regress/windows.sh"), "--bogus"],
+                            env=dict(child_environment, DUSK_REGRESS_LIBVIRT_URI="qemu+ssh://unknown.invalid/system"),
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode != 0 and "--bogus" in result.stderr and "address" not in result.stderr, result
 
     (linux_root.parent / "plugins").mkdir(exist_ok=True)
     (linux_root / "DONOR_REV").write_text("0" * 40)

@@ -4,8 +4,8 @@
 # This runner uses no guest agent and no ssh (windows-source.sh, which builds
 # from source in the same guest, does). Its whole channel is
 #   - virsh send-key to type into a PowerShell console,
-#   - an HTTP server on the host serving the phase scripts and the payload,
-#   - a collector on the host that the phase scripts POST their report to,
+#   - an HTTP server on this box serving the phase scripts and the payload,
+#   - a collector on this box that the phase scripts POST their report to,
 #   - virsh screenshot to see what the guest is actually doing.
 # The installer goes into Program Files through msiexec. The guest is a test
 # machine and nothing else, so its UAC prompt is accepted from here with Alt+Y;
@@ -27,8 +27,7 @@ source "${REPO_ROOT}/scripts/regress/scenarios.sh"
 WIN_DIR="${REPO_ROOT}/scripts/regress/windows"
 
 VM="${DUSK_REGRESS_VM:-win11}"
-LIBVIRT_URI="${DUSK_REGRESS_LIBVIRT_URI:-qemu:///system}"
-HOST_IP="${DUSK_REGRESS_HOST_IP:-192.168.122.1}"
+LIBVIRT_URI="$DUSK_REGRESS_LIBVIRT_URI"
 UAC_WAIT="${DUSK_REGRESS_UAC_WAIT:-1800}"
 UAC_ACCEPT="${DUSK_REGRESS_UAC_ACCEPT:-1}"
 HTTP_PORT=8000
@@ -106,7 +105,9 @@ if [[ -n "$FIXTURES_DIR" ]]; then
 fi
 [[ "$UAC_WAIT" =~ ^[0-9]+$ ]] || regress_die "DUSK_REGRESS_UAC_WAIT must be a number of seconds"
 [[ "$FREE_GB" =~ ^[0-9]+$ ]] || regress_die "DUSK_REGRESS_WIN_FREE_PACKAGE_GB is a whole number of GB"
-regress_require virsh python3 7z zip ss sha256sum flock
+regress_require virsh python3 7z zip ss sha256sum flock ssh getent ip
+HOST_IP="${DUSK_REGRESS_HOST_IP:-$(regress_guest_host_ip)}" \
+    || regress_die "set DUSK_REGRESS_HOST_IP to the address the guest reaches this box at"
 regress_host_lock windows shared || regress_die "could not take the windows host lock"
 if [[ -n "$RELEASE_RUN" || -n "$FIXTURES_RUN" ]]; then
     regress_require gh

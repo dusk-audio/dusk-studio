@@ -60,8 +60,8 @@ usage: scripts/regress.sh prepush [--ctest regex] [--engine terms] [--gui terms]
                         --run <id>  the windows-tests.yml run to take it from
   release  before a tag: every check of HEAD on GitHub has to be green, then
            hands-on mac, windows and linux in that order, and one table. The
-           linux part waits for a test in the win11 guest. Does not tag,
-           package or publish.
+           linux part waits for a test in a win11 guest on this box. Does not
+           tag, package or publish.
 
   quick    Linux development checks. With no selectors, use changed paths
            to select CTest cases plus smoke tests. Explicit selectors run
@@ -71,9 +71,9 @@ usage: scripts/regress.sh prepush [--ctest regex] [--engine terms] [--gui terms]
            --engine narrows the headless selection and --gui adds window cases.
 
   linux    (default) build, tests, ctest, JUCE gate, self-test, IPC,
-           scenario and manual figure legs. Like prepush, quick, standard
-           and hands-on linux it is refused while the win11 guest
-           compiles or runs a test.
+           scenario and manual figure legs. Where the win11 guest runs on
+           this box, it is refused while the guest compiles or runs a test,
+           like prepush, quick, standard and hands-on linux.
              --perf              also run the engine perf suite against
                                  tools/perf-ratchet.tsv (this box only)
              --rtsan             also build the app with Clang's
